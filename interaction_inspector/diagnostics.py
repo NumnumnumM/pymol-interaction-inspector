@@ -1,0 +1,82 @@
+"""Per-selection audit of the atoms used by a completed analysis."""
+
+from pymol.Qt import QtCore, QtWidgets
+
+
+_ROWS = (
+    ("selected", "选中的原子", "分析构象中实际选入该侧的全部原子。"),
+    ("excluded_occupancy", "排除 · 占有率", "严格模式排除所有非正占有率。自动模式可在全零的对象或蛋白链中保留零值坐标。"),
+    ("excluded_alt", "排除 · 替代构象", "通过占有率筛选后，排除本次未采用的替代构象。"),
+    ("excluded_hydrogen", "排除 · 氢、氘、氚", "包括水中的氢。有坐标和键连接的氢仍可用于验证氢键角度。"),
+    ("excluded_element", "排除 · 不支持的元素", "包括无机金属及其他未纳入直接相互作用判定的元素。"),
+    ("excluded_water", "排除 · 水的重原子", "水氧可作为水桥中介。此行只统计 A、B 选区内的水。"),
+    ("analyzable_heavy", "可作接触端点的重原子", "通过上述筛选的端点原子数。具体作用类型还需满足相应判据。"),
+    ("auto_recovered", "参考 · 自动保留的零值坐标", "该数涵盖通过构象筛选的全部零占有率原子，可以包含氢，仅作参考。"),
+)
+
+
+class AtomFilterDialog(QtWidgets.QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("iiSettings")
+        self.setWindowTitle("原子过滤明细")
+        self.resize(470, 420)
+        layout = QtWidgets.QVBoxLayout(self)
+        self.context = QtWidgets.QLabel()
+        self.context.setObjectName("iiHeading")
+        self.context.setTextFormat(QtCore.Qt.PlainText)
+        layout.addWidget(self.context)
+
+        self.table = QtWidgets.QTableWidget(len(_ROWS), 3)
+        self.table.setAccessibleName("目标 A、B 的原子筛选计数")
+        self.table.setHorizontalHeaderLabels(("原子统计", "目标 A", "目标 B"))
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        for column in (1, 2):
+            header.setSectionResizeMode(column, QtWidgets.QHeaderView.Stretch)
+        for row, (key, label, tip) in enumerate(_ROWS):
+            for column in range(3):
+                item = QtWidgets.QTableWidgetItem(label if column == 0 else "")
+                item.setToolTip(tip)
+                if column:
+                    item.setTextAlignment(QtCore.Qt.AlignCenter)
+                if key in {"selected", "analyzable_heavy"}:
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                self.table.setItem(row, column, item)
+        self.table.resizeRowsToContents()
+        layout.addWidget(self.table, 1)
+        self.note = QtWidgets.QLabel()
+        self.note.setObjectName("iiMuted")
+        self.note.setTextFormat(QtCore.Qt.PlainText)
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        close = QtWidgets.QPushButton("关闭")
+        close.clicked.connect(self.close)
+        layout.addWidget(close, 0, QtCore.Qt.AlignRight)
+        self.set_result(None)
+
+    def set_result(self, result):
+        result = result or {}
+        data = result.get("atom_filter") or {}
+        present = all(isinstance(data.get(side), dict) for side in ("A", "B"))
+        self.table.setVisible(present)
+        if not present:
+            self.context.setText("未记录逐侧原子统计" if result else "尚无分析结果")
+            self.note.setText("运行一次分析即可查看两侧的原子过滤明细。")
+            return
+        policy = result.get("parameters", {}).get("occupancy_policy")
+        mode = {"auto": "自动", "strict": "严格"}.get(policy, "未记录")
+        self.context.setText("构象 {}　·　占有率策略 {}".format(result.get("state", "—"), mode))
+        for column, side in enumerate(("A", "B"), 1):
+            self.table.horizontalHeaderItem(column).setToolTip(result.get("selection_" + side.lower(), ""))
+            for row, (key, _, _) in enumerate(_ROWS):
+                self.table.item(row, column).setText(str(data[side].get(key, "—")))
+        self.note.setText("五项排除按表中顺序计数，每个原子只归入一项。自动保留的零值坐标单独列示，"
+                          "其中可能包含氢。氢和水仍可用于氢键角度与水桥判定。")

@@ -1,0 +1,42 @@
+# Python / local environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Local structures, PyMOL sessions and image/render artifacts
+*.[pP][dD][bB]
+*.[pP][sS][eE]
+*.pdb.gz
+*.cif
+*.mmcif
+*.mol
+*.mol2
+*.sdf
+*.ccp4
+*.mrc
+*.pse.gz
+
+# Local diagnostics and temporary QA
+*.log
+logs/
+tmp/
+temp/
+temp_tests/
+temptests/
+qa-output/
+*.tmp
+*.bak
+*.orig
+
+# Editor / OS state
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini

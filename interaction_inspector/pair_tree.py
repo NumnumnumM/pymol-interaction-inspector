@@ -1,0 +1,395 @@
+"""A native, keyboard-navigable residue-pair tree for the dock and review dialog."""
+
+from collections import Counter, defaultdict
+
+from pymol.Qt import QtCore, QtGui, QtWidgets
+
+from .bridge import COLORS
+from .evidence import _kind, _NAMES
+from .controls import paint_chevron
+
+
+_ROLE = QtCore.Qt.UserRole
+_LABEL = _ROLE + 1
+_KIND_ORDER = {name: i for i, name in enumerate(COLORS)}
+
+
+def _short(full):
+    _, _, chain, residue = full.rsplit("/", 3)
+    return (chain + ":" if chain != "-" else "") + residue.replace(" ", "")
+
+
+def _atom_name(result, row, side):
+    atom_id = row[side + "_ids"][0]
+    atom = result.get("atoms", {}).get(atom_id)
+    if atom:
+        return "{}{} {}".format(atom["resn"], atom["resi"], atom["name"])
+    return atom_id
+
+
+def _child_label(result, row):
+    kind = row["type"]
+    if kind == "hbond":
+        a, b = _atom_name(result, row, "a"), _atom_name(result, row, "b")
+        if row.get("donor_side") == "B":
+            return b + " → " + a, "供体–受体距离"
+        if row.get("donor_side") == "A":
+            return a + " → " + b, "供体–受体距离"
+        return a + " ↔ " + b, "重原子间距，供受体方向未定"
+    if kind == "hydrophobic":
+        return (_atom_name(result, row, "a") + " ↔ " + _atom_name(result, row, "b"),
+                "最近疏水原子间距（{} 对接触原子）".format(len(row["atom_pairs"])))
+    if kind == "salt_bridge":
+        return "电荷基团中心距", "两侧异号电荷基团的中心距"
+    if kind == "pi_stacking":
+        shape = "平行" if row["subtype"] == "parallel" else "T 形"
+        return shape + " · 两环中心距", "两个芳香环的中心距"
+    if kind == "cation_pi":
+        side = row["cation_side"]
+        opposite = "B" if side == "A" else "A"
+        return "{} 阳离子中心 ↔ {} 环心".format(side, opposite), "阳离子中心与芳香环中心的距离"
+    water = _short(row["water_residue"])
+    return water + " · 端点间距", "两端重原子间距，桥接水为 " + row["water_residue"]
+
+
+class PairTree(QtWidgets.QTreeWidget):
+    """Pick source records without relying on the transient visual row number."""
+
+    picked = QtCore.Signal(object, object, bool, bool)
+    reconciled = QtCore.Signal(object, object, bool)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("iiPairTree")
+        self.setAccessibleName("残基对与相互作用")
+        self.setColumnCount(3)
+        self.setHeaderLabels(["残基对", "相互作用", "条数 / Å"])
+        self.setHeaderHidden(True)
+        self.headerItem().setToolTip(2, "残基对显示记录条数，接触显示测量距离（Å）。")
+        self.headerItem().setTextAlignment(2, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.header().setStretchLastSection(False)
+        self.header().setMinimumSectionSize(30)
+        self.header().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        for col in (1, 2):
+            self.header().setSectionResizeMode(col, QtWidgets.QHeaderView.Fixed)
+        self.setIndentation(12)
+        self.setAlternatingRowColors(False)
+        self.setExpandsOnDoubleClick(False)
+        self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.setTextElideMode(QtCore.Qt.ElideNone)
+        self.setWordWrap(True)
+        self.setMinimumHeight(75)
+        self.result = None
+        self._groups = {}
+        self._children = {}
+        self._expanded = set()
+        self._auto_pair = None
+        self._press_item = None
+        self._disclosure_child = None
+        self._mouse_down = False
+        self._theme = None
+        self._layout_width = None
+        self._longest_value = ""
+        self.currentItemChanged.connect(self._current_changed)
+        self.itemExpanded.connect(lambda item: self._expanded.add(item.data(0, _ROLE)))
+        self.itemCollapsed.connect(self._collapsed)
+        self._fit_columns()
+
+    def set_theme(self, theme):
+        self._theme = theme
+        v = theme.values
+        self.setPalette(theme.palette(self.palette()))
+        self.setStyleSheet("""
+          QTreeWidget#iiPairTree {background:%(base)s;
+            color:%(text)s; border:0; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+            font-size:14px; font-weight:400;}
+          QTreeWidget#iiPairTree::item {padding:4px; border:0;}
+          QTreeWidget#iiPairTree::item:hover {background:%(hover)s;}
+          QTreeWidget#iiPairTree::item:selected, QTreeWidget#iiPairTree::item:selected:!active,
+          QTreeWidget#iiPairTree::branch:selected {background:%(selected)s; color:%(select_ink)s;}
+          QHeaderView::section {font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+            font-size:12px; font-weight:600; background:%(base)s;
+            color:%(muted)s; padding:3px; border:0; border-bottom:1px solid %(border)s;}
+        """ % v)
+        for item in self._children.values():
+            self._color(item)
+        for item in self._groups.values():
+            self._color(item)
+        self._fit_columns(force=True)
+
+    def _color(self, item):
+        kind = item.data(1, _ROLE)
+        if kind and self._theme:
+            item.setForeground(1, QtGui.QBrush(QtGui.QColor(self._theme.values["muted"])))
+            swatch = QtGui.QPixmap(7, 7)
+            swatch.fill(QtCore.Qt.transparent)
+            painter = QtGui.QPainter(swatch)
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(self._theme.values["muted"]))
+            painter.drawEllipse(QtCore.QRectF(1, 1, 5, 5))
+            painter.end()
+            item.setIcon(1, QtGui.QIcon(swatch))
+
+    def _target(self, item):
+        if item is None:
+            return [], None, False
+        if item.parent() is None:
+            return list(item.data(2, _ROLE)), None, True
+        index = item.data(0, _ROLE)
+        return [index], index, False
+
+    def current_target(self):
+        return self._target(self.currentItem())
+
+    def select_source(self, index, as_pair=False):
+        """Select silently when synchronising another view. Reveal the source if needed."""
+        item = self._children.get(index)
+        if item is None:
+            return False
+        blocker = QtCore.QSignalBlocker(self)
+        parent = item.parent()
+        if as_pair:
+            item = parent
+        else:
+            parent.setExpanded(True)
+            self._expanded.add(parent.data(0, _ROLE))
+        self.setCurrentItem(item)
+        self.scrollToItem(item, QtWidgets.QAbstractItemView.EnsureVisible)
+        del blocker
+        return True
+
+    def set_rows(self, result, visible_indices, expand_single=False):
+        """Rebuild from filtered source indices, retaining visible selection and disclosure."""
+        same_run = result is self.result
+        current = self.currentItem()
+        key = current.data(0, _ROLE) if current is not None and same_run else None
+        position = self.verticalScrollBar().value() if same_run else 0
+        if not same_run:
+            self._expanded.clear()
+            self._auto_pair = None
+        self._press_item = self._disclosure_child = None
+        self._mouse_down = False
+        self.result = result
+        blocker = QtCore.QSignalBlocker(self)
+        self.setUpdatesEnabled(False)
+        try:
+            self.clear()
+            self._groups.clear()
+            self._children.clear()
+            self._longest_value = ""
+            grouped = defaultdict(list)
+            rows = result["interactions"] if result is not None else []
+            for index in visible_indices:
+                row = rows[index]
+                grouped[row["a_residue"], row["b_residue"]].append(index)
+            auto = next(iter(grouped)) if expand_single and len(grouped) == 1 else None
+            if auto is not None and auto != self._auto_pair:
+                self._expanded.add(auto)
+            self._auto_pair = auto
+            atom_font = QtGui.QFont(self.font())
+            atom_font.setPixelSize(14)
+            group_font = QtGui.QFont(atom_font)
+            group_font.setWeight(QtGui.QFont.DemiBold)
+            type_font = QtGui.QFont(atom_font)
+            type_font.setPixelSize(12)
+            for pair in sorted(grouped, key=lambda p: (-len(grouped[p]), p)):
+                indices = sorted(grouped[pair], key=lambda i: (
+                    _KIND_ORDER[rows[i]["type"]], rows[i]["distance"], i))
+                counts = Counter(_kind(rows[i]) for i in indices)
+                kinds = {rows[i]["type"] for i in indices}
+                captions = ["{} {}".format(name, count) for name, count in counts.items()]
+                title = _short(pair[0]) + " ↔ " + _short(pair[1])
+                kind_caption = ""
+                if len(kinds) == 1:
+                    kind_caption = next(iter(counts)) if len(counts) == 1 else _NAMES[next(iter(kinds))]
+                item = QtWidgets.QTreeWidgetItem(self, [title, kind_caption, str(len(indices))])
+                item.setFont(0, group_font)
+                item.setFont(1, type_font)
+                item.setData(0, _ROLE, pair)
+                item.setData(2, _ROLE, indices)
+                if len(kinds) == 1:
+                    item.setData(1, _ROLE, next(iter(kinds)))
+                self._groups[pair] = item
+                tip = "{} ↔ {}\n{}".format(*pair, " · ".join(captions))
+                self._style_item(item, tip)
+                for i in indices:
+                    row = rows[i]
+                    endpoints, measurement = _child_label(result, row)
+                    distance = "{:.2f} Å".format(row["distance"])
+                    child = QtWidgets.QTreeWidgetItem(item, [endpoints, _kind(row), distance])
+                    child.setData(0, _ROLE, i)
+                    child.setData(0, _LABEL, endpoints)
+                    child.setFont(0, atom_font)
+                    child.setFont(1, type_font)
+                    child.setData(1, _ROLE, row["type"])
+                    self._children[i] = child
+                    parts = [tip.split("\n", 1)[0], endpoints, _kind(row), measurement + " " + distance]
+                    if row["type"] == "water_bridge":
+                        geo = row["geometry"]
+                        parts.append("A–水氧 {:.2f} Å，B–水氧 {:.2f} Å".format(
+                            geo["leg_a"]["distance"], geo["leg_b"]["distance"]))
+                    self._style_item(child, "\n".join(parts))
+                item.setExpanded(pair in self._expanded)
+            self._fit_columns(force=True)
+            previous = self._groups.get(key) if isinstance(key, tuple) else self._children.get(key)
+            self.setCurrentItem(previous)
+            self.verticalScrollBar().setValue(position)
+        finally:
+            self.setUpdatesEnabled(True)
+            del blocker
+
+    def _style_item(self, item, tooltip):
+        item.setTextAlignment(2, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        if len(item.text(2)) > len(self._longest_value):
+            self._longest_value = item.text(2)
+        for column in range(3):
+            item.setToolTip(column, tooltip)
+        self._color(item)
+
+    def _fit_columns(self, force=False):
+        width = self.viewport().width()
+        if width < 100 or (not force and self._layout_width == width):
+            return
+        self._layout_width = width
+        metric = self.fontMetrics()
+        value_width = max(metric.horizontalAdvance("条数 / Å") + 8,
+                          metric.horizontalAdvance(self._longest_value) + 9)
+        # Allocate spare width to compound type summaries after reserving room
+        # for two atom captions and the nested row's disclosure indentation.
+        type_width = max(76, min(128, width - value_width - 212))
+        self.setColumnWidth(1, type_width)
+        self.setColumnWidth(2, value_width)
+        first = width - value_width - type_width - self.indentation() - 10
+        for group in self._groups.values():
+            self._size_item(group, first, type_width - 10)
+            for i in range(group.childCount()):
+                self._size_item(group.child(i), first - self.indentation(), type_width - 10)
+
+    def _size_item(self, item, first_width, type_width):
+        metric = self.fontMetrics()
+        atom_label = item.data(0, _LABEL)
+        first_metric = QtGui.QFontMetrics(item.font(0)) if atom_label else metric
+        if atom_label:
+            caption = atom_label
+            # Some native Qt styles paint with the view's stylesheet font even
+            # when reporting a narrower item font before the dock is shown.
+            measured = max(metric.horizontalAdvance(caption), first_metric.horizontalAdvance(caption))
+            if measured > first_width:
+                for separator in (" → ", " ↔ ", " · "):
+                    if separator in caption:
+                        caption = caption.replace(separator, separator.rstrip() + "\n", 1)
+                        break
+            if caption != item.text(0):
+                item.setText(0, caption)
+        flags = QtCore.Qt.TextWordWrap | QtCore.Qt.AlignLeft
+        h = max(metric.boundingRect(0, 0, max(8, w), 2048, flags, item.text(i)).height()
+                for i, w in ((0, first_width), (1, type_width)))
+        item.setSizeHint(0, QtCore.QSize(0, max(32, h + 8)))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_columns()
+
+    def drawRow(self, painter, option, index):
+        super().drawRow(painter, option, index)
+        # Separate residue groups once across the row. Child contacts remain
+        # visually grouped with their parent instead of forming a ruled grid.
+        if self._theme and not index.parent().isValid() and index.row() > 0:
+            color = QtGui.QColor(self._theme.values["border"])
+            color.setAlpha(100)
+            painter.save()
+            painter.setPen(QtGui.QPen(color, 1))
+            painter.drawLine(0, option.rect.top(), self.viewport().width(), option.rect.top())
+            painter.restore()
+        if self._theme and option.state & QtWidgets.QStyle.State_Selected:
+            rect = QtCore.QRect(option.rect.left(), option.rect.top(), 3, option.rect.height())
+            painter.fillRect(rect, QtGui.QColor(self._theme.values["mint"]))
+
+    def drawBranches(self, painter, rect, index):
+        if not self._theme or index.parent().isValid() or not self.model().hasChildren(index):
+            super().drawBranches(painter, rect, index)
+            return
+        x = rect.right() - self.indentation() // 2 + 1
+        y = rect.center().y()
+        if self.layoutDirection() == QtCore.Qt.RightToLeft:
+            x = rect.left() + self.indentation() // 2
+        painter.save()
+        if self.selectionModel().isSelected(index):
+            painter.fillRect(rect, QtGui.QColor(self._theme.values["selected"]))
+        direction = "down" if self.isExpanded(index) else (
+            "left" if self.layoutDirection() == QtCore.Qt.RightToLeft else "right")
+        paint_chevron(painter, QtCore.QRectF(x - 5, y - 6, 10, 12), direction,
+                      QtGui.QColor(self._theme.values["muted"]))
+        painter.restore()
+
+    def _current_changed(self, current, previous):
+        if current is not None and not self._mouse_down:
+            self.picked.emit(*self._target(current), False)
+
+    def _collapsed(self, parent):
+        self._expanded.discard(parent.data(0, _ROLE))
+        child = self._disclosure_child or self.currentItem()
+        if child is None or child.parent() != parent:
+            return
+        source = child.data(0, _ROLE)
+        blocker = QtCore.QSignalBlocker(self)
+        self.setCurrentItem(parent)
+        del blocker
+        self.reconciled.emit(list(parent.data(2, _ROLE)), source, True)
+
+    def _begin_mouse(self, event):
+        self._mouse_down = event.button() == QtCore.Qt.LeftButton
+        self._press_item = self.itemAt(event.pos()) if self._mouse_down else None
+        self._disclosure_child = None
+        item = self._press_item
+        if item is not None and item.parent() is None:
+            cell = self.visualRect(self.indexFromItem(item, 0))
+            outside = event.pos().x() < cell.left()
+            if self.layoutDirection() == QtCore.Qt.RightToLeft:
+                outside = event.pos().x() > cell.right()
+            if outside:
+                self._disclosure_child = self.currentItem()
+                self._press_item = None
+
+    def mousePressEvent(self, event):
+        self._begin_mouse(event)
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        self._begin_mouse(event)
+        super().mouseDoubleClickEvent(event)
+
+    def viewportEvent(self, event):
+        if event.type() in (QtCore.QEvent.Hide, QtCore.QEvent.UngrabMouse):
+            self._mouse_down = False
+            self._press_item = self._disclosure_child = None
+        return super().viewportEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        item = self._press_item
+        super().mouseReleaseEvent(event)
+        try:
+            if item is not None and event.button() == QtCore.Qt.LeftButton and self.itemAt(event.pos()) is item:
+                if item.parent() is None:
+                    item.setExpanded(True)
+                self.setCurrentItem(item)
+                self.picked.emit(*self._target(item), True)
+        finally:
+            self._mouse_down = False
+            self._press_item = self._disclosure_child = None
+
+    def keyPressEvent(self, event):
+        if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Space):
+            item = self.currentItem()
+            if item is not None and not event.isAutoRepeat():
+                if item.parent() is None:
+                    item.setExpanded(True)
+                self.picked.emit(*self._target(item), True)
+            event.accept()
+            return
+        super().keyPressEvent(event)
