@@ -1,6 +1,7 @@
 """Read PyMOL selections, run the analysis, and manage its scene objects."""
 
 from collections import defaultdict
+from copy import deepcopy
 from contextlib import ExitStack
 from functools import wraps
 from math import ceil, isfinite, sqrt
@@ -30,6 +31,8 @@ _SCENES = {}
 _RESULTS_GUARDS = {}
 _FOCUS_DISPLAYS = {}
 _CONTEXTS = {}
+_SUSPENDED = set()
+_PRESENTATIONS = {}
 DEFAULT_LINE_RADIUS = 0.08
 MIN_LINE_RADIUS = 0.03
 MAX_LINE_RADIUS = 0.20
@@ -49,6 +52,18 @@ def result_guard(result):
     if result and _RESULTS.get(result.get("name")) is result:
         return _RESULTS_GUARDS.get(result["name"])
     return None
+
+
+def is_suspended(result):
+    """Whether a retained run has released its molecular presentation."""
+    return bool(result and _RESULTS.get(result.get("name")) is result
+                and result["name"] in _SUSPENDED)
+
+
+def is_active(result):
+    """Whether this recorded run currently owns a residue scene."""
+    return bool(result and _RESULTS.get(result.get("name")) is result
+                and result["name"] in _SCENES and result["name"] not in _SUSPENDED)
 
 
 def _read_without_undo(function):
@@ -272,11 +287,16 @@ def set_row_filter(result, indices):
     group = result["name"]
     if _RESULTS.get(group) is not result:
         return
-    scene = _SCENES[group]
     rows = result["interactions"]
     by_kind = defaultdict(list)
     for i in indices:
         by_kind[rows[i]["type"]].append(i)
+    if is_suspended(result):
+        _PRESENTATIONS[group]["row_indices"] = dict(by_kind)
+        return
+    scene = _SCENES.get(group)
+    if scene is None:
+        return
     changed = [k for k in result["scene_objects"] if scene.row_indices[k] != by_kind[k]]
     if not changed:
         return
@@ -297,13 +317,19 @@ def set_row_filter(result, indices):
     scene.update()
 
 
+@_read_without_undo
 def set_line_width(result, radius):
     """Change the cylindrical dash radius (Å) without changing the measured contacts."""
     radius = _line_radius(radius)
     group = result["name"]
     if _RESULTS.get(group) is not result:
         return
-    scene = _SCENES[group]
+    if is_suspended(result):
+        _PRESENTATIONS[group]["radius"] = radius
+        return
+    scene = _SCENES.get(group)
+    if scene is None:
+        return
     if radius == scene.radius:
         return
     for kind, child in result["scene_objects"].items():
@@ -330,26 +356,34 @@ def _label_mode(mode):
     return mode
 
 
+@_read_without_undo
 def set_label_mode(result, mode):
     """Change overview residue names while retaining active contact details."""
     mode = _label_mode(mode)
     if _RESULTS.get(result["name"]) is result:
-        scene = _SCENES[result["name"]]
+        if is_suspended(result):
+            _PRESENTATIONS[result["name"]]["label_mode"] = mode
+            return
+        scene = _SCENES.get(result["name"])
+        if scene is None:
+            return
         scene.label_mode = mode
         scene.update()
 
 
+@_read_without_undo
 def refresh_overview_labels(result):
-    if result and _RESULTS.get(result["name"]) is result:
+    if is_active(result):
         _SCENES[result["name"]].refresh_overview_labels()
         display = _FOCUS_DISPLAYS.get(result["name"])
         if display is not None:
             display.refresh()
 
 
+@_read_without_undo
 def refresh_focus_labels(result):
     """Synchronize only contact captions with the rendered camera."""
-    if result and _RESULTS.get(result.get("name")) is result:
+    if is_active(result):
         display = _FOCUS_DISPLAYS.get(result["name"])
         if display is not None:
             return display.refresh()
@@ -417,6 +451,15 @@ def finalize_analysis(prepared, result):
         "water_selection": prepared["water_selection"],
         "state": prepared["state"], "object_states": prepared["object_states"], "name": group,
         "atoms": {a["id"]: a for a in atoms if a["id"] in involved},
+        # Retain the complete detached residue/bond context, including atoms
+        # that are not contact endpoints. 2D diagrams and batch exports must
+        # never infer missing chemistry from the live, potentially edited scene.
+        "chemical_structure": {
+            "atoms": deepcopy(atoms),
+            "bonds": [list(bond) for bond in prepared["bonds"]],
+            "ids_a": sorted(ids_a), "ids_b": sorted(ids_b),
+            "nonzero_scopes": [list(scope) for scope in sorted(prepared["nonzero_scopes"])],
+        },
         "scene_objects": {},
         "source_validation": {"status": "current", "signature": guard.digest},
     })
@@ -432,6 +475,7 @@ def finalize_analysis(prepared, result):
     _SCENES[group] = scene
     _RESULTS[group] = result
     _RESULTS_GUARDS[group] = guard
+    _PRESENTATIONS[group] = _capture_presentation(result, scene)
     prepared["finalized"] = True
     return result
 
@@ -456,9 +500,16 @@ def set_visible(result, kind, visible):
         raise ValueError("未知的相互作用类型：{}".format(kind))
     if _RESULTS.get(result["name"]) is not result:
         return
+    if is_suspended(result):
+        presentation = _PRESENTATIONS[group]
+        for key in ("visible", "overview_enabled"):
+            (presentation[key].add if visible else presentation[key].discard)(kind)
+        return
     child = result["scene_objects"].get(kind)
     active = _FOCI.get(result["name"])
-    scene = _SCENES[result["name"]]
+    scene = _SCENES.get(group)
+    if scene is None:
+        return
     names = [] if active or not scene.row_indices.get(kind) else [(child, "object:cgo")]
     display = _FOCUS_DISPLAYS.get(group)
     if active and active[0] == kind and display is None:
@@ -495,8 +546,130 @@ def _close_focus(group):
         raise error
 
 
+def _capture_presentation(result, scene):
+    """Keep only presentation choices; focus/camera are restored by the host."""
+    overview_enabled = set(scene.overview_enabled)
+    if result["name"] not in _FOCI:
+        enabled = set(cmd.get_names("objects", enabled_only=1))
+        for kind, obj in result["scene_objects"].items():
+            if scene.row_indices[kind]:
+                (overview_enabled.add if obj in enabled else overview_enabled.discard)(kind)
+    return {
+        "radius": scene.radius,
+        "label_mode": scene.label_mode,
+        "visible": set(scene.visible),
+        "overview_enabled": overview_enabled,
+        "row_indices": {kind: list(indices) for kind, indices in scene.row_indices.items()},
+        "focus_mode": getattr(scene, "focus_mode", "local"),
+        "focus_radius": getattr(scene, "focus_radius", 5.0),
+        "lock_camera": getattr(scene, "lock_camera", False),
+        "atom_labels": getattr(scene, "atom_labels", True),
+    }
+
+
+@_read_without_undo
+def suspend_result(result):
+    """Release this run's graphics/styles while retaining its data and guard.
+
+    Named source objects and their visibility belong to the caller. Keeping
+    the original guard alive lets resume reject same-name structure reloads.
+    """
+    if not result or _RESULTS.get(result.get("name")) is not result or is_suspended(result):
+        return False
+    group = result["name"]
+    scene = _SCENES.pop(group, None)
+    if scene is not None:
+        _PRESENTATIONS[group] = _capture_presentation(result, scene)
+    _SUSPENDED.add(group)
+    try:
+        try:
+            _close_focus(group)
+        finally:
+            if scene is not None:
+                scene.close()
+    finally:
+        try:
+            _drop_scene(group, result["scene_objects"])
+        finally:
+            # These names are free again. A later clear must never delete a
+            # user object that has since acquired one of those names.
+            result["scene_objects"] = {}
+    return True
+
+
+@_read_without_undo
+def resume_result(result):
+    """Validate the original source and rebuild a retained run's overview.
+
+    A user may claim the old group name while this run is suspended. Build
+    under a free name first and publish all registry changes together only
+    after drawing and style acquisition have succeeded.
+    """
+    from .structure_guard import check_signature
+    guard = result_guard(result)
+    validation = result.get("source_validation", {}) if result else {}
+    if guard is None:
+        raise SourceChangedError("本次分析的结构来源记录已清除，请重新分析。")
+    unchanged, reason = check_signature(guard)
+    if validation.get("status") == "changed":
+        unchanged, reason = False, validation.get("reason") or "结构已变化，请重新分析。"
+    if not unchanged:
+        result["source_validation"] = dict(validation, status="changed", reason=reason)
+        raise SourceChangedError(reason or "结构已变化，请重新分析。")
+    if is_active(result):
+        return result
+    old_group = result["name"]
+    if not is_suspended(result):
+        raise SourceChangedError("本次分析的三维结果记录已清除，请重新分析。")
+    presentation = _PRESENTATIONS[old_group]
+    group = old_group if old_group not in cmd.get_names("all") else _unused_group(old_group)
+    staged = dict(result, name=group, scene_objects={})
+    chemical = result["chemical_structure"]
+    scene = None
+    try:
+        _draw(staged, presentation["radius"])
+        scene = ResidueScene(staged, chemical["atoms"], set(chemical["ids_a"]),
+                             set(chemical["ids_b"]),
+                             {tuple(scope) for scope in chemical["nonzero_scopes"]},
+                             presentation["label_mode"])
+        for key in ("radius", "label_mode", "focus_mode", "focus_radius", "lock_camera", "atom_labels"):
+            setattr(scene, key, presentation[key])
+        scene.visible = set(presentation["visible"])
+        scene.overview_enabled = set(presentation["overview_enabled"])
+        scene.row_indices = defaultdict(list, {kind: list(indices)
+                                               for kind, indices in presentation["row_indices"].items()})
+        for kind, child in staged["scene_objects"].items():
+            indices = scene.row_indices[kind]
+            _draw_category(staged, kind, (result["interactions"][i] for i in indices), child, scene.radius)
+            show = indices and kind in scene.visible and kind in scene.overview_enabled
+            (cmd.enable if show else cmd.disable)(child)
+        scene.update()
+    except BaseException:
+        try:
+            if scene is not None:
+                scene.close()
+        finally:
+            _drop_scene(group, staged["scene_objects"])
+        raise
+    if group != old_group:
+        _RESULTS.pop(old_group)
+        _RESULTS_GUARDS.pop(old_group)
+        _PRESENTATIONS.pop(old_group)
+    result["name"] = group
+    result["scene_objects"] = staged["scene_objects"]
+    _RESULTS[group] = result
+    _RESULTS_GUARDS[group] = guard
+    _PRESENTATIONS[group] = presentation
+    _SCENES[group] = scene
+    _SUSPENDED.discard(old_group)
+    return result
+
+
+@_read_without_undo
 def clear_result(result):
     """Remove this run's graphics and release the corresponding cached result."""
+    if not result:
+        return
     group = result["name"]
     if _RESULTS.get(group) is result:
         scene = _SCENES.pop(group, None)
@@ -509,9 +682,12 @@ def clear_result(result):
                     scene.close()
         finally:
             try:
-                _drop_scene(group, result["scene_objects"])
+                if group not in _SUSPENDED:
+                    _drop_scene(group, result["scene_objects"])
             finally:
                 _RESULTS.pop(group, None)
+                _PRESENTATIONS.pop(group, None)
+                _SUSPENDED.discard(group)
                 if guard is not None:
                     guard.close()
 
@@ -537,12 +713,13 @@ def clear_focus(result):
         try:
             _close_focus(group)
         finally:
-            scene = _SCENES[group]
-            scene.focus_index = None
-            scene.focus_indices = None
-            scene.focus_annotations = False
-            scene.update()
-            _overview_lines(result, True)
+            scene = _SCENES.get(group)
+            if scene is not None:
+                scene.focus_index = None
+                scene.focus_indices = None
+                scene.focus_annotations = False
+                scene.update()
+                _overview_lines(result, True)
 
 
 def _overview_lines(result, enabled):
@@ -563,12 +740,17 @@ def _delete_focus(graphics, measurement):
 
 def focus_options(result):
     scene = _SCENES.get(result.get("name")) if result else None
+    if is_suspended(result):
+        presentation = _PRESENTATIONS[result["name"]]
+        return {"mode": presentation["focus_mode"], "radius": presentation["focus_radius"],
+                "lock_camera": presentation["lock_camera"], "atom_labels": presentation["atom_labels"]}
     return {"mode": getattr(scene, "focus_mode", "local"),
             "radius": getattr(scene, "focus_radius", 5.0),
             "lock_camera": getattr(scene, "lock_camera", False),
             "atom_labels": getattr(scene, "atom_labels", True)}
 
 
+@_read_without_undo
 def configure_focus(result, mode="local", radius=5.0, lock_camera=False, *, atom_labels=True, refresh=True):
     """Adjust presentation without changing the analytical input or camera."""
     if mode not in ("local", "contact"):
@@ -579,7 +761,13 @@ def configure_focus(result, mode="local", radius=5.0, lock_camera=False, *, atom
     group = result["name"]
     if _RESULTS.get(group) is not result:
         return
-    scene = _SCENES[group]
+    if is_suspended(result):
+        _PRESENTATIONS[group].update(focus_mode=mode, focus_radius=radius,
+                                     lock_camera=bool(lock_camera), atom_labels=bool(atom_labels))
+        return
+    scene = _SCENES.get(group)
+    if scene is None:
+        return
     previous = (getattr(scene, "focus_mode", "local"), getattr(scene, "focus_radius", 5.0),
                 getattr(scene, "lock_camera", False), getattr(scene, "atom_labels", True))
     changed = (mode, radius, bool(atom_labels)) != (previous[0], previous[1], previous[3])
@@ -622,7 +810,7 @@ def focus(result, index, *, indices=None, move_camera=True):
         if context is not None:
             # Retain the reversible background fade. Neighbouring residues
             # no longer contribute sticks or expand the detailed camera fit.
-            context.update(rows, radius=getattr(scene, "focus_radius", 5.0))
+            context.update_background(rows, radius=getattr(scene, "focus_radius", 5.0))
         display = FocusDisplay(result, index, scene, COLORS, indices=members)
         if previous_focus is None:
             enabled = set(cmd.get_names("objects", enabled_only=1))

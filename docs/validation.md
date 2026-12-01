@@ -1,4 +1,14 @@
-# v2.5.2 验证记录
+# 验证说明
+
+当前版本的测试范围和发行包校验记录见 [v2.9.2 验证](validation-2.9.2.md) 与 `release-2.9.2.json`。
+
+在仓库根目录运行 `python -m unittest discover -s tests`。普通 Python 可运行纯 Python 回归；需要 PyMOL／Qt 的测试会明确跳过。使用 PyMOL 自带的 Python 可运行原生界面和三维导出回归。
+
+历史记录：[v2.9.1](validation-2.9.1.md)、[v2.9.0](validation-2.9.0.md)、[v2.8.1](validation-2.8.1.md)、[v2.8.0](validation-2.8.0.md)、[v2.5.2](validation-2.5.2.md)。
+
+以下为 v2.5.2 的历史记录，不代表当前测试总数。
+
+## v2.5.2 验证记录
 
 ## 仓库内可重复运行的测试
 

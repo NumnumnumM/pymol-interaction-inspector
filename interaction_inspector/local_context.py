@@ -214,6 +214,19 @@ class LocalContext:
         return {"graphics": graphics, "bounds": bounds, "residue_count": len(near)}
 
     def update(self, row, radius=None, soften=None):
+        """Build neighbour geometry and update the reversible background fade."""
+        return self._update(row, radius, soften, geometry=True)
+
+    def update_background(self, row=None, radius=None, soften=None):
+        """Hold only background leases, without reading or searching neighbours.
+
+        The endpoint-only focus display owns its geometry and camera bounds.
+        ``radius`` remains accepted for CLI/API compatibility, but this path
+        deliberately performs no spatial search or discarded CGO construction.
+        """
+        return self._update(row, radius, soften, geometry=False)
+
+    def _update(self, row, radius, soften, geometry):
         self._assert_thread()
         if self.closed:
             raise ValueError("局部环境已经关闭。")
@@ -222,7 +235,8 @@ class LocalContext:
         if soften is not None:
             self.soften = bool(soften)
         with _pause_undo():
-            drawing = self._geometry(row)
+            drawing = self._geometry(row) if geometry else {
+                "graphics": [], "bounds": [], "residue_count": 0}
             live = _live(self.scope)
             wanted = set(live) if self.soften else set()
             _release(self.scope, self._leased-wanted, live)

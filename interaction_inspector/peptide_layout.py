@@ -1,0 +1,624 @@
+"""Dependency-free layout for source-linked peptide chemical contact drawings.
+
+The source C-alpha projection is only rotated and uniformly scaled. Residue
+drawings are separate chemical diagrams, using supplied bonds and atom IDs.
+Nothing here performs chemical perception, drops contacts, or edits coordinates.
+All coordinates in a returned plan are drawing pixels; text points are baselines.
+"""
+
+from collections import defaultdict
+import bisect
+import heapq
+import math
+import re
+
+
+class _NoSpace(ValueError):
+    pass
+
+
+def _overlap(a, b, pad=0.):
+    return (a[0] < b[0]+b[2]+pad and a[0]+a[2] > b[0]-pad
+            and a[1] < b[1]+b[3]+pad and a[1]+a[3] > b[1]-pad)
+
+
+def _inside(rect, width, height, pad=4):
+    return (rect[0] >= pad and rect[1] >= pad
+            and rect[0]+rect[2] <= width-pad and rect[1]+rect[3] <= height-pad)
+
+
+def _box(points, pad=0.):
+    if not points:
+        return (0., 0., 0., 0.)
+    xs, ys = zip(*points)
+    return (min(xs)-pad, min(ys)-pad, max(xs)-min(xs)+2*pad, max(ys)-min(ys)+2*pad)
+
+
+def _mean(ids, positions):
+    points = [positions[str(i)] for i in ids if str(i) in positions]
+    if not points:
+        raise ValueError("接触端点不在对应残基的源结构中。")
+    return tuple(sum(p[i] for p in points)/len(points) for i in (0, 1))
+
+
+def _number(row):
+    return str(row.get("number", int(row["index"])+1)).zfill(2)
+
+
+def _sort_fragment(fragment):
+    text = str(fragment.get("resi", ""))
+    match = re.match(r"^(-?\d+)(.*)$", text)
+    return (fragment.get("chain", ""), int(match.group(1)) if match else 0,
+            match.group(2) if match else text, fragment.get("residueKey", ""))
+
+
+def _caption(fragment):
+    return "{} {} · {}链".format(fragment.get("resn", "?"), fragment.get("resi", "?"),
+                                fragment.get("chain") or "—")
+
+
+def _title_width(text):
+    return max(100., sum(13. if ord(c) > 255 else 7.4 for c in text)+12.)
+
+
+def _geometry(fragment, rect, direction, ids, max_scale=22.):
+    raw = {str(k): tuple(map(float, p)) for k, p in fragment.get("positions", {}).items()}
+    if not raw:
+        raise ValueError("残基 {} 没有可用的二维化学坐标。".format(fragment.get("residueKey", "")))
+    center = _mean(raw, raw)
+    target = _mean(ids, raw) if ids else center
+    angle = math.atan2(-direction[1], direction[0])-math.atan2(target[1]-center[1], target[0]-center[0])
+    co, si = math.cos(angle), math.sin(angle)
+    raw = {key: (co*(p[0]-center[0])-si*(p[1]-center[1]),
+                 si*(p[0]-center[0])+co*(p[1]-center[1])) for key, p in raw.items()}
+    bonds = fragment.get("bonds", [])
+    external = [dict(p) for p in fragment.get("ports", [])]
+    external += [dict(p, disulfide=True) for p in fragment.get("otherExternalConnections", [])
+                 if p.get("classification") == "disulfide_source_connection"]
+    ports = []
+    for port in external:
+        inside = str(port["inside"])
+        if inside not in raw:
+            continue
+        x, y = raw[inside]
+        neighbors = [raw[str(b if str(a) == inside else a)] for a, b, _ in bonds
+                     if inside in (str(a), str(b)) and str(a) in raw and str(b) in raw]
+        vx = sum((x-p[0])/(math.dist((x, y), p) or 1.) for p in neighbors)
+        vy = sum((y-p[1])/(math.dist((x, y), p) or 1.) for p in neighbors)
+        length = math.hypot(vx, vy)
+        if length < 1e-8:
+            vx, vy, length = 0., -1., 1.
+        ports.append(dict(port, end=(x+1.1*vx/length, y+1.1*vy/length)))
+    bounds = _box(list(raw.values())+[p["end"] for p in ports])
+    scale = min(max_scale, max(8., rect[2]-26)/max(1., bounds[2]),
+                max(8., rect[3]-32)/max(1., bounds[3]))
+    mx, my = bounds[0]+bounds[2]/2, bounds[1]+bounds[3]/2
+    project = lambda p: (rect[0]+rect[2]/2+(p[0]-mx)*scale,
+                         rect[1]+rect[3]/2-(p[1]-my)*scale)
+    return ({key: project(p) for key, p in raw.items()},
+            [dict(p, end=project(p["end"])) for p in ports])
+
+
+def _new_fragment(key, fragment, center, rect, direction, ids, occurrence, role, max_scale=22.):
+    positions, ports = _geometry(fragment, rect, direction, ids, max_scale)
+    chemical = _box(list(positions.values())+[p["end"] for p in ports], 13.)
+    # Charges extend to the right of atom symbols; S-S external labels below.
+    chemical = (chemical[0], chemical[1], chemical[2]+8, chemical[3])
+    for port in ports:
+        if port.get("disulfide"):
+            p = port["end"]
+            extra = (p[0]-30, p[1]+5, 60, 22)
+            left, top = min(chemical[0], extra[0]), min(chemical[1], extra[1])
+            chemical = (left, top, max(chemical[0]+chemical[2], extra[0]+extra[2])-left,
+                        max(chemical[1]+chemical[3], extra[1]+extra[3])-top)
+    text = _caption(fragment)
+    title_width = _title_width(text)
+    point = (center[0], rect[1]-10)
+    return dict(key=key, occurrence=occurrence, fragment=fragment, positions=positions,
+                ports=ports, title=dict(text=text, point=point,
+                    bounds=(point[0]-title_width/2, point[1]-15, title_width, 20)),
+                bounds=chemical, center=tuple(center), role=role,
+                highlight_ids=list(ids))
+
+
+def _move(node, dx, dy):
+    node["positions"] = {k: (p[0]+dx, p[1]+dy) for k, p in node["positions"].items()}
+    node["ports"] = [dict(p, end=(p["end"][0]+dx, p["end"][1]+dy)) for p in node["ports"]]
+    node["center"] = (node["center"][0]+dx, node["center"][1]+dy)
+    b = node["bounds"]
+    node["bounds"] = (b[0]+dx, b[1]+dy, b[2], b[3])
+    title = node["title"]
+    p, b = title["point"], title["bounds"]
+    title["point"], title["bounds"] = (p[0]+dx, p[1]+dy), (b[0]+dx, b[1]+dy, b[2], b[3])
+
+
+def _endpoints(row, ligand, receptor):
+    lp, rp = ligand["positions"], receptor["positions"]
+    if row.get("type") in {"salt_bridge", "pi_stacking", "cation_pi", "water_bridge"}:
+        return _mean(row["ligand_ids"], lp), _mean(row["receptor_ids"], rp)
+    pairs = row.get("ligand_atom_pairs") or []
+    if pairs:
+        return lp[str(pairs[0][0])], rp[str(pairs[0][1])]
+    return _mean(row["ligand_ids"], lp), _mean(row["receptor_ids"], rp)
+
+
+def _segment_box(a, b, box):
+    lo, hi = 0., 1.
+    dx, dy = b[0]-a[0], b[1]-a[1]
+    for p, q in zip((-dx, dx, -dy, dy),
+                    (a[0]-box[0], box[0]+box[2]-a[0], a[1]-box[1], box[1]+box[3]-a[1])):
+        if abs(p) < 1e-10:
+            if q < 0:
+                return False
+        elif p < 0:
+            lo = max(lo, q/p)
+        else:
+            hi = min(hi, q/p)
+        if lo > hi:
+            return False
+    return True
+
+
+def _route(start, end, avoid, width, height):
+    if not any(_segment_box(start, end, b) for b in avoid):
+        return [start, end]
+    local = [b for b in avoid if b[0] < max(start[0], end[0])+140
+             and b[0]+b[2] > min(start[0], end[0])-140
+             and b[1] < max(start[1], end[1])+140
+             and b[1]+b[3] > min(start[1], end[1])-140]
+    points = [start, end]
+    for x, y, w, h in local:
+        for p in ((x-8, y-8), (x+w+8, y-8), (x+w+8, y+h+8), (x-8, y+h+8)):
+            if 2 < p[0] < width-2 and 2 < p[1] < height-2 and not any(
+                    b[0] < p[0] < b[0]+b[2] and b[1] < p[1] < b[1]+b[3] for b in avoid):
+                points.append(p)
+    distances, previous, done, queue = {0: 0.}, {}, set(), [(0., 0)]
+    while queue:
+        distance, current = heapq.heappop(queue)
+        if current in done:
+            continue
+        if current == 1:
+            path = [end]
+            while current:
+                current = previous[current]
+                path.append(points[current])
+            return list(reversed(path))
+        done.add(current)
+        for nxt, p in enumerate(points):
+            if nxt in done or nxt == current:
+                continue
+            candidate = distance+math.dist(points[current], p)
+            if candidate < distances.get(nxt, float("inf")) and not any(
+                    _segment_box(points[current], p, b) for b in avoid):
+                distances[nxt], previous[nxt] = candidate, current
+                heapq.heappush(queue, (candidate, nxt))
+    # A damaged source may have an endpoint inside a foreign structure. Keep
+    # the contact explicit; diagnostics report this rather than erasing it.
+    return [start, end]
+
+
+def _rank_label_routes(proposals, start, end, avoid, width, height, midpoint):
+    """Evaluate a bounded local/old-best shortlist using actual routed lengths."""
+    short = sorted(proposals, key=lambda c: math.dist(c[1], midpoint))[:12]
+    short += sorted(proposals, key=lambda c: c[0])[:4]
+    seen, ranked = set(), []
+    for candidate in short:
+        old_score, location, _box_rect = candidate
+        if location in seen:
+            continue
+        seen.add(location)
+        route = _route(start, location, avoid, width, height)+_route(location, end, avoid, width, height)[1:]
+        blocked = sum(_segment_box(a, b, obstacle) for a, b in zip(route, route[1:]) for obstacle in avoid)
+        length = sum(math.dist(a, b) for a, b in zip(route, route[1:]))
+        ranked.append(((blocked, length+.35*math.dist(location, midpoint), old_score), candidate, route))
+    return ranked
+
+
+def _project_trace(model, rect):
+    source = [p for p in model.get("outline", []) if len(p.get("point", ())) == 2]
+    if not source:
+        return []
+    # Rotate the major PCA axis horizontally, with one common scale.
+    raw = [(float(p["point"][1]), -float(p["point"][0])) for p in source]
+    b = _box(raw)
+    scale = min(rect[2]/max(b[2], 1.), rect[3]/max(b[3], 1.))
+    return [dict(item, point=(rect[0]+rect[2]/2+(p[0]-b[0]-b[2]/2)*scale,
+                                  rect[1]+rect[3]/2+(p[1]-b[1]-b[3]/2)*scale))
+            for item, p in zip(source, raw)]
+
+
+def _trace_labels(model, trace, cx, trace_y, core_width):
+    by_key = {p.get("key", p.get("residueKey")): p for p in trace}
+    sites = [s for s in model.get("sites", []) if s["key"] in by_key]
+    result = []
+    columns = max(3, int((core_width-38)//30))
+    for i, site in enumerate(sites):
+        band, local = divmod(i, 2*columns)
+        row, slot = local % 2, local//2
+        # Use extra rows for many sites; avoid merging actual C-alpha dots or
+        # reducing residue typography as interface size increases.
+        span = max(1, (min(len(sites)-band*2*columns, 2*columns)+1)//2-1)
+        x = cx-(core_width-38)/2+slot*(core_width-38)/span
+        y = trace_y+(-53-band*22 if row == 0 else 60+band*22)
+        result.append(dict(text=str(site["resi"]), point=(x, y), anchor="middle",
+                           **{"from": by_key[site["key"]]["point"]}, key=site["key"]))
+    if trace:
+        result += [dict(text="N", point=(trace[0]["point"][0]-10, trace[0]["point"][1]+4), anchor="end"),
+                   dict(text="C", point=(trace[-1]["point"][0]+10, trace[-1]["point"][1]+4), anchor="start")]
+    return result
+
+
+def _resolve_nodes(nodes, core, width, height):
+    for _pass in range(90):
+        changed = False
+        for i, a in enumerate(nodes):
+            for b in nodes[i+1:]:
+                if not _overlap(a["bounds"], b["bounds"], 7):
+                    continue
+                ab, bb = a["bounds"], b["bounds"]
+                xo = min(ab[0]+ab[2], bb[0]+bb[2])-max(ab[0], bb[0])+7.2
+                yo = min(ab[1]+ab[3], bb[1]+bb[3])-max(ab[1], bb[1])+7.2
+                axis = 0 if xo < yo else 1
+                sign = -1 if a["center"][axis] < b["center"][axis] else 1
+                share = .85 if a["role"] == "ligand" and b["role"] != "ligand" else .15 if b["role"] == "ligand" and a["role"] != "ligand" else .5
+                delta = (xo if axis == 0 else yo)*sign
+                _move(a, delta*share if axis == 0 else 0, delta*share if axis == 1 else 0)
+                _move(b, -delta*(1-share) if axis == 0 else 0, -delta*(1-share) if axis == 1 else 0)
+                changed = True
+        for node in nodes:
+            b = node["bounds"]
+            if _overlap(b, core, 5):
+                xo = min(b[0]+b[2], core[0]+core[2])-max(b[0], core[0])+5.2
+                yo = min(b[1]+b[3], core[1]+core[3])-max(b[1], core[1])+5.2
+                if xo < yo:
+                    _move(node, (-1 if node["center"][0] < core[0]+core[2]/2 else 1)*xo, 0)
+                else:
+                    _move(node, 0, (-1 if node["center"][1] < core[1]+core[3]/2 else 1)*yo)
+                changed = True
+            b = node["bounds"]
+            dx = max(0, 6-b[0])-max(0, b[0]+b[2]-(width-6))
+            dy = max(0, 30-b[1])-max(0, b[1]+b[3]-(height-8))
+            if dx or dy:
+                _move(node, dx, dy)
+                changed = True
+        if not changed:
+            break
+    # Resolve constraint cycles by searching for the nearest empty position,
+    # preferentially moving an inner residue rather than an outer neighbour.
+    for _pass in range(5):
+        moved = False
+        for node in sorted(nodes, key=lambda n: n["role"] != "ligand"):
+            foreign = [n["bounds"] for n in nodes if n is not node]
+            if not any(_overlap(node["bounds"], b, 5) for b in foreign+[core]):
+                continue
+            best = None
+            for radius in range(12, 361, 12):
+                choices = []
+                for dx in range(-radius, radius+1, 12):
+                    for dy in range(-radius, radius+1, 12):
+                        if max(abs(dx), abs(dy)) != radius:
+                            continue
+                        b = node["bounds"]
+                        box = (b[0]+dx, b[1]+dy, b[2], b[3])
+                        if _inside(box, width, height, 6) and not any(_overlap(box, f, 6) for f in foreign+[core]):
+                            choices.append((math.hypot(dx, dy), dx, dy))
+                if choices:
+                    best = min(choices)
+                    break
+            if best:
+                _move(node, best[1], best[2])
+                moved = True
+        if not moved:
+            break
+    if any(_overlap(n["bounds"], core, 1) for n in nodes) or any(
+            _overlap(a["bounds"], b["bounds"], 1) for i, a in enumerate(nodes) for b in nodes[i+1:]):
+        raise _NoSpace("化学结构需要更大的画布。")
+
+
+def _place_titles(nodes, core, width, height):
+    chosen = []
+    chemical = [n["bounds"] for n in nodes]+[core]
+    plans = []
+    for node in nodes:
+        bw = node["title"]["bounds"][2]
+        b = node["bounds"]
+        preferred = (node["center"][0], b[1]-9)
+        candidates = [(node["center"][0]+dx, y) for y in (b[1]-9, b[1]+b[3]+18)
+                      for dx in (0, -24, 24, -48, 48)]
+        def valid(p, tw=bw):
+            box = (p[0]-tw/2, p[1]-15, tw, 20)
+            return _inside(box, width, height, 3) and not any(_overlap(box, r, 3) for r in chemical)
+        plans.append((len([p for p in candidates if valid(p)]), node, candidates, preferred))
+    for _count, node, candidates, preferred in sorted(plans, key=lambda p: p[0]):
+        tw = node["title"]["bounds"][2]
+        def clear(p):
+            box = (p[0]-tw/2, p[1]-15, tw, 20)
+            return _inside(box, width, height, 3) and not any(_overlap(box, r, 3) for r in chemical+chosen)
+        options = [p for p in candidates if clear(p)]
+        if not options:
+            # A chemically valid gap can be just a few pixels short of a
+            # readable title (e.g. CYS2 between TYR189 and the contour). Moving
+            # the entire residue a little preserves association better than
+            # sending its name into a distant, unrelated empty patch.
+            original = node["bounds"]
+            foreign = [n["bounds"] for n in nodes if n is not node]+[core]+chosen
+            shifts = sorted(((dx, dy) for dx in range(-20, 21, 5) for dy in range(-20, 21, 5)
+                             if dx or dy), key=lambda p: (math.hypot(*p), abs(p[0]), p[1] < 0))
+            for dx, dy in shifts:
+                shifted = (original[0]+dx, original[1]+dy, original[2], original[3])
+                if not _inside(shifted, width, height, 6) or any(_overlap(shifted, b, 4) for b in foreign):
+                    continue
+                fresh = [(node["center"][0]+dx, y) for y in (shifted[1]-9, shifted[1]+shifted[3]+18)]
+                trial_chemical = [n["bounds"] for n in nodes if n is not node]+[shifted, core]
+                fresh = [p for p in fresh if _inside((p[0]-tw/2, p[1]-15, tw, 20), width, height, 3)
+                         and not any(_overlap((p[0]-tw/2, p[1]-15, tw, 20), b, 3) for b in trial_chemical+chosen)]
+                if fresh:
+                    _move(node, dx, dy)
+                    chemical = [n["bounds"] for n in nodes]+[core]
+                    preferred = (node["center"][0], node["bounds"][1]-9)
+                    options = fresh
+                    break
+        if not options:
+            options = [(preferred[0]+dx, preferred[1]+dy) for dx in range(-108, 109, 12)
+                       for dy in range(-120, 121, 12) if clear((preferred[0]+dx, preferred[1]+dy))]
+        if not options:
+            raise _NoSpace("残基名称需要更大的画布。")
+        point = min(options, key=lambda p: math.dist(p, preferred))
+        box = (point[0]-tw/2, point[1]-15, tw, 20)
+        node["title"].update(point=point, bounds=box)
+        body = node["bounds"]
+        # Only distant fallbacks receive a local association stroke. Normal
+        # adjacent titles keep the clean, unframed chemical-diagram style.
+        title_center = (box[0]+box[2]/2, box[1]+box[3]/2)
+        body_center = (body[0]+body[2]/2, body[1]+body[3]/2)
+        nearest_body = (min(max(title_center[0], body[0]), body[0]+body[2]),
+                        min(max(title_center[1], body[1]), body[1]+body[3]))
+        nearest_title = (min(max(body_center[0], box[0]), box[0]+box[2]),
+                         min(max(body_center[1], box[1]), box[1]+box[3]))
+        gap = math.hypot(max(0., body[0]-box[0]-box[2], box[0]-body[0]-body[2]),
+                         max(0., body[1]-box[1]-box[3], box[1]-body[1]-body[3]))
+        node["title"]["association_gap"] = gap
+        if gap > 36:
+            node["title"]["leader"] = [nearest_title, nearest_body]
+        chosen.append(box)
+
+
+def _overview(model, width, height):
+    fragments, rows = model["fragments"], model["rows"]
+    by_site = defaultdict(list)
+    for row in rows:
+        by_site[row["ligandFragment"]].append(row)
+    sites = [s for s in model.get("sites", []) if s["key"] in by_site]
+    missing = [key for key in by_site if key not in {s["key"] for s in sites}]
+    sites += [dict(key=k, resi=fragments[k].get("resi", "?")) for k in sorted(missing)]
+    narrow = width < 740
+    center = (width/2, height/2)
+    core_width = 320. if width >= 900 else 288. if width >= 740 else 200.
+    index_columns = 2 if not narrow else max(1, int(width//150))
+    index_rows = max(1, math.ceil(len(rows)/index_columns))
+    index_height = index_rows*22.
+    site_columns = max(3, int((core_width-38)//30))
+    site_extra = max(0, math.ceil(len(sites)/(site_columns*2))-1)*22.
+    trace_y = center[1]-(index_height/2+27+site_extra if not narrow else 0.)
+    # Heading baseline is trace_y-76; a 14px ascent puts its actual top at
+    # trace_y-90. Reserve the content, rather than an extra empty 6px strip
+    # that can unnecessarily prevent a neighbouring residue's micro-adjustment.
+    core = (center[0]-core_width/2-10, trace_y-(90 if not narrow else 108)-site_extra,
+            core_width+20, (201+index_height+site_extra*2) if not narrow else 204.+site_extra*2)
+    outer_width = 130. if width >= 900 else 120. if width >= 740 else 108.
+    inner_width = 128. if width >= 900 else 120. if width >= 740 else 112.
+    outer_rx, outer_ry = width/2-outer_width/2-12, height/2-80
+    inner_rx, inner_ry = width*.25, height*(.254 if narrow else .28)
+    arcs, lengths, previous = [0.], [0.], (0., -outer_ry)
+    for i in range(1, 1441):
+        a = i*math.tau/1440
+        point = (outer_rx*math.sin(a), -outer_ry*math.cos(a))
+        arcs.append(a)
+        lengths.append(lengths[-1]+math.dist(point, previous))
+        previous = point
+    def angle_at(fraction):
+        target = (fraction % 1)*lengths[-1]
+        hi = min(len(lengths)-1, max(1, bisect.bisect_left(lengths, target)))
+        lo = hi-1
+        return arcs[lo]+(arcs[hi]-arcs[lo])*(target-lengths[lo])/(lengths[hi]-lengths[lo] or 1.)
+    targets = {s["key"]: sorted({r["receptorFragment"] for r in by_site[s["key"]]},
+                               key=lambda k: _sort_fragment(fragments[k])) for s in sites}
+    total = sum(map(len, targets.values())) or 1
+    nodes, ligands, receptors = [], {}, {}
+    cursor = 0
+    for site in sites:
+        key = site["key"]
+        angle = angle_at((cursor+(len(targets[key])-1)/2)/total)
+        f = fragments[key]
+        nw = inner_width+(12 if f.get("resn") == "ARG" else 17 if f.get("resn") == "PHE" else 0)
+        nh = 120 if f.get("resn") in {"ARG", "PHE", "CYS"} else 104
+        point = (center[0]+inner_rx*math.sin(angle), center[1]-inner_ry*math.cos(angle))
+        node = _new_fragment(key, f, point, (point[0]-nw/2, point[1]-nh/2, nw, nh),
+                             (math.sin(angle), -math.cos(angle)),
+                             list(dict.fromkeys(i for r in by_site[key] for i in r["ligand_ids"])),
+                             "ligand:"+key, "ligand")
+        ligands[key] = node
+        nodes.append(node)
+        for j, target in enumerate(targets[key]):
+            angle = angle_at((cursor+j)/total)
+            point = (center[0]+outer_rx*math.sin(angle), center[1]-outer_ry*math.cos(angle))
+            pairs = [r for r in by_site[key] if r["receptorFragment"] == target]
+            node = _new_fragment(target, fragments[target], point,
+                                 (point[0]-outer_width/2, point[1]-56, outer_width, 112),
+                                 (-math.sin(angle), math.cos(angle)),
+                                 list(dict.fromkeys(i for r in pairs for i in r["receptor_ids"])),
+                                 "receptor:"+key+"~"+target, "receptor")
+            receptors[(key, target)] = node
+            nodes.append(node)
+        cursor += len(targets[key])
+    _resolve_nodes(nodes, core, width, height)
+    _place_titles(nodes, core, width, height)
+    reserves = [core]+[b for n in nodes for b in (n["bounds"], n["title"]["bounds"])]
+    label_radius = max(16., 6+len(str(max((int(r.get("number", r["index"]+1)) for r in rows), default=1)))*4.5)
+    label_box = lambda p: (p[0]-label_radius, p[1]-label_radius, label_radius*2, label_radius*2)
+    def clear(box):
+        return _inside(box, width, height, 3) and not any(_overlap(box, b, 4) for b in reserves)
+    work = []
+    for row in rows:
+        ligand, receptor = ligands[row["ligandFragment"]], receptors[(row["ligandFragment"], row["receptorFragment"])]
+        start, end = _endpoints(row, ligand, receptor)
+        dx, dy = end[0]-start[0], end[1]-start[1]
+        length = math.hypot(dx, dy) or 1.
+        nx, ny = -dy/length, dx/length
+        avoid = [core]+[b for n in nodes for b in ([n["title"]["bounds"]] if n is ligand or n is receptor else [n["bounds"], n["title"]["bounds"]])]
+        candidates = []
+        for fraction in (.5, .35, .65, .2, .8):
+            for offset in (0, 20, -20, 40, -40, 60, -60, 85, -85, 110, -110, 140, -140, 175, -175):
+                point = (start[0]+dx*fraction+nx*offset, start[1]+dy*fraction+ny*offset)
+                box = label_box(point)
+                if clear(box):
+                    obstacles = sum(_segment_box(start, point, b) or _segment_box(point, end, b) for b in avoid)
+                    candidates.append((obstacles*10000+abs(offset)+abs(fraction-.5)*70, point, box))
+        work.append((len(candidates), row, start, end, avoid, candidates))
+    placed, contacts, route_obstacles = [], [], 0
+    for _count, row, start, end, avoid, candidates in sorted(work, key=lambda entry: (entry[0], entry[1]["index"])):
+        options = [c for c in candidates if not any(_overlap(c[2], b, 5) for b in placed)]
+        fallback = not options
+        midpoint = ((start[0]+end[0])/2, (start[1]+end[1])/2)
+        global_options = None
+        def global_fallback():
+            result = []
+            step = int(label_radius*2+10)
+            for y in range(28, int(height)-28, step):
+                for x in range(28, int(width)-28, step):
+                    point = (float(x), float(y))
+                    box = label_box(point)
+                    if clear(box) and not any(_overlap(box, b, 5) for b in placed):
+                        obstacles = sum(_segment_box(start, point, b) or _segment_box(point, end, b) for b in avoid)
+                        result.append((obstacles*10000+math.dist(point, midpoint)+200, point, box))
+            return result
+        if not options:
+            # A coarse global grid can miss a narrow *local* gap by one pixel.
+            # Search near the actual endpoints first, without shrinking labels.
+            for dy in range(-144, 145, 12):
+                for dx in range(-144, 145, 12):
+                    point = (midpoint[0]+dx, midpoint[1]+dy)
+                    box = label_box(point)
+                    if clear(box) and not any(_overlap(box, b, 5) for b in placed):
+                        obstacles = sum(_segment_box(start, point, b) or _segment_box(point, end, b) for b in avoid)
+                        options.append((obstacles*10000+math.dist(point, midpoint)+200, point, box))
+            if not options:
+                global_options = global_fallback()
+                options = global_options
+        if not options:
+            raise _NoSpace("全部接触编号需要更大的画布。")
+        cached_route = None
+        if fallback:
+            ranked = _rank_label_routes(options, start, end, avoid, width, height, midpoint)
+            best = min(ranked, key=lambda r: r[0])
+            if best[0][0] and global_options is None:
+                # Keep the original full-canvas escape hatch if no local path
+                # can actually avoid obstacles; never hide a difficult contact.
+                global_options = global_fallback()
+                if global_options:
+                    best = min([best]+_rank_label_routes(global_options, start, end, avoid, width, height, midpoint), key=lambda r: r[0])
+            _rank, chosen, cached_route = best
+            _score, point, box = chosen
+        else:
+            _score, point, box = min(options, key=lambda c: c[0])
+        placed.append(box)
+        route = cached_route or (_route(start, point, avoid, width, height)+_route(point, end, avoid, width, height)[1:])
+        route_obstacles += sum(_segment_box(a, b, obstacle) for a, b in zip(route, route[1:]) for obstacle in avoid)
+        contacts.append(dict(index=row["index"], number=_number(row), row=row, points=route,
+                             label=point, label_bounds=box, radius=label_radius-2,
+                             water_bridge=row.get("type") == "water_bridge"))
+    trace = _project_trace(model, (center[0]-(core_width-32)/2, trace_y-50, core_width-32, 100))
+    labels = _trace_labels(model, trace, center[0], trace_y, core_width)
+    entries, index_width = [], width if narrow else core_width
+    column_width = index_width/index_columns
+    index_top = height+38 if narrow else trace_y+125+site_extra
+    for i, row in enumerate(sorted(rows, key=lambda r: (int(r.get("number", r["index"]+1)), r["index"]))):
+        col, slot = divmod(i, index_rows)
+        entries.append(dict(index=row["index"], number=_number(row), row=row,
+                            position=(center[0]-index_width/2+8+col*column_width, index_top-14+slot*22),
+                            width=column_width-14, height=22))
+    notes = [dict(text="主链 Cα 投影 · {} 位点".format(len(trace)) if trace else "缺少 Cα 轮廓",
+                  point=(center[0], trace_y-76-site_extra), anchor="middle"),
+             dict(text="接触索引 · 距离 / Å", point=(center[0], index_top-28), anchor="middle")]
+    return dict(width=width, height=height+(index_height+62 if narrow else 0),
+                view="overview", detail_index=None, fragments=nodes, trace=trace,
+                trace_labels=labels, contacts=sorted(contacts, key=lambda c: int(c["number"])),
+                index_entries=entries, notes=notes,
+                diagnostics=dict(contact_count=len(contacts), structure_count=len(nodes),
+                    node_overlaps=0, label_overlaps=0, route_obstacles=route_obstacles,
+                    protected_bounds=[core], label_bounds=placed))
+
+
+def _detail(model, width, row):
+    narrow = width < 700
+    height = 850. if narrow else 510.
+    if narrow:
+        ligand_rect = (width/2-100, 90., 200., 230.)
+        receptor_rect = (width/2-100, 520., 200., 230.)
+        midpoint = (width/2, 418.)
+    else:
+        ligand_rect = (40., 90., width*.36, 280.)
+        receptor_rect = (width*.64, 90., width*.32-40, 280.)
+        midpoint = (width*.52, 235.)
+    nodes = []
+    for role, key, rect, ids, direction in (
+            ("ligand", row["ligandFragment"], ligand_rect, row["ligand_ids"], (0, 1) if narrow else (1, 0)),
+            ("receptor", row["receptorFragment"], receptor_rect, row["receptor_ids"], (0, -1) if narrow else (-1, 0))):
+        point = (rect[0]+rect[2]/2, rect[1]+rect[3]/2)
+        nodes.append(_new_fragment(key, model["fragments"][key], point, rect, direction,
+                                   ids, role+":"+key, role, max_scale=42.))
+    start, end = _endpoints(row, nodes[0], nodes[1])
+    contact = dict(index=row["index"], number=_number(row), row=row,
+                   points=[start, midpoint, end], label=midpoint,
+                   label_bounds=(midpoint[0]-68, midpoint[1]-26, 136, 52),
+                   radius=0., water_bridge=row.get("type") == "water_bridge")
+    atoms = {str(a["id"]): a for n in nodes for a in n["fragment"].get("atoms", [])}
+    names = lambda ids: "/".join(str(atoms.get(str(k), {}).get("name", "?")) for k in ids)
+    notes = [dict(text="{} ↔ {} · 接触 {}".format(_caption(nodes[0]["fragment"]), _caption(nodes[1]["fragment"]), _number(row)),
+                  point=(width/2, 30.), anchor="middle"),
+             dict(text="{} ↔ {}".format(names(row["ligand_ids"]), names(row["receptor_ids"])),
+                  point=(width/2, height-24), anchor="middle")]
+    if row.get("type") == "salt_bridge":
+        notes.append(dict(text="带电基团中心间距", point=(width/2, height-46), anchor="middle"))
+    return dict(width=width, height=height, view="detail", detail_index=row["index"],
+                fragments=nodes, trace=[], trace_labels=[], contacts=[contact], index_entries=[], notes=notes,
+                diagnostics=dict(contact_count=1, structure_count=2, node_overlaps=0, label_overlaps=0,
+                                 route_obstacles=0, protected_bounds=[], label_bounds=[contact["label_bounds"]]))
+
+
+def layout_peptide(model, width=1000, detail_index=None):
+    """Build a source-index-stable complete overview or exactly one contact.
+
+    Canvas growth is preferred over dropping rows, chemical atoms or labels.
+    Widths below 620 use a wider intrinsic canvas for the graphics view's zoom
+    and pan rather than squeezing chemical typography into an unreadable column.
+    """
+    width = float(width)
+    if not math.isfinite(width) or width > 16000:
+        raise ValueError("二维图宽度无效。")
+    width = max(620., width)
+    rows = model.get("rows", [])
+    if detail_index is not None:
+        row = next((r for r in rows if r["index"] == detail_index), None)
+        if row is None:
+            raise ValueError("所选接触不在当前多肽结果中。")
+        return _detail(model, width, row)
+    if not rows:
+        return dict(width=width, height=260., view="overview", detail_index=None,
+                    fragments=[], trace=_project_trace(model, (30, 50, width-60, 130)),
+                    trace_labels=[], contacts=[], index_entries=[],
+                    notes=[dict(text="当前筛选中没有多肽接触", point=(width/2, 230), anchor="middle")],
+                    diagnostics=dict(contact_count=0, structure_count=0, node_overlaps=0,
+                                     label_overlaps=0, route_obstacles=0))
+    pair_count = len({(r["ligandFragment"], r["receptorFragment"]) for r in rows})
+    height = max(1040. if width >= 900 else 1120. if width >= 740 else 1460.,
+                 1040.+max(0, pair_count-18)*62., 650.+len(rows)*20.)
+    last = None
+    for attempt in range(7):
+        if height+attempt*160. > 24000:
+            raise ValueError("完整接触图超过画布上限；请增大图宽或缩小目标范围，未省略任何接触。")
+        try:
+            return _overview(model, width, height+attempt*160.)
+        except _NoSpace as error:
+            last = error
+    raise ValueError("完整接触图排布空间不足；请增大图宽或选择更小的目标。{}".format(last or ""))

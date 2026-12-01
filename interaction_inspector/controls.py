@@ -35,6 +35,7 @@ class TargetComboBox(QtWidgets.QComboBox):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setProperty("hideMenuIndicator", True)
+        self.setProperty("selectorChrome", True)
 
     def indicator_rect(self):
         option = QtWidgets.QStyleOptionComboBox()

@@ -146,11 +146,11 @@ QToolButton#iiScope {background:$surface; color:$accent; padding:2px;}
 QComboBox, QDoubleSpinBox, QLineEdit {background:$surface; color:$text; border:1px solid $border;
     border-radius:2px; padding:6px 8px; selection-background-color:$selected; selection-color:$select_ink;}
 QComboBox QLineEdit {background:transparent; border:none; padding:0;}
-QComboBox#iiTargetSelector {padding:0 30px 0 10px;}
-QComboBox#iiTargetSelector::drop-down {subcontrol-origin:padding; subcontrol-position:top right;
+QComboBox[selectorChrome="true"] {padding:0 30px 0 10px;}
+QComboBox[selectorChrome="true"]::drop-down {subcontrol-origin:padding; subcontrol-position:top right;
     width:28px; border:0; background:transparent; border-top-right-radius:2px; border-bottom-right-radius:2px;}
-QComboBox#iiTargetSelector::drop-down:hover {background:$hover;}
-QComboBox#iiTargetSelector::down-arrow {image:none; width:0; height:0;}
+QComboBox[selectorChrome="true"]::drop-down:hover {background:$hover;}
+QComboBox[selectorChrome="true"]::down-arrow {image:none; width:0; height:0;}
 QLineEdit#iiResidueSearch QToolButton {background:transparent; border:0; padding:0;}
 QComboBox QAbstractItemView {background:$surface; color:$text; selection-background-color:$selected; selection-color:$select_ink;}
 QMenu {background:$base; color:$text; selection-background-color:$selected; selection-color:$select_ink;}

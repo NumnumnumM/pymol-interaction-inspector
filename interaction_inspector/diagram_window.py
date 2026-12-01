@@ -1,0 +1,263 @@
+"""Readable, modeless chemical drawing window sharing its owner's scene."""
+
+from collections import OrderedDict
+import math
+
+from pymol.Qt import QtCore, QtGui, QtWidgets
+
+
+_QT = QtCore.Qt
+
+
+class DiagramView(QtWidgets.QGraphicsView):
+    scale_changed = QtCore.Signal(float)
+
+    def __init__(self, owner, parent=None):
+        super().__init__(owner.scene, parent)
+        self.mode = "width"
+        self.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.TextAntialiasing)
+        self.setDragMode(QtWidgets.QGraphicsView.ScrollHandDrag)
+        self.setTransformationAnchor(QtWidgets.QGraphicsView.AnchorUnderMouse)
+        self.setResizeAnchor(QtWidgets.QGraphicsView.AnchorViewCenter)
+        self.setAccessibleName("独立窗口配体化学相互作用图")
+        self.setAccessibleDescription("滚轮缩放、拖动平移；0适应宽度，1原始大小，F11全屏。")
+
+    @property
+    def manual(self):
+        return self.mode == "manual"
+
+    def _fit(self, mode):
+        self.mode = mode
+        bounds = self.scene().sceneRect()
+        if bounds.isEmpty():
+            return
+        scale = max(.03, (self.viewport().width()-24)/bounds.width())
+        if mode == "all":
+            scale = min(scale, max(.03, (self.viewport().height()-24)/bounds.height()))
+        scale = min(2., scale)
+        self.resetTransform()
+        self.scale(scale, scale)
+        if mode == "all":
+            self.centerOn(bounds.center())
+        else:
+            self.centerOn(bounds.center().x(), bounds.top()+self.viewport().height()/scale/2-8)
+        self.scale_changed.emit(scale)
+
+    def fit_width(self):
+        self._fit("width")
+
+    def fit_all(self):
+        self._fit("all")
+
+    def set_scale(self, scale):
+        scale = float(scale)
+        if not math.isfinite(scale):
+            return
+        target = max(.1, min(4., scale))
+        self.mode = "manual"
+        current = self.transform().m11() or 1.
+        self.scale(target/current, target/current)
+        self.scale_changed.emit(target)
+
+    def actual_size(self):
+        self.set_scale(1.)
+
+    def zoom(self, factor):
+        self.set_scale(self.transform().m11()*factor)
+
+    def camera(self):
+        center = self.mapToScene(self.viewport().rect().center())
+        return dict(mode=self.mode, scale=self.transform().m11(), center=(center.x(), center.y()))
+
+    def restore_camera(self, camera):
+        mode = camera.get("mode", "width")
+        if mode in ("width", "all"):
+            self._fit(mode)
+            return
+        self.set_scale(camera.get("scale", 1.))
+        center = camera.get("center")
+        if center:
+            self.centerOn(*center)
+
+    def wheelEvent(self, event):
+        if event.modifiers() & _QT.ShiftModifier:
+            super().wheelEvent(event)
+        else:
+            delta = event.angleDelta().y()
+            if delta:
+                self.zoom(1.2 if delta > 0 else 1/1.2)
+            event.accept()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.mode in ("width", "all"):
+            self._fit(self.mode)
+
+    def keyPressEvent(self, event):
+        if event.key() in (_QT.Key_Equal, _QT.Key_Plus):
+            self.zoom(1.2)
+        elif event.key() == _QT.Key_Minus:
+            self.zoom(1/1.2)
+        elif event.key() == _QT.Key_0:
+            self.fit_width()
+        elif event.key() == _QT.Key_1:
+            self.actual_size()
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+
+
+class DiagramWindow(QtWidgets.QDialog):
+    """A reusable nonmodal window; closing it never deletes the analysis."""
+
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self._context = None
+        self._context_result = None
+        self._pending_camera = None
+        self._cameras = OrderedDict()
+        self._before_fullscreen = None
+        self.setObjectName("iiDiagramWindow")
+        self.setWindowTitle("配体相互作用图 · 独立窗口")
+        self.setWindowFlags(_QT.Window | _QT.WindowTitleHint | _QT.WindowSystemMenuHint |
+                            _QT.WindowMinMaxButtonsHint | _QT.WindowCloseButtonHint)
+        self.setWindowModality(_QT.NonModal)
+        screen = owner.screen() or QtWidgets.QApplication.primaryScreen()
+        area = screen.availableGeometry() if screen else QtCore.QRect(0, 0, 1440, 1000)
+        self.resize(min(1360, round(area.width()*.9)), min(960, round(area.height()*.9)))
+        self.setMinimumSize(min(640, area.width()), min(440, area.height()))
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(9)
+        header = QtWidgets.QHBoxLayout()
+        self.context_label = QtWidgets.QLabel("配体相互作用图")
+        self.context_label.setWordWrap(True)
+        header.addWidget(self.context_label, 1)
+        self.overview_button = QtWidgets.QPushButton("全部接触")
+        self.overview_button.clicked.connect(lambda: owner.show_peptide_overview(emit=True))
+        header.addWidget(self.overview_button)
+        self.fullscreen_button = QtWidgets.QPushButton("全屏")
+        self.fullscreen_button.setToolTip("F11 全屏，Esc 返回窗口")
+        self.fullscreen_button.clicked.connect(self.toggle_fullscreen)
+        header.addWidget(self.fullscreen_button)
+        layout.addLayout(header)
+        controls = QtWidgets.QHBoxLayout()
+        self.diagram_view = DiagramView(owner, self)
+        self.fit_width_button = QtWidgets.QPushButton("适应宽度")
+        self.fit_all_button = QtWidgets.QPushButton("查看全图")
+        self.actual_size_button = QtWidgets.QPushButton("100%")
+        for button, callback in ((self.fit_width_button, self.diagram_view.fit_width),
+                                 (self.fit_all_button, self.diagram_view.fit_all),
+                                 (self.actual_size_button, self.diagram_view.actual_size)):
+            button.clicked.connect(callback)
+            controls.addWidget(button)
+        controls.addStretch(1)
+        self.zoom_out = QtWidgets.QPushButton("−")
+        self.zoom_in = QtWidgets.QPushButton("+")
+        self.zoom_out.clicked.connect(lambda: self.diagram_view.zoom(1/1.2))
+        self.zoom_in.clicked.connect(lambda: self.diagram_view.zoom(1.2))
+        self.zoom_slider = QtWidgets.QSlider(_QT.Horizontal)
+        self.zoom_slider.setRange(10, 400)
+        self.zoom_slider.setValue(100)
+        self.zoom_slider.setMinimumWidth(80)
+        self.zoom_slider.setMaximumWidth(220)
+        self.zoom_slider.setAccessibleName("独立窗口缩放比例")
+        self.zoom_slider.valueChanged.connect(lambda value: self.diagram_view.set_scale(value/100.))
+        self.zoom_label = QtWidgets.QLabel("100%")
+        self.zoom_label.setMinimumWidth(48)
+        self.zoom_label.setAlignment(_QT.AlignRight | _QT.AlignVCenter)
+        controls.addWidget(self.zoom_out)
+        controls.addWidget(self.zoom_slider)
+        controls.addWidget(self.zoom_in)
+        controls.addWidget(self.zoom_label)
+        layout.addLayout(controls)
+        layout.addWidget(self.diagram_view, 1)
+        hint = QtWidgets.QLabel("滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回")
+        hint.setObjectName("iiDiagramHint")
+        layout.addWidget(hint)
+        self.diagram_view.scale_changed.connect(self._show_scale)
+        self.fullscreen_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("F11"), self)
+        self.fullscreen_shortcut.activated.connect(self.toggle_fullscreen)
+        self.apply_theme()
+
+    def _show_scale(self, scale):
+        percent = round(scale*100)
+        self.zoom_label.setText(str(percent)+"%")
+        self.zoom_slider.blockSignals(True)
+        self.zoom_slider.setValue(max(10, min(400, percent)))
+        self.zoom_slider.blockSignals(False)
+
+    def apply_theme(self):
+        theme = self.owner.theme
+        if theme is None:
+            return
+        self.setPalette(theme.palette(self.palette()))
+        self.setStyleSheet("""
+          QDialog#iiDiagramWindow,QGraphicsView {background:%(base)s; color:%(text)s;}
+          QDialog#iiDiagramWindow {font-family:"Segoe UI","Microsoft YaHei UI",sans-serif; font-size:13px;}
+          QLabel {background:transparent; color:%(text)s;}
+          QLabel#iiDiagramHint {color:%(muted)s; font-size:12px;}
+          QPushButton {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;
+                       border-radius:2px;padding:5px 10px;min-height:22px;}
+          QPushButton:hover {background:%(hover)s;}
+          QSlider::groove:horizontal {height:4px;background:%(border)s;}
+          QSlider::handle:horizontal {width:12px;margin:-5px 0;background:%(text)s;border-radius:2px;}
+          QScrollBar:vertical {background:%(base)s;width:10px;margin:0;}
+          QScrollBar:horizontal {background:%(base)s;height:10px;margin:0;}
+          QScrollBar::handle {background:%(border)s;border-radius:3px;min-height:30px;min-width:30px;}
+          QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;border:0;background:transparent;}
+          QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
+        """ % theme.values)
+
+    def before_scene_change(self):
+        if self._context is not None and not self.owner.scene.sceneRect().isEmpty():
+            camera = self.diagram_view.camera()
+            self._pending_camera = (self._context, camera)
+            self._cameras[self._context] = (self._context_result, camera)
+            self._cameras.move_to_end(self._context)
+            while len(self._cameras) > 16:
+                self._cameras.popitem(last=False)
+
+    def sync_context(self, token):
+        changed = token != self._context
+        self._context = token
+        self._context_result = self.owner.result
+        self.context_label.setText(self.owner.count_label.text())
+        self.overview_button.setVisible(self.owner._peptide_mode)
+        if changed:
+            previous = self._cameras.get(token)
+            if previous:
+                self.diagram_view.restore_camera(previous[1])
+            else:
+                self.diagram_view.fit_width()
+        elif self._pending_camera and self._pending_camera[0] == token:
+            self.diagram_view.restore_camera(self._pending_camera[1])
+        elif not self.diagram_view.manual:
+            self.diagram_view._fit(self.diagram_view.mode)
+        self._pending_camera = None
+
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            if self._before_fullscreen == _QT.WindowMaximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+            self.fullscreen_button.setText("全屏")
+        else:
+            self._before_fullscreen = self.windowState() & _QT.WindowMaximized
+            self.showFullScreen()
+            self.fullscreen_button.setText("退出全屏")
+
+    def keyPressEvent(self, event):
+        if event.key() == _QT.Key_Escape and self.isFullScreen():
+            self.toggle_fullscreen()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        self.before_scene_change()
+        super().closeEvent(event)

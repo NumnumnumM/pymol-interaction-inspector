@@ -16,6 +16,7 @@ from .compact_cards import CompactCards
 from .evidence import EvidencePanel, EvidenceSummary
 from .pair_tree import PairTree
 from .interaction_map import InteractionMap
+from .ligand_diagram import LigandDiagram
 from .analysis_job import AnalysisJob
 from .navigation import FilterSummary, ViewNavigation
 from .structure_guard import check_signature
@@ -26,7 +27,10 @@ from .fluent import install_fluent
 from .controls import ActionButton, TargetComboBox, install_control_style, line_icon
 from .report import export_result, filtered_result
 from .export_names import suggested_export_stem
+from .workspace_ui import WorkspaceMixin
+from .workspaces import SourceVisibility, workspace_identity, workspace_title
 from .theme import DOCK_STYLE, PANEL_STYLE, PluginTheme, host_background
+from .about import AboutDialog
 
 
 KINDS = {
@@ -274,7 +278,7 @@ def _readings(row):
 
 
 
-class Inspector(QtWidgets.QWidget):
+class Inspector(WorkspaceMixin, QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("iiPanel")
@@ -284,6 +288,10 @@ class Inspector(QtWidgets.QWidget):
         self.setWindowTitle("相互作用分析")
         self.setMinimumWidth(350)
         self.result = None
+        self._workspaces = {}
+        self._restoring_workspace = False
+        self._suspending_workspace = False
+        self._workspace_visibility = SourceVisibility(cmd)
         self.visible_indices = []
         self.active_indices = []
         self._pair_selected = False
@@ -299,6 +307,9 @@ class Inspector(QtWidgets.QWidget):
         self._refreshing_results = False
         self.review_dialog = None
         self.atom_filter_dialog = None
+        self.batch_dialog = None
+        self.scene_export_dialog = None
+        self.about_dialog = None
         self.selection_scope = None
         self._selection_indices = None
         self._target_labels = {}
@@ -311,6 +322,7 @@ class Inspector(QtWidgets.QWidget):
         self._prepared = None
         self._cancel_requested = False
         self._clear_after_job = False
+        self._clear_all_after_job = False
         self._source_guard = None
         self._source_stale = False
         self._stale_reason = ""
@@ -353,6 +365,7 @@ class Inspector(QtWidgets.QWidget):
         self.change_targets.setCheckable(True)
         self.change_targets.toggled.connect(self._edit_targets)
         options.addAction(self.advanced)
+        self.batch_action = options.addAction("批量分析与配体对比…", self.open_batch_comparison)
         self.atom_details = options.addAction("A/B 原子过滤明细…", self.show_atom_details)
         self.atom_details.setEnabled(False)
         self.enlarge = options.addAction("放大审阅当前接触…", self.open_review)
@@ -374,6 +387,25 @@ class Inspector(QtWidgets.QWidget):
         context.setContentsMargins(0, 0, 0, 0)
         context.setSpacing(4)
         layout.addWidget(self.context_area)
+        workspace_row = QtWidgets.QHBoxLayout()
+        workspace_row.setSpacing(8)
+        workspace_row.addWidget(QtWidgets.QLabel("体系"))
+        self.workspace_selector = TargetComboBox()
+        self.workspace_selector.setObjectName("iiWorkspaceSelector")
+        self.workspace_selector.setMinimumContentsLength(6)
+        self.workspace_selector.setMinimumHeight(34)
+        self.workspace_selector.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.workspace_selector.setAccessibleName("切换已分析体系")
+        self.workspace_selector.setToolTip("保留各体系的结果、筛选和三维视角；切回时核对结构来源。")
+        self.workspace_selector.addItem("新体系 · 选择分析目标", None)
+        self.workspace_selector.currentIndexChanged[int].connect(self._workspace_selected)
+        workspace_row.addWidget(self.workspace_selector, 1)
+        self.new_workspace_button = QtWidgets.QPushButton("新体系")
+        self.new_workspace_button.setObjectName("iiTextAction")
+        self.new_workspace_button.setToolTip("保留当前记录，为另一个复合物选择分析目标")
+        self.new_workspace_button.clicked.connect(self.new_workspace)
+        workspace_row.addWidget(self.new_workspace_button)
+        context.addLayout(workspace_row)
         self.source_row = QtWidgets.QWidget()
         source = QtWidgets.QHBoxLayout(self.source_row)
         source.setContentsMargins(0, 0, 0, 0)
@@ -532,12 +564,15 @@ class Inspector(QtWidgets.QWidget):
         self.tabs.addTab(self.warnings, "提示")
         self.interaction_map = InteractionMap()
         self.tabs.addTab(self.interaction_map, "二维关系图")
+        self.ligand_diagram = LigandDiagram()
+        self.tabs.addTab(self.ligand_diagram, "配体结构图")
         self.tabs.tabBar().hide()
         self.views_menu = options.addMenu("结果视图")
         self.view_actions = {}
         self.view_group = QtWidgets.QActionGroup(self)
         for page, title in ((self.summary, "残基对"), (self.contacts, "接触列表"),
-                            (self.interaction_map, "二维关系图"), (self.warnings, "结构提示")):
+                            (self.ligand_diagram, "配体结构图"),
+                            (self.interaction_map, "残基关系图"), (self.warnings, "结构提示")):
             action = self.views_menu.addAction(title)
             action.setCheckable(True)
             self.view_group.addAction(action)
@@ -548,6 +583,9 @@ class Inspector(QtWidgets.QWidget):
         self.warning_action.setEnabled(False)
         options.addSeparator()
         options.addAction(self.clean)
+        self.clear_workspaces_action = options.addAction("清除所有体系记录", self.clear_all_workspaces)
+        options.addSeparator()
+        self.about_action = options.addAction("关于 Interaction Inspector…", self.show_about)
         self.residue_search = QtWidgets.QLineEdit()
         self.residue_search.setObjectName("iiResidueSearch")
         self.residue_search.setMinimumHeight(32)
@@ -676,6 +714,8 @@ class Inspector(QtWidgets.QWidget):
         self._navigation = [_RowNavigation(self.contacts, self._select_contact)]
         self.summary.picked.connect(self._select_tree)
         self.interaction_map.picked.connect(self._select_map)
+        self.ligand_diagram.picked.connect(self._select_ligand_diagram)
+        self.ligand_diagram.overview_requested.connect(self._ligand_overview)
         self.summary.reconciled.connect(self._tree_reconciled)
         self.tabs.currentChanged.connect(self._tab_changed)
 
@@ -718,6 +758,7 @@ class Inspector(QtWidgets.QWidget):
         self._sync_status()
         self._control_style = install_control_style(self)
         self._fluent = install_fluent(self)
+        self._sync_workspace_selector()
 
     def _build_empty_state(self):
         state = QtWidgets.QWidget()
@@ -759,6 +800,87 @@ class Inspector(QtWidgets.QWidget):
         body.addStretch(2)
         return state
 
+    def open_batch_comparison(self):
+        if self._busy:
+            return
+        from .batch_dialog import BatchComparisonDialog
+        from .engine import _parameters
+        try:
+            settings = _parameters(self._settings_values())
+            if self.batch_dialog is None:
+                self.batch_dialog = BatchComparisonDialog(
+                    parent=self, settings=settings, state=cmd.get_state(),
+                    water_selection=self.water_selection.text().strip() or None)
+                self.batch_dialog.result_requested.connect(self._use_batch_result)
+                self.batch_dialog.set_receptor(self.selectors[0].currentText().strip())
+            elif not self.batch_dialog._busy:
+                # Reopening the modeless window refreshes the next batch's
+                # inputs. Previously completed records retain their settings.
+                self.batch_dialog.settings = settings
+                self.batch_dialog.water_selection = self.water_selection.text().strip() or None
+            if not self.batch_dialog._busy:
+                self.batch_dialog.settings_label.setText(
+                    "下一批次使用主窗口当前参数 · 占有率策略 {}；已有结果保留原参数".format(settings["occupancy_policy"]))
+                self.batch_dialog.settings_label.setToolTip(
+                    "\n".join("{} = {}".format(key, value) for key, value in settings.items()) +
+                    "\n水选择：" + (self.batch_dialog.water_selection or "自动按目标对象读取"))
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "无法打开批量分析", str(error))
+            return
+        self.batch_dialog.set_theme(self.theme)
+        self.batch_dialog.show()
+        self.batch_dialog.raise_()
+        self.batch_dialog.activateWindow()
+
+    def _use_batch_result(self, payload):
+        prepared = payload.get("prepared")
+        if self._busy:
+            bridge.discard_analysis(prepared)
+            self._notice("当前分析尚未完成，请完成后再查看对比接触。")
+            return
+        try:
+            # Batch chemistry stays fixed, while the receiving main panel
+            # supplies its current line and label presentation preferences.
+            prepared["radius"] = self.line_width.value()
+            prepared["label_mode"] = self.label_mode.currentData()
+            result = bridge.finalize_analysis(prepared, payload["computed"])
+            for box, expression in zip(self.selectors, (result["selection_a"], result["selection_b"])):
+                box.blockSignals(True)
+                box.setCurrentText(expression)
+                box.blockSignals(False)
+            for key, spin in self.thresholds.items():
+                spin.blockSignals(True)
+                spin.setValue(result["parameters"][key])
+                spin.blockSignals(False)
+            self.occupancy_policy.blockSignals(True)
+            self.occupancy_policy.setCurrentIndex(self.occupancy_policy.findData(result["parameters"]["occupancy_policy"]))
+            self.occupancy_policy.blockSignals(False)
+            self.water_selection.setText(result.get("water_selection") or "")
+            self._commit_result(result)
+        except Exception as error:
+            bridge.discard_analysis(prepared)
+            QtWidgets.QMessageBox.warning(self, "无法定位对比结果", str(error))
+            return
+        index = payload.get("contact_index")
+        if index is not None and index in self.visible_indices:
+            self.tabs.setCurrentWidget(self.contacts)
+            self.contacts.blockSignals(True)
+            self.contacts.setCurrentCell(self.visible_indices.index(index), 0)
+            self.contacts.blockSignals(False)
+            self._set_evidence([index], index)
+            self._locate(toggle=False)
+
+    def show_about(self):
+        if self.about_dialog is None:
+            self.about_dialog = AboutDialog(parent=self, theme=self.theme)
+        else:
+            self.about_dialog.apply_theme(self.theme)
+        self.about_dialog.show()
+        if self.about_dialog.isMinimized():
+            self.about_dialog.showNormal()
+        self.about_dialog.raise_()
+        self.about_dialog.activateWindow()
+
     def _show_results(self, available):
         self.results_stack.setCurrentWidget(self.results_region if available else self.empty_state)
         self.footer_widget.setVisible(available)
@@ -769,7 +891,8 @@ class Inspector(QtWidgets.QWidget):
 
     def _navigate_view(self, key):
         page = {"pair": self.summary, "contact": self.contacts,
-                "map": self.interaction_map, "warnings": self.warnings}[key]
+                "map": self.interaction_map, "ligand": self.ligand_diagram,
+                "warnings": self.warnings}[key]
         self.tabs.setCurrentWidget(page)
 
     def _edit_targets(self, expanded):
@@ -945,6 +1068,12 @@ class Inspector(QtWidgets.QWidget):
 
     def _invalidate_source(self, reason):
         self._source_stale = True
+        for entry in self._workspaces.values():
+            if entry["result"] is self.result:
+                entry["stale"], entry["reason"] = True, reason
+        if self.result is not None:
+            self._workspace_visibility.forget(self.result)
+        self._sync_workspace_selector()
         self._stale_reason = reason
         validation = dict(self.result.get("source_validation", {}))
         validation.update(status="changed", reason=reason)
@@ -1008,7 +1137,9 @@ class Inspector(QtWidgets.QWidget):
             self.display_timer.setInterval(interval)
         if (self._overview is not None or self.isVisible() or self.settings_dialog.isVisible()
                 or (self.scope_dialog is not None and self.scope_dialog.isVisible())
-                or (self.review_dialog is not None and self.review_dialog.isVisible())):
+                or (self.review_dialog is not None and self.review_dialog.isVisible())
+                or (self.batch_dialog is not None and self.batch_dialog.isVisible())
+                or (self.scene_export_dialog is not None and self.scene_export_dialog.isVisible())):
             self.refresh_theme()
             if self.result is not None:
                 bridge.refresh_overview_labels(self.result)
@@ -1016,6 +1147,7 @@ class Inspector(QtWidgets.QWidget):
             if self._focus_render_error is not None:
                 error, self._focus_render_error = self._focus_render_error, None
                 self._notice("标注同步提示 · " + error)
+            self._remember_workspace()
 
     def _attach_focus_render(self):
         """Refresh captions after PyMOL consumes pending camera motion.
@@ -1114,6 +1246,13 @@ class Inspector(QtWidgets.QWidget):
         action = self.export_menu.addAction("导出二维关系图 · PNG…（当前筛选）")
         action.setEnabled(bool(self.visible_indices))
         action.triggered.connect(self.export_map)
+        action = self.export_menu.addAction("导出配体结构图 · PNG / SVG…（当前筛选）")
+        action.setEnabled(bool(self.visible_indices))
+        action.triggered.connect(self.export_ligand_diagram)
+        self.export_menu.addSeparator()
+        action = self.export_menu.addAction("导出当前三维视图 · PNG…")
+        action.setEnabled(not self._source_stale)
+        action.triggered.connect(self.export_scene)
 
     def _search_changed(self, _text):
         if self.result is not None:
@@ -1136,6 +1275,13 @@ class Inspector(QtWidgets.QWidget):
         self.summary_detail.set_theme(theme)
         self.summary.set_theme(theme)
         self.interaction_map.set_theme(theme)
+        self.ligand_diagram.set_theme(theme)
+        if self.batch_dialog is not None:
+            self.batch_dialog.set_theme(theme)
+        if self.scene_export_dialog is not None and hasattr(self.scene_export_dialog, "set_theme"):
+            self.scene_export_dialog.set_theme(theme)
+        if self.about_dialog is not None:
+            self.about_dialog.apply_theme(theme)
         self.view_navigation.set_theme(theme)
         self.filter_summary.set_theme(theme)
         if self.result:
@@ -1380,9 +1526,13 @@ class Inspector(QtWidgets.QWidget):
 
     def _set_busy(self, busy):
         self._busy = busy
+        self.workspace_selector.setEnabled(not busy)
+        self.new_workspace_button.setEnabled(not busy)
+        self.clear_workspaces_action.setEnabled(bool(self._workspaces) and not busy)
         self.target_editor.setEnabled(not busy)
         self.advanced.setEnabled(not busy)
         self.change_targets.setEnabled(not busy)
+        self.batch_action.setEnabled(not busy)
         self.clean.setEnabled(self.result is not None and not busy)
         self.run_button.setText("分析中…" if busy else ("重新分析" if self.result is not None else "分析"))
         self.run_button.setEnabled(not busy)
@@ -1407,11 +1557,32 @@ class Inspector(QtWidgets.QWidget):
 
     def _cancel_on_destroy(self):
         self._detach_focus_render()
+        if self.batch_dialog is not None:
+            self.batch_dialog.cancel_and_release()
+        # A host may delete the dock without sending Close. Restore only
+        # the temporary focus lease here; no calls on destroyed Qt controls.
+        origin, self._overview = self._overview, None
+        if origin is not None and self.result is not None:
+            try:
+                bridge.clear_focus(self.result)
+                view, state = origin
+                if cmd.get_state() != state:
+                    cmd.set("state", state)
+                cmd.set_view(view, quiet=1)
+            except (RuntimeError, ValueError, AttributeError):
+                pass
         self._cancel_requested = True
         if self._job is not None:
             self._job.cancel()
         if self._prepared is not None:
             _release_uncommitted(self._prepared)
+        for entry in list(self._workspaces.values()):
+            try:
+                bridge.clear_result(entry["result"])
+            except (RuntimeError, ValueError, AttributeError):
+                pass
+        self._workspaces.clear()
+        self._workspace_visibility.restore()
 
     def cancel_analysis(self):
         if not self._busy:
@@ -1430,6 +1601,7 @@ class Inspector(QtWidgets.QWidget):
             self._analysis_message = "已取消分析"
             self._analysis_done()
             return
+        self._remember_workspace()
         try:
             prepared = bridge.prepare_analysis(**self._analysis_request)
         except Exception as error:
@@ -1487,7 +1659,10 @@ class Inspector(QtWidgets.QWidget):
         self._progress_visible = True
         self._sync_status()
         QtCore.QTimer.singleShot(3500, self._hide_idle_progress)
-        if self._clear_after_job:
+        if self._clear_all_after_job:
+            self._clear_all_after_job = False
+            self.clear_all_workspaces()
+        elif self._clear_after_job:
             self._clear_after_job = False
             self.clear()
 
@@ -1497,17 +1672,40 @@ class Inspector(QtWidgets.QWidget):
             self._sync_status()
 
     def _commit_result(self, result):
+        incoming_view = tuple(cmd.get_view())
         previous = self.result
+        previous_identity = workspace_identity(previous) if previous is not None else None
+        self._suspend_current_workspace()
+        identity = workspace_identity(result)
+        for name, entry in list(self._workspaces.items()):
+            if workspace_identity(entry["result"]) == identity and entry["result"] is not result:
+                bridge.clear_result(entry["result"])
+                self._workspaces.pop(name, None)
+        entry = dict(result=result, title=workspace_title(result), identity=identity,
+                     inventory=self._workspace_visibility.molecular_objects(), view=None,
+                     stale=False, reason="", ui=None, focused=False,
+                     source_visibility={obj: True for obj in result.get("object_states", {})})
+        self._workspaces[result["name"]] = entry
+        self._display_result(result)
+        self._workspace_visibility.activate(result, entry["source_visibility"])
+        if previous_identity != identity:
+            cmd.set_view(incoming_view, quiet=1)
+        self._remember_workspace()
+        self._sync_workspace_selector()
+
+    def _display_result(self, result, scene=True):
         a, b = result["selection_a"], result["selection_b"]
         if a in self._target_labels and b in self._target_labels:
             result["target_labels"] = [self._target_labels[a], self._target_labels[b]]
         self._return_to_overview()
-        if cmd.get_state() != result["state"]:
+        if scene and cmd.get_state() != result["state"]:
             cmd.set("state", result["state"])
         self._reset_evidence_filter()
         if self.scope_dialog is not None:
             self.scope_dialog.close()
         self.result = result
+        self._notice_message = ""
+        self._progress_visible = False
         self._source_guard = bridge.result_guard(result)
         self._source_stale = False
         self._stale_reason = ""
@@ -1535,11 +1733,6 @@ class Inspector(QtWidgets.QWidget):
         self.residue_search.clear()
         self.residue_search.blockSignals(False)
         self.residue_search.setEnabled(True)
-        if previous is not None:
-            try:
-                bridge.clear_result(previous)
-            except Exception as error:
-                result["warnings"].append("清理上次三维标注时遇到问题 · " + str(error))
         for checkbox in self.filters.values():
             checkbox.blockSignals(True)
             checkbox.setChecked(True)
@@ -1599,6 +1792,7 @@ class Inspector(QtWidgets.QWidget):
                         or any(not btn.isChecked() for btn in self.filters.values()))
         self.summary.set_rows(self.result, self.visible_indices, expand_single=filtered)
         self.interaction_map.set_rows(self.result, self.visible_indices)
+        self.ligand_diagram.set_rows(self.result, self.visible_indices)
         pair_count = self.summary.topLevelItemCount()
         if self.review_dialog is not None:
             self._fill_review_list()
@@ -1632,6 +1826,10 @@ class Inspector(QtWidgets.QWidget):
             self.interaction_map.select_source(retained, as_pair=self._pair_selected)
             ids = (self._map_pair_indices(retained) if self._pair_selected else
                    [i for i in selected if i in visible])
+            self._set_evidence(ids, retained, self._pair_selected)
+        elif retained is not None and self.tabs.currentWidget() is self.ligand_diagram:
+            self.ligand_diagram.select_source(retained, as_pair=self._pair_selected)
+            ids = self._map_pair_indices(retained) if self._pair_selected else [retained]
             self._set_evidence(ids, retained, self._pair_selected)
         else:
             self._set_evidence([])
@@ -1924,6 +2122,7 @@ class Inspector(QtWidgets.QWidget):
             self._detach_focus_render()
             self.display_timer.setInterval(450)
             self._update_locate_buttons()
+            self._remember_workspace_action()
 
     def locate_current(self):
         self._locate(toggle=True)
@@ -1954,6 +2153,7 @@ class Inspector(QtWidgets.QWidget):
             self._update_locate_buttons()
             if notice:
                 self._notice(notice)
+            self._remember_workspace_action()
         except Exception as error:
             self._notice("三维定位提示 · " + str(error))
 
@@ -1963,6 +2163,8 @@ class Inspector(QtWidgets.QWidget):
             self.summary.select_source(index, as_pair=False)
         if self.tabs.currentWidget() is self.interaction_map:
             self.interaction_map.select_source(index, as_pair=False)
+        if self.tabs.currentWidget() is self.ligand_diagram:
+            self.ligand_diagram.select_source(index, as_pair=False)
         self._locate(toggle=False)
 
     def _fill_review_list(self):
@@ -2057,6 +2259,25 @@ class Inspector(QtWidgets.QWidget):
             self._set_evidence(indices, self.current_index if parent else index, parent)
             self._locate(toggle)
 
+    def _select_ligand_diagram(self, indices, index, parent, toggle):
+        popup = self.ligand_diagram._expanded_dialog
+        if indices and self.tabs.currentWidget() is not self.ligand_diagram and popup is not None and popup.isVisible():
+            self.tabs.setCurrentWidget(self.ligand_diagram)
+            self.ligand_diagram.select_source(index if index is not None else indices[0], as_pair=parent)
+        if self.tabs.currentWidget() is self.ligand_diagram and indices:
+            self._set_evidence(indices, index, parent)
+            self._locate(toggle)
+
+    def _ligand_overview(self):
+        popup = self.ligand_diagram._expanded_dialog
+        if self.tabs.currentWidget() is not self.ligand_diagram and popup is not None and popup.isVisible():
+            self.tabs.setCurrentWidget(self.ligand_diagram)
+            self.ligand_diagram.show_peptide_overview()
+        if self.tabs.currentWidget() is self.ligand_diagram:
+            self._return_to_overview()
+            self._set_evidence([])
+            self._remember_workspace_action()
+
     def _tree_reconciled(self, indices, current, parent):
         if self.tabs.currentWidget() is self.summary:
             self._set_evidence(indices, current, parent)
@@ -2068,7 +2289,8 @@ class Inspector(QtWidgets.QWidget):
         page = self.tabs.currentWidget()
         self.view_actions[page].setChecked(True)
         self.view_navigation.set_current({self.summary: "pair", self.contacts: "contact",
-                                          self.interaction_map: "map", self.warnings: "warnings"}[page])
+                                          self.interaction_map: "map", self.ligand_diagram: "ligand",
+                                          self.warnings: "warnings"}[page])
         if page is self.contacts and current in self.visible_indices:
             self.contacts.blockSignals(True)
             self.contacts.setCurrentCell(self.visible_indices.index(current), 0)
@@ -2080,13 +2302,14 @@ class Inspector(QtWidgets.QWidget):
             self._set_evidence(indices, current if parent else source, parent)
         elif page is self.contacts and 0 <= self.contacts.currentRow() < len(self.visible_indices):
             self._set_evidence([self.visible_indices[self.contacts.currentRow()]])
-        elif page is self.interaction_map:
+        elif page in (self.interaction_map, self.ligand_diagram):
+            diagram = page
             if current in self.visible_indices:
-                self.interaction_map.select_source(current, as_pair=self._pair_selected)
+                diagram.select_source(current, as_pair=self._pair_selected)
                 ids = self._map_pair_indices(current) if self._pair_selected else [current]
                 self._set_evidence(ids, current, self._pair_selected)
             else:
-                ids, source, parent = self.interaction_map.current_target()
+                ids, source, parent = diagram.current_target()
                 self._set_evidence(ids, source, parent)
         else:
             self._set_evidence([])
@@ -2107,6 +2330,17 @@ class Inspector(QtWidgets.QWidget):
         except Exception as error:
             QtWidgets.QMessageBox.warning(self, "无法清除标注", str(error))
             return
+        for name, entry in list(self._workspaces.items()):
+            if entry["result"] is self.result:
+                self._workspaces.pop(name, None)
+        if not self._workspaces:
+            self._workspace_visibility.restore()
+        else:
+            self._workspace_visibility.draft()
+        self._reset_result_ui()
+        self._sync_workspace_selector()
+
+    def _reset_result_ui(self):
         self.result = None
         self._source_guard = None
         self._source_stale = False
@@ -2136,11 +2370,13 @@ class Inspector(QtWidgets.QWidget):
         _fill(self.contacts, [])
         self.summary.set_rows(None, [])
         self.interaction_map.set_rows(None, [])
+        self.ligand_diagram.set_rows(None, [])
         self.warnings.clear()
         self.residue_search.clear()
         self.residue_search.setEnabled(False)
         for page, title in ((self.summary, "残基对"), (self.contacts, "接触"),
-                            (self.warnings, "提示"), (self.interaction_map, "二维关系图")):
+                            (self.warnings, "提示"), (self.interaction_map, "二维关系图"),
+                            (self.ligand_diagram, "配体结构图")):
             self.tabs.setTabText(self.tabs.indexOf(page), title)
         self.cards.show_result(None)
         self._set_evidence([])
@@ -2157,6 +2393,47 @@ class Inspector(QtWidgets.QWidget):
         self.export_menu.clear()
         self.save.setText("导出")
         self.save.setEnabled(False)
+
+    def export_scene(self, _checked=False):
+        if self.result is None or not self._check_structure(force=True):
+            return
+        from .scene_export import SceneExportDialog
+        if self.scene_export_dialog is not None:
+            self.scene_export_dialog.close()
+        self.scene_export_dialog = SceneExportDialog(
+            self.result, parent=self, visible_indices=None)
+        if hasattr(self.scene_export_dialog, "set_theme"):
+            self.scene_export_dialog.set_theme(self.theme)
+        self.scene_export_dialog.show()
+        self.scene_export_dialog.raise_()
+        self.scene_export_dialog.activateWindow()
+
+    def export_ligand_diagram(self, _checked=False):
+        if self.result is None or not self.visible_indices:
+            return
+        self.tabs.setCurrentWidget(self.ligand_diagram)
+        if hasattr(self.ligand_diagram, "has_diagram") and not self.ligand_diagram.has_diagram():
+            self._notice("当前目标没有可绘制的小分子或多肽结构；请检查目标选区。")
+            return
+        dialog = QtWidgets.QFileDialog(self, "导出配体结构图（当前筛选）")
+        dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
+        dialog.setNameFilters(["PNG 图片 (*.png)", "SVG 矢量图 (*.svg)"])
+        dialog.setDefaultSuffix("png")
+        dialog.selectFile(self.ligand_diagram.export_stem(stale=self._source_stale) + ".png")
+        if not dialog.exec_():
+            return
+        try:
+            filename = Path(dialog.selectedFiles()[0])
+            if filename.suffix.lower() not in (".png", ".svg"):
+                raise ValueError("请选择 .png 或 .svg 文件。")
+            if self.ligand_diagram.export_image(str(filename)) is False:
+                raise ValueError("无法写入配体结构图。")
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "导出失败", str(error))
+            return
+        QtWidgets.QToolTip.showText(self.save.mapToGlobal(QtCore.QPoint(0, -8)),
+                                   "已导出配体结构图\n" + filename.name,
+                                   self.save, QtCore.QRect(), 3500)
 
     def export_map(self, _checked=False):
         if self.result is None or not self.visible_indices:

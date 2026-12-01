@@ -3,12 +3,12 @@
 from pymol.Qt import QtCore, QtGui, QtWidgets
 
 
-_VIEWS = (("pair", "残基对"), ("contact", "接触"), ("map", "二维图"))
+_VIEWS = (("pair", "残基对"), ("contact", "接触"), ("ligand", "配体图"), ("map", "残基图"))
 _TITLES = dict(_VIEWS, warnings="结构提示")
 
 
 class ViewNavigation(QtWidgets.QWidget):
-    """Expose the three result views directly whenever their text fits."""
+    """Expose result views directly whenever their measured text fits."""
 
     changed = QtCore.Signal(object)
 
@@ -56,7 +56,7 @@ class ViewNavigation(QtWidgets.QWidget):
         self.compact_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
         self.compact_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.compact_button.setAccessibleName("选择结果视图")
-        self.compact_button.setToolTip("切换残基对、接触、二维图或结构提示")
+        self.compact_button.setToolTip("切换残基对、接触、配体结构图、残基关系图或结构提示")
         self.menu = QtWidgets.QMenu(self.compact_button)
         self.menu.setAttribute(QtCore.Qt.WA_TranslucentBackground, False)
         self.menu.setAutoFillBackground(True)
@@ -76,7 +76,7 @@ class ViewNavigation(QtWidgets.QWidget):
 
     def inline_width(self):
         """The measured space needed by the three labels, not a screen breakpoint."""
-        return sum(button.sizeHint().width() for button in self.buttons.values()) + 8
+        return sum(button.sizeHint().width() for button in self.buttons.values()) + 4 * max(0, len(self.buttons) - 1)
 
     def sizeHint(self):
         return QtCore.QSize(self.inline_width(), self._height())
