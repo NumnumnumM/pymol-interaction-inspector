@@ -2,7 +2,7 @@
 
 在 PyMOL 中分析蛋白–小分子、多肽或蛋白之间的相互作用，结合二维化学结构与三维定位查看接触细节。
 
-**作者：石帅** · **v2.9.6** · [下载安装包](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.9.6.zip) · [完整使用指南](docs/usage.md)
+**v2.9.7** · [下载安装包](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.9.7.zip) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
 
 ## 界面预览
 
@@ -41,7 +41,7 @@
 
 ## 安装
 
-1. 下载 [interaction_inspector-2.9.6.zip](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.9.6.zip)，无需解压。
+1. 下载 [interaction_inspector-2.9.7.zip](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.9.7.zip)，无需解压。
 2. 在 PyMOL 中选择 `Plugin → Plugin Manager → Install New Plugin`，安装该 ZIP。
 3. 重启 PyMOL，从插件菜单打开 **Interaction Inspector（相互作用分析）**。
 
@@ -57,7 +57,7 @@
 
 ## 文档与开发
 
-[完整使用指南](docs/usage.md) · [更新记录](CHANGELOG.md) · [v2.9.6 验证记录](docs/validation-2.9.6.md) · [反馈问题](https://github.com/NumnumnumM/pymol-interaction-inspector/issues)
+[完整使用指南](docs/usage.md) · [更新记录](CHANGELOG.md) · [v2.9.7 验证记录](docs/validation-2.9.7.md) · [反馈问题](https://github.com/NumnumnumM/pymol-interaction-inspector/issues)
 
 已在 Windows、PyMOL 3.1.8、Qt 5.15.15 环境验证。图形界面需要带 Qt 的桌面版 PyMOL，二维布局无需额外安装 RDKit。
 

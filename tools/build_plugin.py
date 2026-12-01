@@ -13,6 +13,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "interaction_inspector"
+LICENSE = ROOT / "LICENSE"
 
 
 def read_version():
@@ -35,6 +36,8 @@ def build(output_dir):
     modules = sorted(PACKAGE.glob("*.py"))
     if not modules or not (PACKAGE / "__init__.py").is_file():
         raise ValueError("Plugin package is missing")
+    if not LICENSE.is_file() or not LICENSE.read_bytes().strip():
+        raise ValueError("LICENSE is missing or empty; include the license with the plugin")
     output_dir = Path(output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     target = output_dir / ("interaction_inspector-" + version + ".zip")
@@ -44,6 +47,7 @@ def build(output_dir):
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for module in modules:
                 archive.write(module, arcname="interaction_inspector/" + module.name)
+            archive.write(LICENSE, arcname="interaction_inspector/LICENSE")
         os.replace(temporary, target)
     finally:
         if os.path.exists(temporary):

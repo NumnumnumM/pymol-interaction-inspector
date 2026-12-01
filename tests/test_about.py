@@ -12,7 +12,7 @@ except ImportError:
 
 if QtWidgets is not None:
     import interaction_inspector
-    from interaction_inspector.about import AboutDialog, AUTHOR, REPOSITORY_URL
+    from interaction_inspector.about import AboutDialog, REPOSITORY_URL
     from interaction_inspector.theme import PluginTheme
 
 
@@ -42,8 +42,10 @@ class AboutDialogTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_project_metadata_and_modeless_window(self):
-        self.assertEqual(AUTHOR, "石帅")
-        self.assertEqual(self.dialog.author_label.text(), AUTHOR)
+        self.assertFalse(hasattr(interaction_inspector, "__author__"))
+        self.assertEqual(interaction_inspector.__license__, "MIT")
+        self.assertFalse(hasattr(self.dialog, "author_label"))
+        self.assertFalse(any("作者" in label.text() for label in self.dialog.findChildren(QtWidgets.QLabel)))
         self.assertEqual(REPOSITORY_URL, "https://github.com/NumnumnumM/pymol-interaction-inspector")
         self.assertEqual(self.dialog.version_label.text(), interaction_inspector.__version__)
         self.assertEqual(self.dialog.title_label.text(), "Interaction Inspector")
@@ -70,7 +72,7 @@ class AboutDialogTests(unittest.TestCase):
         try:
             self.dialog.copy_button.click()
             self.assertEqual(clipboard.text(), self.dialog.information_text())
-            self.assertIn("作者：石帅", clipboard.text())
+            self.assertNotIn("作者", clipboard.text())
             self.assertIn("版本：" + interaction_inspector.__version__, clipboard.text())
             self.assertIn(REPOSITORY_URL, clipboard.text())
             self.assertNotIn("<a", clipboard.text())

@@ -2,15 +2,15 @@
 
 [返回仓库首页](../README.md)
 
-作者：**石帅** · [GitHub 仓库](https://github.com/NumnumnumM/pymol-interaction-inspector)
+[GitHub 项目主页](https://github.com/NumnumnumM/pymol-interaction-inspector)
 
 用于 PyMOL 的双目标非共价相互作用分析插件，提供中文界面、残基对列表、几何证据、交互式三维定位与 CSV / JSON 导出。适用于蛋白–配体及蛋白–蛋白接触检查。
 
-当前版本：**2.9.6**。目标选择精简为受体 A 和配体／第二蛋白 B 两行，搜索整合到下拉框，相同原子范围合并显示。默认不列出整对象、整链等范围；需要时打开“高级选择”。保留高度自适应、二维结构图、三维定位和导出功能。
+当前版本：**2.9.7**。目标选择精简为受体 A 和配体／第二蛋白 B 两行，搜索整合到下拉框，相同原子范围合并显示。默认不列出整对象、整链等范围；需要时打开“高级选择”。保留高度自适应、二维结构图、三维定位和导出功能。
 
 ## 安装与升级
 
-1. 下载 [interaction_inspector-2.9.6.zip](../dist/interaction_inspector-2.9.6.zip)，无需解压。
+1. 下载 [interaction_inspector-2.9.7.zip](../dist/interaction_inspector-2.9.7.zip)，无需解压。
 2. 在 PyMOL 中打开 `Plugin → Plugin Manager → Install New Plugin`，选择该 ZIP。
 3. 重启 PyMOL，从插件菜单打开 `Interaction Inspector（相互作用分析）`。
 
@@ -18,11 +18,15 @@
 
 已在 Windows、PyMOL 3.1.8 和 Qt 5.15.15 环境验证。图形界面需要带 Qt 的桌面版 PyMOL；使用 PyMOL 自带的 Python 环境即可，无需另外安装网络服务或分析后端。
 
-安装包校验值和本次验证范围见 [docs/validation-2.9.6.md](validation-2.9.6.md)。
+安装包校验值和本次验证范围见 [docs/validation-2.9.7.md](validation-2.9.7.md)。
 
 ## 关于插件
 
-点击插件顶部 **“··· → 关于 Interaction Inspector…”**。窗口显示作者 **石帅**、当前插件版本和 GitHub 仓库地址，可打开仓库或复制软件信息。关于窗口背景跟随 PyMOL 侧栏主题，打开和关闭不会更改当前分析或三维视图。
+点击插件顶部 **“··· → 关于 Interaction Inspector…”**。窗口显示当前插件版本和 GitHub 项目主页，可打开主页或复制软件信息。关于窗口背景跟随 PyMOL 侧栏主题，打开和关闭不会更改当前分析或三维视图。
+
+## 许可证
+
+本项目自 v2.9.7 起采用 [MIT License](../LICENSE)。安装包随附相同的许可证文本，完整使用与分发条件以该文件为准。
 
 ## 独立窗口与缩放
 
@@ -185,6 +189,6 @@ python -m unittest discover -s tests
 python tools/build_plugin.py
 ```
 
-构建脚本从 `interaction_inspector/__init__.py` 的 `__version__` 读取版本，生成 `dist/interaction_inspector-<版本>.zip`；只打包插件顶层 Python 模块，不会加入缓存、输入结构或测试文件。可用 `--output-dir` 指定其他输出目录。
+构建脚本从 `interaction_inspector/__init__.py` 的 `__version__` 读取版本，生成 `dist/interaction_inspector-<版本>.zip`；只打包插件顶层 Python 模块和仓库 `LICENSE`，不会加入缓存、输入结构或测试文件。可用 `--output-dir` 指定其他输出目录。
 
 变更见 [CHANGELOG.md](../CHANGELOG.md)，验证说明见 [docs/validation.md](validation.md)。

@@ -3,7 +3,6 @@
   "base_version": "2.9.2",
   "rules_version": "1.1.0",
   "date": "2026-12-01",
-  "author": "石帅",
   "repository_url": "https://github.com/NumnumnumM/pymol-interaction-inspector",
   "sha256": "9f4dffc68fdc44bb59c51bf6a4a0f4c774f45afee80009604904ac73ce8ca4d8",
   "module_count": 40,

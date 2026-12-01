@@ -6,11 +6,10 @@ import sys
 
 from pymol.Qt import QtCore, QtGui, QtWidgets
 
-from . import __author__, __url__
+from . import __url__
 from . import theme as theme_module
 
 
-AUTHOR = __author__
 REPOSITORY_URL = __url__
 _PACKAGE = sys.modules[__package__]
 _DESCRIPTION = "检查非共价相互作用，查看残基与几何证据，并联动三维结构与配体相互作用图。"
@@ -50,7 +49,7 @@ class AboutDialog(QtWidgets.QDialog):
         self.setWindowModality(QtCore.Qt.NonModal)
         self.setModal(False)
         self.setMinimumWidth(320)
-        self.resize(480, 360)
+        self.resize(480, 330)
         self.setAutoFillBackground(True)
 
         layout = QtWidgets.QVBoxLayout(self)
@@ -74,14 +73,11 @@ class AboutDialog(QtWidgets.QDialog):
         details.setHorizontalSpacing(18)
         details.setVerticalSpacing(7)
         self.version_label = self._label(_version())
-        self.author_label = self._label(AUTHOR)
-        for row, (caption, value) in enumerate((("版本", self.version_label),
-                                               ("作者", self.author_label))):
-            caption_label = self._label(caption, "iiAboutCaption")
-            caption_label.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
-                                        QtWidgets.QSizePolicy.Fixed)
-            details.addWidget(caption_label, row, 0)
-            details.addWidget(value, row, 1)
+        version_caption = self._label("版本", "iiAboutCaption")
+        version_caption.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
+                                      QtWidgets.QSizePolicy.Fixed)
+        details.addWidget(version_caption, 0, 0)
+        details.addWidget(self.version_label, 0, 1)
         details.setColumnStretch(1, 1)
         layout.addLayout(details)
 
@@ -138,8 +134,8 @@ class AboutDialog(QtWidgets.QDialog):
 
     def information_text(self):
         """Plain project information, suitable for a clipboard or bug report."""
-        return "Interaction Inspector / 相互作用分析\n版本：{}\n作者：{}\nGitHub：{}\n{}".format(
-            _version(), AUTHOR, REPOSITORY_URL, _DESCRIPTION)
+        return "Interaction Inspector / 相互作用分析\n版本：{}\nGitHub：{}\n{}".format(
+            _version(), REPOSITORY_URL, _DESCRIPTION)
 
     def copy_information(self):
         QtWidgets.QApplication.clipboard().setText(self.information_text())
