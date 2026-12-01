@@ -18,6 +18,7 @@ from .ligand_layout import layout_molecule, ligand_candidates, prepare_chemical_
 from .peptide_model import peptide_candidates, build_peptide_model
 from .peptide_layout import layout_peptide
 from .peptide_drawing import render_peptide_scene
+from .small_molecule import build_small_molecule_model, layout_small_molecule
 from .theme import _legible
 from .controls import TargetComboBox
 from .diagram_window import DiagramWindow
@@ -308,10 +309,12 @@ class LigandDiagram(QtWidgets.QWidget):
         self._peptide_models = {}
         self._peptide_layouts = {}
         self._peptide_mode = False
+        self._small_molecule_mode = False
         self._peptide_detail_index = None
         self._peptide_last_activated = None
         self._peptide_overview_camera = None
         self._peptide_plan = None
+        self._small_molecule_plan = None
         self._expanded_dialog = None
         self.number_items = {}
         self._manual_zoom = False
@@ -482,6 +485,8 @@ class LigandDiagram(QtWidgets.QWidget):
         self.number_items = {}
         self._peptide_plan = None
         self._peptide_mode = False
+        self._small_molecule_mode = False
+        self._small_molecule_plan = None
         self.peptide_controls.hide()
         if not self.theme:
             return
@@ -491,87 +496,17 @@ class LigandDiagram(QtWidgets.QWidget):
             return
         candidate = next((c for c in self._candidates if c["key"] == self._ligand_key), None)
         self._peptide_mode = bool(candidate and candidate.get("residue_keys"))
-        self.peptide_controls.setVisible(self._peptide_mode)
+        self._small_molecule_mode = bool(candidate and not self._peptide_mode)
+        self.peptide_controls.setVisible(self._uses_structure_diagram())
         self.disclaimer.setText(_PEPTIDE_DISCLAIMER if self._peptide_mode else _DISCLAIMER)
         self.ligand_selector.setEnabled(bool(self._candidates))
         if candidate is None:
             self._empty("目标中没有可绘制的小分子或多肽链。\n请检查目标选区与结构快照。")
             return
-        if self._peptide_mode:
-            self._build_peptide(candidate, center)
-            return
-        atoms = candidate["atoms"]
-        if self._ligand_key not in self._layout_cache:
-            self._layout_cache[self._ligand_key] = layout_molecule(atoms, self._structure.get("bonds", []))
-        drawing = self._layout_cache[self._ligand_key]
-        points = {key: QtCore.QPointF(x*32, y*32) for key, (x, y) in drawing["positions"].items()}
-        # A portrait orientation uses the dock's height for extended ligands.
-        # This rigid rotation changes no atom placement relative to its bonds.
-        if points:
-            molecule_width = max(p.x() for p in points.values())-min(p.x() for p in points.values())
-            molecule_height = max(p.y() for p in points.values())-min(p.y() for p in points.values())
-            if molecule_width > 250 and molecule_width > molecule_height*1.3:
-                points = {key: QtCore.QPointF(-point.y(), point.x()) for key, point in points.items()}
-        degree = defaultdict(int)
-        for a, b, order in drawing["bonds"]:
-            self.scene.addItem(_BondItem(self, points[a], points[b], order))
-            degree[a] += 1
-            degree[b] += 1
-        for atom in atoms:
-            key = atom["id"]
-            if key not in points:
-                continue
-            item = _AtomItem(self, atom, degree[key])
-            item.setPos(points[key])
-            self.scene.addItem(item)
-            self.atom_items[key] = item
-        rows = self.result.get("interactions", [])
-        channels = defaultdict(list)
-        anchors = defaultdict(list)
-        others = {}
-        for index in self.visible_indices:
-            if not isinstance(index, int) or not 0 <= index < len(rows):
-                raise ValueError("配体图中的记录索引无效。")
-            row = rows[index]
-            side = "a" if row["a_residue"] == self._ligand_key else "b" if row["b_residue"] == self._ligand_key else None
-            if side is None:
-                continue
-            pair = (row["a_residue"], row["b_residue"])
-            self.pair_indices.setdefault(pair, []).append(index)
-            channel = (pair, row["type"], row["status"])
-            channels[channel].append(index)
-            anchors[channel].extend(points[key] for key in row.get(side+"_ids", []) if key in points)
-            others[pair] = row["b_residue"] if side == "a" else row["a_residue"]
-        if self._selected_pair not in self.pair_indices:
-            self._selected_pair = self._selected_index = None
-            self._selected_members = []
-        else:
-            self._selected_members = [i for i in self._selected_members if i in self.pair_indices[self._selected_pair]]
-            if not self._as_pair and self._selected_index not in self._selected_members:
-                self._selected_pair = self._selected_index = None
-        self._build_contacts(points, rows, channels, anchors, others)
-        count = sum(map(len, self.pair_indices.values()))
-        snapshot = "旧快照 · " if self.result.get("source_validation", {}).get("status") == "changed" else ""
-        self.count_label.setText(snapshot+"{} 个重原子 · {} 个接触残基 · {} 条记录".format(len(points), len(self.pair_indices), count))
-        warnings = list(drawing["warnings"])
-        if len(points) == 1:
-            warnings.append("单原子配体；不绘制化学键。")
-        if not channels:
-            warnings.append("当前筛选下，此配体没有接触记录。")
-        self.hint.setText("；".join(warnings) if warnings else "点击残基或相互作用线联动三维；Ctrl＋滚轮缩放。")
-        kinds = [kind for kind in COLORS if any(channel[1] == kind for channel in channels)]
-        entries = ["<span style='color:{}'>━ {}</span>".format(self.kind_color(kind).name(), escape(_NAMES[kind])) for kind in kinds]
-        self.legend.setText("　".join(entries) + ("<br>长虚线：符合判据　点线：候选" if entries else ""))
-        bounds = self.scene.itemsBoundingRect().adjusted(-22, -24, 22, 24)
-        self.scene.setSceneRect(bounds)
-        for button in (self.fit_button, self.zoom_in, self.zoom_out, self.expand_button):
-            button.setEnabled(bool(points))
-        if self._manual_zoom:
-            self.view.centerOn(center)
-        else:
-            self._fit_timer.start(0)
-        self._update_highlights()
-        self._sync_expanded_context()
+        self._build_peptide(candidate, center)
+
+    def _uses_structure_diagram(self):
+        return self._peptide_mode or self._small_molecule_mode
 
     @staticmethod
     def _candidate_contains(candidate, residue):
@@ -584,30 +519,36 @@ class LigandDiagram(QtWidgets.QWidget):
                 if len(self._peptide_models) >= 8:
                     self._peptide_models.clear()
                     self._peptide_layouts.clear()
-                self._peptide_models[cache_key] = build_peptide_model(
+                build_model = build_peptide_model if self._peptide_mode else build_small_molecule_model
+                self._peptide_models[cache_key] = build_model(
                     self._structure, self.result.get("interactions", []), candidate,
                     visible_indices=self.visible_indices)
             model = self._peptide_models[cache_key]
             indices = {row["index"] for row in model.get("rows", ())}
             if self._peptide_detail_index not in indices:
                 self._peptide_detail_index = None
+            if self._selected_index not in indices and not self._as_pair:
+                self._selected_pair = self._selected_index = None
+                self._selected_members = []
             plan_key = cache_key + (self._peptide_detail_index,)
             if plan_key not in self._peptide_layouts:
-                self._peptide_layouts[plan_key] = layout_peptide(
+                make_layout = layout_peptide if self._peptide_mode else layout_small_molecule
+                self._peptide_layouts[plan_key] = make_layout(
                     model, width=1000, detail_index=self._peptide_detail_index)
             plan = self._peptide_layouts[plan_key]
             if len(self._peptide_layouts) > 24:
                 self._peptide_layouts = {plan_key: plan}
             self._peptide_plan = plan
+            self._small_molecule_plan = plan if self._small_molecule_mode else None
             rendered = render_peptide_scene(self, plan)
             for name in ("pair_indices", "pair_edges", "node_items", "atom_items", "number_items"):
                 setattr(self, name, rendered.get(name, {}))
         except (ValueError, TypeError, KeyError) as error:
             self.scene.clear()
-            self._peptide_plan = None
+            self._peptide_plan = self._small_molecule_plan = None
             self.pair_indices, self.pair_edges, self.node_items, self.atom_items = {}, {}, {}, {}
             self.number_items = {}
-            self._empty("多肽化学结构图无法生成：\n" + str(error))
+            self._empty("化学结构图无法生成：\n" + str(error))
             return
         detail = self._peptide_detail_index is not None
         self.overview_button.setChecked(not detail)
@@ -639,7 +580,7 @@ class LigandDiagram(QtWidgets.QWidget):
         self._update_highlights()
 
     def activate_peptide_contact(self, index):
-        if not self._peptide_mode or self.result is None or index not in self.visible_indices:
+        if not self._uses_structure_diagram() or self.result is None or index not in self.visible_indices:
             return False
         if self._peptide_last_activated == index and self._peptide_detail_index == index:
             self.show_peptide_overview(emit=True)
@@ -656,7 +597,7 @@ class LigandDiagram(QtWidgets.QWidget):
         return True
 
     def show_peptide_overview(self, emit=False):
-        if not self._peptide_mode:
+        if not self._uses_structure_diagram():
             return
         camera = self._peptide_overview_camera
         self._peptide_detail_index = self._peptide_last_activated = None
@@ -700,7 +641,7 @@ class LigandDiagram(QtWidgets.QWidget):
         index = state.get("detail")
         if isinstance(index, int) and index in self.visible_indices:
             self.select_source(index, as_pair=False)
-        elif self._peptide_mode:
+        elif self._uses_structure_diagram():
             self.show_peptide_overview()
         self._restore_camera(state)
 
@@ -721,7 +662,7 @@ class LigandDiagram(QtWidgets.QWidget):
     def _sync_expanded_context(self):
         if self._expanded_dialog is not None:
             token = (id(self.result), self._ligand_key, tuple(self.visible_indices),
-                     self._peptide_detail_index if self._peptide_mode else None)
+                     self._peptide_detail_index if self._uses_structure_diagram() else None)
             self._expanded_dialog.sync_context(token)
 
     def _build_contacts(self, points, rows, channels, anchors, others):
@@ -810,7 +751,7 @@ class LigandDiagram(QtWidgets.QWidget):
             combo_index = self.ligand_selector.findData(candidate["key"])
             self.ligand_selector.setCurrentIndex(combo_index)
         pair = (row["a_residue"], row["b_residue"])
-        if self._peptide_mode:
+        if self._uses_structure_diagram():
             self._selected_pair, self._selected_index, self._as_pair = pair, None if as_pair else index, as_pair
             desired = None if as_pair else index
             self._selected_members = [i for i in self.visible_indices if
@@ -843,7 +784,7 @@ class LigandDiagram(QtWidgets.QWidget):
 
     def export_stem(self, stale=False):
         from .export_names import suggested_export_stem, suggested_scene_export_stem
-        if self._peptide_mode and self._peptide_detail_index is not None:
+        if self._uses_structure_diagram() and self._peptide_detail_index is not None:
             stem = suggested_scene_export_stem(self.result, [self._peptide_detail_index], detail=True)
             return stem + ("_stale" if stale else "") + "_chemical"
         return suggested_export_stem(self.result, stale=stale) + ("_peptide_overview" if self._peptide_mode else "_ligand")
@@ -904,7 +845,7 @@ class LigandDiagram(QtWidgets.QWidget):
                 legend_x, legend_y = 16., legend_y+21
             legend_entries.append((kind, legend_x, legend_y))
             legend_x += entry_width
-        warning = getattr(self, "_peptide_warning", "") if self._peptide_mode else (self.hint.text() if self.hint.text() != "点击残基或相互作用线联动三维；Ctrl＋滚轮缩放。" else "")
+        warning = getattr(self, "_peptide_warning", "") if self._uses_structure_diagram() else (self.hint.text() if self.hint.text() != "点击残基或相互作用线联动三维；Ctrl＋滚轮缩放。" else "")
         disclaimer = _PEPTIDE_DISCLAIMER if self._peptide_mode else _DISCLAIMER
         candidate = next((c for c in self._candidates if c["key"] == self._ligand_key), {})
         caption = candidate.get("label") or _short(self._ligand_key)
@@ -936,7 +877,7 @@ class LigandDiagram(QtWidgets.QWidget):
                 raise ValueError("无法创建配体图图片；请缩小筛选范围。")
             device.fill(QtGui.QColor(self.theme.values["base"]))
             device.setText("Description", disclaimer)
-            if self._peptide_mode:
+            if self._uses_structure_diagram():
                 device.setText("Contact source indices", ",".join(str(c["index"]) for c in (self._peptide_plan or {}).get("contacts", ())))
                 device.setText("Diagram scope", "single contact" if self._peptide_detail_index is not None else "all visible contacts")
             device.setText("Ligand", str(self._ligand_key))

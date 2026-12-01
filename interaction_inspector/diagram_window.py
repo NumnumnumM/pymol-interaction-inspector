@@ -226,7 +226,7 @@ class DiagramWindow(QtWidgets.QDialog):
         self._context = token
         self._context_result = self.owner.result
         self.context_label.setText(self.owner.count_label.text())
-        self.overview_button.setVisible(self.owner._peptide_mode)
+        self.overview_button.setVisible(self.owner._uses_structure_diagram())
         if changed:
             previous = self._cameras.get(token)
             if previous:
