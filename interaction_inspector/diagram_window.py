@@ -5,6 +5,8 @@ import math
 
 from pymol.Qt import QtCore, QtGui, QtWidgets
 
+from .controls import DiagramBackButton
+
 
 _QT = QtCore.Qt
 
@@ -133,12 +135,18 @@ class DiagramWindow(QtWidgets.QDialog):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(9)
         header = QtWidgets.QHBoxLayout()
+        self.overview_button = DiagramBackButton()
+        self.overview_button.clicked.connect(lambda: owner.show_peptide_overview(emit=True))
+        self.overview_button.hide()
+        self.overview_button.setEnabled(False)
+        header.addWidget(self.overview_button)
         self.context_label = QtWidgets.QLabel("配体相互作用图")
         self.context_label.setWordWrap(True)
         header.addWidget(self.context_label, 1)
-        self.overview_button = QtWidgets.QPushButton("全部接触")
-        self.overview_button.clicked.connect(lambda: owner.show_peptide_overview(emit=True))
-        header.addWidget(self.overview_button)
+        self.back_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Alt+Left"), self)
+        self.back_shortcut.setContext(_QT.WidgetWithChildrenShortcut)
+        self.back_shortcut.activated.connect(self.overview_button.click)
+        self.back_shortcut.setEnabled(False)
         self.fullscreen_button = QtWidgets.QPushButton("全屏")
         self.fullscreen_button.setToolTip("F11 全屏，Esc 返回窗口")
         self.fullscreen_button.clicked.connect(self.toggle_fullscreen)
@@ -211,6 +219,7 @@ class DiagramWindow(QtWidgets.QDialog):
           QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;border:0;background:transparent;}
           QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
         """ % theme.values)
+        self.overview_button.apply_theme(theme)
 
     def before_scene_change(self):
         if self._context is not None and not self.owner.scene.sceneRect().isEmpty():
@@ -226,7 +235,11 @@ class DiagramWindow(QtWidgets.QDialog):
         self._context = token
         self._context_result = self.owner.result
         self.context_label.setText(self.owner.count_label.text())
-        self.overview_button.setVisible(self.owner._uses_structure_diagram())
+        detail = (self.owner._uses_structure_diagram() and self.owner.has_diagram()
+                  and self.owner._peptide_detail_index is not None)
+        self.overview_button.setVisible(detail)
+        self.overview_button.setEnabled(detail)
+        self.back_shortcut.setEnabled(detail)
         if changed:
             previous = self._cameras.get(token)
             if previous:

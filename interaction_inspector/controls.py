@@ -286,6 +286,12 @@ def line_icon(name, color, size=16):
             path.quadTo(13, 6.5, 13, 10)
             path.quadTo(13, 13, 9.5, 13)
             path.lineTo(6.5, 13)
+        elif name == "back":
+            path.moveTo(13, 8)
+            path.lineTo(3, 8)
+            path.moveTo(7, 4)
+            path.lineTo(3, 8)
+            path.lineTo(7, 12)
         elif name == "export":
             path.moveTo(8, 2.5)
             path.lineTo(8, 10)
@@ -303,3 +309,29 @@ def line_icon(name, color, size=16):
         painter.end()
         icon.addPixmap(pixmap)
     return icon
+
+
+class DiagramBackButton(ActionButton):
+    """The same explicit overview action in the dock and diagram window."""
+
+    def __init__(self, parent=None):
+        super().__init__("返回全部接触", parent)
+        self.setObjectName("iiDiagramBack")
+        self.setProperty("monochromeIcon", True)
+        self.setIconSize(QtCore.QSize(16, 16))
+        self.setAutoDefault(False)
+        self.setDefault(False)
+        self.setAccessibleName("返回全部接触总览")
+        self.setToolTip("返回当前筛选的全部接触，并恢复进入详情前的取景。快捷键：Alt＋←。")
+        self.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
+
+    def apply_theme(self, theme):
+        self.setIcon(line_icon("back", theme.values["select_ink"]))
+        self.setStyleSheet("""
+          QPushButton#iiDiagramBack {background:%(selected)s;color:%(select_ink)s;
+            border:1px solid %(accent)s;border-radius:2px;padding:4px 10px;
+            min-height:24px;font-size:12px;font-weight:600;}
+          QPushButton#iiDiagramBack:hover {background:%(hover)s;}
+          QPushButton#iiDiagramBack:pressed {background:%(surface)s;}
+          QPushButton#iiDiagramBack:focus {border-color:%(focus)s;}
+        """ % theme.values)

@@ -4,10 +4,13 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from pymol import cmd
-from pymol.Qt import QtCore, QtWidgets
+from pymol.Qt import QtCore, QtGui, QtWidgets
 
+from . import bridge
 from .bridge import _model_selection
+from .controls import TargetComboBox
 from .engine import _WATER
+from .theme import PluginTheme
 
 
 def _field(name, value):
@@ -33,6 +36,7 @@ class Target:
     expression: str
     state: int
     indices: tuple
+    scope: bool = False
 
     def resolved(self):
         # PyMOL treats some quoted identifiers as patterns. Confirm membership
@@ -89,7 +93,10 @@ def available_targets(state=None):
     """Read protein chains and ligand residues that have coordinates in state."""
     state = int(state or cmd.get_state())
     receptors, ligands, unresolved = [], [], []
+    private = _private_objects()
     for model in sorted(cmd.get_object_list('(all)')):
+        if model in private or cmd.get_type(model) != 'object:molecule':
+            continue
         model_expr = _model_selection(model)
         count = cmd.count_states(model_expr)
         effective = 1 if count == 1 else state
@@ -105,7 +112,7 @@ def available_targets(state=None):
                                     tuple(sorted(indices))))
         if len(chains) > 1:
             indices = tuple(sorted(i for chain_indices in chains.values() for i in chain_indices))
-            receptors.append(Target(model, model + ' / 全部蛋白链', protein, effective, indices))
+            receptors.append(Target(model, model + ' / 全部蛋白链', protein, effective, indices, scope=True))
 
         structure = cmd.get_model(model_expr + ' and not polymer and not solvent', effective)
         neighbors = defaultdict(list)
@@ -137,56 +144,396 @@ def available_targets(state=None):
     return receptors, ligands, unresolved
 
 
-class LigandTargetDialog(QtWidgets.QDialog):
-    """Apply returns receptor A and ligand B; browsing does not edit the scene."""
+def _private_objects():
+    """Known plugin-owned displays; never filter user objects by name prefix."""
+    return {name for result in bridge._RESULTS.values()
+            for name in [result.get('name'), *result.get('scene_objects', {}).values()] if name}
 
-    def __init__(self, state, parent=None):
+
+def _membership(expression, state):
+    """Canonical actual membership, including effective state for each object."""
+    members = []
+    for model in sorted(cmd.get_object_list(expression)):
+        if cmd.get_type(model) != 'object:molecule':
+            continue
+        count = cmd.count_states(_model_selection(model))
+        effective = 1 if count == 1 else state
+        if effective > count:
+            continue
+        indices = []
+        selection = '(' + expression + ') and (' + _model_selection(model) + ')'
+        cmd.iterate_state(effective, selection, 'indices.append(index)', space={'indices': indices})
+        if indices:
+            members.append((model, effective, tuple(sorted(set(indices)))))
+    return tuple(members)
+
+
+def target_options(state=None, advanced=False, role=None):
+    """Return unique targets, keeping broader scopes behind advanced mode.
+
+    Identity is the actual atom membership in each object's effective state.
+    Meaningful protein/ligand names win over identical named/object/chain aliases.
+    Different objects or states are never merged. A defaults to protein chains;
+    B and an unspecified role include both ligands and protein chains.
+    """
+    state = int(state or cmd.get_state())
+    receptors, ligands, _unresolved = available_targets(state)
+    choices, seen = [], set()
+    def append(kind, label, expression, target=None):
+        identity = ((target.model, target.state, tuple(sorted(set(target.indices)))),) if target else _membership(expression, state)
+        if not identity or identity in seen:
+            return
+        seen.add(identity)
+        choices.append(dict(label=label, expression=expression, kind=kind,
+                            target=target, membership=identity))
+    for target in receptors:
+        if not advanced and target.scope:
+            continue
+        append('protein', '蛋白链 · ' + target.label, target.resolved(), target)
+    if advanced or str(role or '').upper() != 'A':
+        for target in ligands:
+            append('ligand', '配体 · ' + target.label, target.resolved(), target)
+    if not advanced:
+        return choices
+    private = bridge.display_selections()
+    for name in sorted(cmd.get_names('selections')):
+        if name not in private:
+            append('selection', '命名选区 · ' + name, '%' + name)
+    private_objects = _private_objects()
+    for model in sorted(cmd.get_object_list('(all)')):
+        if model in private_objects or cmd.get_type(model) != 'object:molecule':
+            continue
+        expr = _model_selection(model)
+        count = cmd.count_states(expr)
+        effective = 1 if count == 1 else state
+        if effective > count:
+            continue
+        records = []
+        cmd.iterate_state(effective, expr, 'records.append((model,index,chain))', space={'records': records})
+        records = [r for r in records if r[0] == model]
+        if not records:
+            continue
+        target = Target(model, '整个对象 · ' + model, expr, effective,
+                        tuple(sorted(r[1] for r in records)))
+        append('object', target.label, target.resolved(), target)
+        for chain in sorted({r[2] for r in records}):
+            target = Target(model, '整条链 · ' + _chain_label(model, '', chain),
+                            expr + ' and ' + _field('chain', chain), effective,
+                            tuple(sorted(r[1] for r in records if r[2] == chain)))
+            append('chain', target.label, target.resolved(), target)
+    return choices
+
+
+class TargetSelectionComboBox(TargetComboBox):
+    """Search readable targets in the dropdown; expose only committed selections.
+
+    Search has its own field in the dropdown. It never replaces a committed
+    selection or becomes a PyMOL expression. Advanced mode additionally permits
+    raw expressions in the main field. Programmatic workspace setters preserve
+    custom selections even when the advanced editor is subsequently hidden.
+    """
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._advanced = False
+        self._custom_expression = ''
+        self._setting = False
+        self._search_popup = None
+        self.setEditable(True)
+        self.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+        self.setCompleter(None)
+        self.lineEdit().setReadOnly(True)
+        self.lineEdit().installEventFilter(self)
+        self.currentIndexChanged.connect(self._index_changed)
+
+    def displayText(self):
+        return super().currentText()
+
+    def currentText(self):
+        visible = self.displayText()
+        index = self.currentIndex()
+        choice = self.itemData(index) if index >= 0 else None
+        if isinstance(choice, dict) and visible == self.itemText(index):
+            return str(choice['expression'])
+        return visible if self._advanced else self._custom_expression
+
+    def _index_changed(self, index):
+        if not self._setting and index >= 0:
+            self._custom_expression = ''
+
+    def _expression_index(self, expression):
+        for index in range(self.count()):
+            choice = self.itemData(index)
+            if isinstance(choice, dict) and choice.get('expression') == expression:
+                return index
+        return -1
+
+    def set_advanced(self, enabled):
+        saved = self.currentText()
+        self.hidePopup()
+        self._advanced = bool(enabled)
+        self.lineEdit().setReadOnly(not self._advanced)
+        self.setEditText(saved)
+
+    def setEditText(self, expression):
+        expression = str(expression)
+        self._setting = True
+        try:
+            index = self._expression_index(expression)
+            if index >= 0:
+                self._custom_expression = ''
+                self.setCurrentIndex(index)
+                super().setEditText(self.itemText(index))
+            else:
+                self._custom_expression = expression
+                self.setCurrentIndex(-1)
+                visible = expression if self._advanced or not expression else '已保留的高级选区'
+                super().setEditText(visible)
+        finally:
+            self._setting = False
+
+    def setCurrentText(self, expression):
+        self.setEditText(expression)
+
+    def set_options(self, choices):
+        saved = self.currentText()
+        self.hidePopup()
+        blocked = self.blockSignals(True)
+        try:
+            self.clear()
+            for choice in choices:
+                data = dict(choice)
+                self.addItem(str(data['label']), data)
+                self.setItemData(self.count()-1, str(data['expression']), QtCore.Qt.ToolTipRole)
+            self.setEditText(saved)
+        finally:
+            self.blockSignals(blocked)
+
+    def _make_search_popup(self):
+        popup = QtWidgets.QFrame(self, QtCore.Qt.Popup | QtCore.Qt.FramelessWindowHint)
+        popup.setObjectName('iiTargetSearchPopup')
+        popup.setAttribute(QtCore.Qt.WA_TranslucentBackground, False)
+        popup.setAutoFillBackground(True)
+        layout = QtWidgets.QVBoxLayout(popup)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+        self.search_edit = QtWidgets.QLineEdit(popup)
+        self.search_edit.setAccessibleName('搜索分析目标')
+        self.search_edit.setPlaceholderText('搜索对象、链或配体，如 UNL')
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_list = QtWidgets.QListWidget(popup)
+        self.search_list.setAccessibleName('匹配的分析目标')
+        self.search_list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.search_message = QtWidgets.QLabel(popup)
+        self.search_message.setWordWrap(True)
+        self.search_message.setTextFormat(QtCore.Qt.PlainText)
+        layout.addWidget(self.search_edit)
+        layout.addWidget(self.search_list, 1)
+        layout.addWidget(self.search_message)
+        self.search_edit.textChanged.connect(self._filter_search)
+        self.search_edit.returnPressed.connect(self._commit_search)
+        self.search_list.itemClicked.connect(self._commit_search_item)
+        self.search_list.itemActivated.connect(self._commit_search_item)
+        self.search_edit.installEventFilter(self)
+        self.search_list.installEventFilter(self)
+        self._search_popup = popup
+
+    def _filter_search(self, text):
+        query = text.strip().casefold()
+        self.search_list.clear()
+        for index in range(self.count()):
+            choice = self.itemData(index)
+            if not isinstance(choice, dict) or query not in str(choice['label']).casefold():
+                continue
+            item = QtWidgets.QListWidgetItem(str(choice['label']), self.search_list)
+            item.setData(QtCore.Qt.UserRole, str(choice['expression']))
+            item.setToolTip(str(choice['expression']))
+        count = self.search_list.count()
+        self.search_list.setCurrentRow(0 if count else -1)
+        self.search_message.setText('没有匹配目标，请修改搜索词。' if not count else '')
+        self.search_message.setVisible(not count)
+
+    def _commit_search(self):
+        self._commit_search_item(self.search_list.currentItem())
+
+    def _commit_search_item(self, item):
+        if item is None:
+            return
+        expression = item.data(QtCore.Qt.UserRole)
+        index = self._expression_index(expression)
+        if index < 0:
+            return
+        choice = self.itemData(index)
+        try:
+            target = choice.get('target')
+            if target is not None:
+                expression = target.resolved()
+            elif choice.get('membership') and _membership(expression, int(cmd.get_state())) != choice['membership']:
+                raise ValueError('目标已改变，请刷新目标后重新选择。')
+        except Exception as error:
+            self.search_message.setText(str(error))
+            self.search_message.show()
+            return
+        self.setCurrentText(expression)
+        self.hidePopup()
+        self.setFocus(QtCore.Qt.OtherFocusReason)
+        # A deliberate choice has the same public activation signal as the
+        # native QComboBox popup. The line edit signal handles validation.
+        self.activated[int].emit(self.currentIndex())
+
+    def showPopup(self):
+        if self._search_popup is None:
+            self._make_search_popup()
+        popup = self._search_popup
+        theme = PluginTheme(self.palette().color(QtGui.QPalette.Window).name())
+        popup.setPalette(theme.palette(popup.palette()))
+        popup.setStyleSheet("""
+          QFrame#iiTargetSearchPopup {background:%(base)s;color:%(text)s;border:1px solid %(border)s;}
+          QLineEdit {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;padding:6px;}
+          QListWidget {background:%(base)s;color:%(text)s;border:0;outline:0;}
+          QListWidget::item {padding:6px 4px;}
+          QListWidget::item:selected {background:%(selected)s;color:%(select_ink)s;}
+          QLabel {background:transparent;color:%(muted)s;}
+        """ % theme.values)
+        self.search_edit.clear()
+        self._filter_search('')
+        screen = self.screen() or QtWidgets.QApplication.primaryScreen()
+        area = screen.availableGeometry() if screen else QtCore.QRect(0, 0, 1440, 1000)
+        width = min(max(self.width(), 320), max(160, area.width()-16))
+        height = min(360, max(130, 76+min(8, max(1, self.count()))*32), max(120, area.height()-16))
+        anchor = self.mapToGlobal(QtCore.QPoint(0, self.height()))
+        x = min(max(area.left()+4, anchor.x()), area.right()-width-3)
+        y = anchor.y() if anchor.y()+height <= area.bottom()-4 else self.mapToGlobal(QtCore.QPoint(0, 0)).y()-height
+        y = max(area.top()+4, min(y, area.bottom()-height-3))
+        popup.setGeometry(x, y, width, height)
+        popup.show()
+        popup.raise_()
+        self.search_edit.setFocus(QtCore.Qt.PopupFocusReason)
+
+    def hidePopup(self):
+        if self._search_popup is not None:
+            self._search_popup.hide()
+        super().hidePopup()
+
+    def eventFilter(self, watched, event):
+        if (watched is self.lineEdit() and not self._advanced
+                and event.type() == QtCore.QEvent.MouseButtonPress
+                and event.button() == QtCore.Qt.LeftButton):
+            self.showPopup()
+            return True
+        if event.type() == QtCore.QEvent.KeyPress:
+            key = event.key()
+            if self._search_popup is not None and watched in (self.search_edit, self.search_list):
+                if key == QtCore.Qt.Key_Escape:
+                    self.hidePopup()
+                    self.setFocus(QtCore.Qt.OtherFocusReason)
+                    return True
+                if key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+                    self._commit_search()
+                    return True
+                if watched is self.search_edit and key in (QtCore.Qt.Key_Down, QtCore.Qt.Key_Up):
+                    delta = 1 if key == QtCore.Qt.Key_Down else -1
+                    row = min(self.search_list.count()-1, max(0, self.search_list.currentRow()+delta))
+                    self.search_list.setCurrentRow(row)
+                    return True
+            if watched is self.lineEdit() and not self._advanced:
+                plain = not (event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.AltModifier | QtCore.Qt.MetaModifier))
+                if key == QtCore.Qt.Key_Down or (plain and event.text().isprintable() and event.text()):
+                    self.showPopup()
+                    if key != QtCore.Qt.Key_Down:
+                        self.search_edit.setText(event.text())
+                    return True
+        return super().eventFilter(watched, event)
+
+
+class LigandTargetDialog(QtWidgets.QDialog):
+    """Choose both sides of one pair; browsing does not edit the molecular scene."""
+
+    def __init__(self, state, parent=None, selections=None, labels=None):
         super().__init__(parent)
         self.setObjectName('iiSettings')
-        self.setWindowTitle('按配体选择目标')
-        self.setMinimumWidth(370)
-        self.resize(480, 370)
-        self._selections = None
-        self._labels = None
-        self.receptors, ligands, unresolved = available_targets(state)
+        self.setWindowTitle('选择受体与配体')
+        self.setMinimumWidth(350)
+        self.resize(520, 440)
+        self._selections = self._labels = None
+        self._state = int(state or cmd.get_state())
+        self._manual_receptor = False
+        self._initializing = True
+        self.receptors, ligands, unresolved = available_targets(self._state)
         form = QtWidgets.QVBoxLayout(self)
-        form.addWidget(QtWidgets.QLabel('目标 B · 配体实例'))
+        form.setContentsMargins(16, 14, 16, 14)
+        form.setSpacing(9)
+        introduction = QtWidgets.QLabel('设置同一对分析目标：先确认受体 A，再选择配体 B。')
+        introduction.setWordWrap(True)
+        form.addWidget(introduction)
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setObjectName('iiTargetScroll')
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        content = QtWidgets.QWidget()
+        content.setObjectName('iiTargetContents')
+        body = QtWidgets.QVBoxLayout(content)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(8)
+        body.setSizeConstraint(QtWidgets.QLayout.SetMinAndMaxSize)
+        receptor_title = QtWidgets.QLabel('1  目标 A · 受体蛋白')
+        receptor_title.setObjectName('iiStepTitle')
+        body.addWidget(receptor_title)
+        self.protein = TargetComboBox()
+        self.protein.setAccessibleName('目标 A：受体蛋白链')
+        self.protein.addItem('请选择受体蛋白链', None)
+        for receptor in self.receptors:
+            self.protein.addItem(receptor.label, receptor)
+        body.addWidget(self.protein)
+        self.receptor_status = QtWidgets.QLabel('待选择受体 A')
+        self.receptor_status.setObjectName('iiMuted')
+        self.receptor_status.setWordWrap(True)
+        body.addWidget(self.receptor_status)
+        ligand_title = QtWidgets.QLabel('2  目标 B · 配体实例')
+        ligand_title.setObjectName('iiStepTitle')
+        body.addWidget(ligand_title)
         self.search = QtWidgets.QLineEdit()
         self.search.setPlaceholderText('搜索配体、对象、链或残基号')
         self.search.setClearButtonEnabled(True)
-        form.addWidget(self.search)
+        body.addWidget(self.search)
         self.ligands = QtWidgets.QListWidget()
-        self.ligands.setObjectName('iiReviewList')
-        self.ligands.setAccessibleName('配体实例')
+        self.ligands.setObjectName('iiTargetLigands')
+        self.ligands.setAccessibleName('目标 B：配体实例')
         self.ligands.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        self.ligands.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.ligands.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         for target in ligands:
             item = QtWidgets.QListWidgetItem(target.label, self.ligands)
             item.setData(QtCore.Qt.UserRole, target)
             item.setToolTip('{} · {} 个原子'.format(target.label, len(target.indices)))
-        form.addWidget(self.ligands, 1)
-        form.addWidget(QtWidgets.QLabel('目标 A · 受体蛋白'))
-        self.protein = QtWidgets.QComboBox()
-        self.protein.setAccessibleName('受体蛋白链')
-        self.protein.addItem('请选择受体蛋白链')
-        for receptor in self.receptors:
-            self.protein.addItem(receptor.label, receptor)
-        form.addWidget(self.protein)
+        row_height = max(30, self.ligands.fontMetrics().height()+16)
+        self.ligands.setFixedHeight(row_height*max(2, min(5, len(ligands)))+4)
+        body.addWidget(self.ligands)
+        self.ligand_status = QtWidgets.QLabel('待选择配体 B')
+        self.ligand_status.setObjectName('iiMuted')
+        self.ligand_status.setWordWrap(True)
+        body.addWidget(self.ligand_status)
         self.message = QtWidgets.QLabel()
         self.message.setWordWrap(True)
         self.message.setTextFormat(QtCore.Qt.PlainText)
-        form.addWidget(self.message)
+        self._inventory_message = ''
         if not ligands:
-            self.message.setText('此构象中没有可选的配体实例。可返回目标编辑区手动选择。')
+            self._inventory_message = '当前构象没有可选配体。可在主界面 B 行选择蛋白链或输入选区。'
         elif not self.receptors:
-            self.message.setText('此构象中没有可选的蛋白链。请载入受体或手动指定目标。')
+            self._inventory_message = '当前构象没有可选受体蛋白链。请载入受体或在主界面 A 行输入选区。'
         if unresolved:
-            self.message.setText((self.message.text() + ' 有 {} 处重名残基的键连接不足以区分副本，请手动指定。'.format(
-                len(unresolved))).strip())
+            self._inventory_message += ' 有 {} 处重名残基无法区分副本，请在主界面手动指定。'.format(len(unresolved))
             self.message.setToolTip('\n'.join(unresolved))
-        self.message.setVisible(bool(self.message.text()))
+        body.addWidget(self.message)
+        body.addStretch(1)
+        self.scroll.setWidget(content)
+        form.addWidget(self.scroll, 1)
+        self.summary = QtWidgets.QLabel('需要同时选择受体 A 和配体 B')
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(QtCore.Qt.PlainText)
+        form.addWidget(self.summary)
         buttons = QtWidgets.QDialogButtonBox()
-        self.apply_button = buttons.addButton('应用目标', QtWidgets.QDialogButtonBox.AcceptRole)
-        self.apply_button.setObjectName('iiRun')
+        self.apply_button = buttons.addButton('应用到 A / B', QtWidgets.QDialogButtonBox.AcceptRole)
         self.apply_button.setObjectName('iiRun')
         buttons.addButton('取消', QtWidgets.QDialogButtonBox.RejectRole)
         buttons.accepted.connect(self._apply)
@@ -194,9 +541,82 @@ class LigandTargetDialog(QtWidgets.QDialog):
         form.addWidget(buttons)
         self.search.textChanged.connect(self._filter)
         self.ligands.currentItemChanged.connect(self._choose_receptor)
-        self.protein.currentIndexChanged.connect(self._validate)
-        if len(ligands) == 1:
+        self.protein.currentIndexChanged.connect(self._protein_changed)
+        selected = tuple(selections or ())
+        if selected:
+            index = self._initial_target(selected[0], self.receptors)
+            if index >= 0:
+                self.protein.setCurrentIndex(index+1)
+                self._manual_receptor = True
+        if len(selected) > 1:
+            index = self._initial_target(selected[1], ligands)
+            if index >= 0:
+                self.ligands.setCurrentRow(index)
+        if self.ligands.currentItem() is None and len(ligands) == 1:
             self.ligands.setCurrentRow(0)
+        if self.protein.currentData() is None and len(self.receptors) == 1:
+            self.protein.setCurrentIndex(1)
+        self._initializing = False
+        theme = getattr(parent, 'theme', None) if parent is not None else None
+        if theme is None:
+            palette = parent.palette() if parent is not None else self.palette()
+            theme = PluginTheme(palette.color(QtGui.QPalette.Window).name())
+        self.apply_theme(theme)
+        self._validate()
+
+    def apply_theme(self, theme):
+        self.setPalette(theme.palette(self.palette()))
+        self.ligands.setPalette(theme.palette(self.ligands.palette()))
+        self.scroll.viewport().setPalette(theme.palette(self.scroll.viewport().palette()))
+        self.scroll.widget().setPalette(theme.palette(self.scroll.widget().palette()))
+        self.scroll.widget().setAutoFillBackground(True)
+        self.setStyleSheet('''
+          QDialog#iiSettings, QWidget#iiTargetContents, QScrollArea#iiTargetScroll {
+            background:%(base)s;color:%(text)s;border:0;}
+          QLabel {background:transparent;color:%(text)s;}
+          QLabel#iiMuted {color:%(muted)s;}
+          QLabel#iiStepTitle {font-weight:600;}
+          QListWidget#iiTargetLigands {background:%(surface)s;color:%(text)s;
+            border:1px solid %(border)s;border-radius:2px;
+            selection-background-color:%(selected)s;selection-color:%(select_ink)s;}
+          QListWidget#iiTargetLigands::item {padding:6px;}
+          QListWidget#iiTargetLigands::item:selected {background:%(selected)s;color:%(select_ink)s;}
+          QComboBox,QLineEdit {background:%(surface)s;color:%(text)s;
+            border:1px solid %(border)s;border-radius:2px;padding:6px 8px;}
+          QComboBox[selectorChrome="true"] {padding:6px 30px 6px 8px;}
+          QComboBox[selectorChrome="true"]::drop-down {width:28px;border:0;background:transparent;}
+          QComboBox[selectorChrome="true"]::down-arrow {image:none;width:0;height:0;}
+        ''' % theme.values)
+        # A native QListWidget nested inside a scroll-area viewport can keep
+        # its platform Base brush despite the dialog's descendant selector.
+        # Style the list itself so dark/light host themes are both explicit.
+        self.ligands.setStyleSheet('''
+          QListWidget {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;
+            border-radius:2px;selection-background-color:%(selected)s;selection-color:%(select_ink)s;}
+          QListWidget::item {padding:6px;}
+          QListWidget::item:selected {background:%(selected)s;color:%(select_ink)s;}
+        ''' % theme.values)
+
+    def _initial_target(self, expression, targets):
+        if not expression:
+            return -1
+        for index, target in enumerate(targets):
+            if expression == target.expression:
+                return index
+        # Existing workspaces can contain equivalent hand-written expressions.
+        # Resolve those by atom membership, never by a friendly label string.
+        for index, target in enumerate(targets):
+            try:
+                na, nb, common = bridge.selection_counts(expression, target.resolved(), self._state)
+                if na == nb == common == len(target.indices):
+                    return index
+            except Exception:
+                continue
+        return -1
+
+    def _protein_changed(self, *_):
+        if not self._initializing:
+            self._manual_receptor = True
         self._validate()
 
     def _filter(self, text):
@@ -215,30 +635,48 @@ class LigandTargetDialog(QtWidgets.QDialog):
         self._validate()
 
     def _choose_receptor(self, item, previous):
-        if item:
+        # The receptor is a first-class explicit choice. Never silently change
+        # one the user chose while browsing ligand rows or switching objects.
+        if item and not self._manual_receptor:
             model = item.data(QtCore.Qt.UserRole).model
-            if previous and previous.data(QtCore.Qt.UserRole).model == model:
-                self._validate()
-                return
             same = [i for i, r in enumerate(self.receptors, 1) if r.model == model]
-            default = same[0] if len(same) == 1 else 0
-            if not same and len(self.receptors) == 1:
-                default = 1
+            default = same[0] if len(same) == 1 else 1 if not same and len(self.receptors) == 1 else 0
+            blocked = self.protein.blockSignals(True)
             self.protein.setCurrentIndex(default)
+            self.protein.blockSignals(blocked)
         self._validate()
 
     def _validate(self):
         item = self.ligands.currentItem()
-        self.apply_button.setEnabled(bool(item and not item.isHidden() and self.protein.currentData()))
+        receptor = self.protein.currentData()
+        ligand = item.data(QtCore.Qt.UserRole) if item and not item.isHidden() else None
+        self.receptor_status.setText('已选择受体 A · {} 个原子'.format(len(receptor.indices)) if receptor else '待选择受体 A')
+        self.ligand_status.setText('已选择配体 B · {} 个原子'.format(len(ligand.indices)) if ligand else '待选择配体 B')
+        message, enabled = self._inventory_message, bool(receptor and ligand)
+        if receptor and ligand and receptor.model == ligand.model and set(receptor.indices) & set(ligand.indices):
+            message = '受体 A 与配体 B 有重叠原子，请重新选择。'
+            enabled = False
+        self.message.setText(message)
+        self.message.setVisible(bool(message))
+        if enabled:
+            self.summary.setText('受体 A 与配体 B 已就绪 · 应用后在主界面点击“分析”')
+        elif not receptor and not ligand:
+            self.summary.setText('需要同时选择受体 A 和配体 B')
+        else:
+            self.summary.setText('还需选择{}，两侧就绪后才能应用。'.format('受体 A' if not receptor else '配体 B'))
+        self.apply_button.setEnabled(enabled)
 
     def _apply(self):
         item = self.ligands.currentItem()
-        if not self.apply_button.isEnabled():
+        if not self.apply_button.isEnabled() or item is None:
             return
         try:
-            receptor = self.protein.currentData()
-            ligand = item.data(QtCore.Qt.UserRole)
-            self._selections = receptor.resolved(), ligand.resolved()
+            receptor, ligand = self.protein.currentData(), item.data(QtCore.Qt.UserRole)
+            selections = receptor.resolved(), ligand.resolved()
+            na, nb, overlap = bridge.selection_counts(*selections, self._state)
+            if not na or not nb or overlap:
+                raise ValueError('目标为空或存在重叠，请重新选择受体 A 与配体 B。')
+            self._selections = selections
             self._labels = receptor.label, ligand.label
         except Exception as error:
             self.message.setText(str(error))

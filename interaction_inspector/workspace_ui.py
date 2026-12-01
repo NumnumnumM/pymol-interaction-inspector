@@ -47,6 +47,7 @@ class WorkspaceMixin:
                     page=self.tabs.currentWidget(), indices=list(self.active_indices), current=self.current_index,
                     pair=self._pair_selected, collapsed=self._evidence_collapsed,
                     evidence_height=self._evidence_height, editing=self.change_targets.isChecked(),
+                    target_advanced=self.advanced_targets.isChecked(),
                     ligand_diagram=self.ligand_diagram.view_state())
 
     def _remember_workspace(self, leaving=False):
@@ -89,6 +90,11 @@ class WorkspaceMixin:
     def _restore_workspace_ui(self, entry):
         ui = entry.get("ui") or {}
         result = entry["result"]
+        advanced = bool(ui.get("target_advanced", False))
+        self.advanced_targets.blockSignals(True)
+        self.advanced_targets.setChecked(advanced)
+        self.advanced_targets.blockSignals(False)
+        self._set_target_advanced(advanced)
         for box, text in zip(self.selectors, ui.get("selectors", (result["selection_a"], result["selection_b"]))):
             box.blockSignals(True); box.setCurrentText(text); box.blockSignals(False)
         settings = ui.get("settings", result["parameters"])
@@ -207,9 +213,10 @@ class WorkspaceMixin:
                 a = next((t for t in receptors if t.model == obj), None)
                 b = next((t for t in ligands if t.model == obj), None)
                 if a is not None and b is not None:
-                    self.selectors[0].setCurrentText(a.expression)
-                    self.selectors[1].setCurrentText(b.expression)
-                    self._target_labels.update({a.expression:a.label, b.expression:b.label})
+                    expression_a, expression_b = a.resolved(), b.resolved()
+                    self.selectors[0].setCurrentText(expression_a)
+                    self.selectors[1].setCurrentText(expression_b)
+                    self._target_labels.update({expression_a:a.label, expression_b:b.label})
             except (AttributeError, RuntimeError, ValueError):
                 pass
         self._sync_workspace_selector()

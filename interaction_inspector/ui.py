@@ -21,7 +21,7 @@ from .analysis_job import AnalysisJob
 from .navigation import FilterSummary, ViewNavigation
 from .structure_guard import check_signature
 from .selection_filter import read_selection, matching_indices
-from .targets import LigandTargetDialog
+from .targets import TargetSelectionComboBox, target_options
 from .diagnostics import AtomFilterDialog
 from .fluent import install_fluent
 from .controls import ActionButton, TargetComboBox, install_control_style, line_icon
@@ -286,7 +286,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self.theme = None
         self.setAutoFillBackground(True)
         self.setWindowTitle("相互作用分析")
-        self.setMinimumWidth(350)
+        self.setMinimumWidth(320)
         self.result = None
         self._workspaces = {}
         self._restoring_workspace = False
@@ -347,7 +347,23 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self.reflow.setSingleShot(True)
         self.reflow.timeout.connect(self._size_evidence)
 
-        layout = QtWidgets.QVBoxLayout(self)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.panel_scroll = QtWidgets.QScrollArea(self)
+        self.panel_scroll.setObjectName("iiPanelScroll")
+        self.panel_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.panel_scroll.setWidgetResizable(True)
+        self.panel_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.panel_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.panel_scroll.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+        self.panel_content = QtWidgets.QWidget()
+        self.panel_content.setObjectName("iiPanelContent")
+        self.panel_content.setMinimumWidth(0)
+        self.panel_content.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        layout = QtWidgets.QVBoxLayout(self.panel_content)
+        layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
+        self.panel_scroll.setWidget(self.panel_content)
+        outer.addWidget(self.panel_scroll)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
         self.title_actions = QtWidgets.QWidget()
@@ -434,20 +450,31 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         heading.setObjectName("iiHeading")
         header.addWidget(heading)
         header.addStretch()
-        self.ligand_targets = QtWidgets.QPushButton("选择配体")
-        self.ligand_targets.setToolTip("按对象、链和残基选择配体及受体蛋白")
-        self.ligand_targets.clicked.connect(self.choose_ligand_targets)
-        header.addWidget(self.ligand_targets)
+        self.advanced_targets = QtWidgets.QPushButton("高级选择")
+        self.advanced_targets.setObjectName("iiTextAction")
+        self.advanced_targets.setCheckable(True)
+        self.advanced_targets.setToolTip("显示整个对象、链和命名选区，并允许输入选区表达式；收起时保留已选目标。")
+        self.advanced_targets.toggled.connect(self._set_target_advanced)
+        header.addWidget(self.advanced_targets)
         refresh = QtWidgets.QPushButton("刷新选区")
         refresh.clicked.connect(self.refresh_targets)
         header.addWidget(refresh)
         editor.addLayout(header)
+        self.target_selection_hint = QtWidgets.QLabel("依次选择受体 A 和配体／第二蛋白 B，可在下拉框中搜索名称。")
+        self.target_selection_hint.setObjectName("iiMuted")
+        self.target_selection_hint.setWordWrap(True)
+        editor.addWidget(self.target_selection_hint)
+        self.advanced_target_hint = QtWidgets.QLabel("高级选择可使用整个对象、整条链、命名选区或 PyMOL 表达式；收起时保留已选目标。")
+        self.advanced_target_hint.setObjectName("iiMuted")
+        self.advanced_target_hint.setWordWrap(True)
+        self.advanced_target_hint.hide()
+        editor.addWidget(self.advanced_target_hint)
         targets = QtWidgets.QGridLayout()
         targets.setHorizontalSpacing(8)
         targets.setVerticalSpacing(4)
         self.selectors = []
         for i, name in enumerate(("A", "B")):
-            box = TargetComboBox()
+            box = TargetSelectionComboBox()
             box.setObjectName("iiTargetSelector")
             box.setEditable(True)
             box.setMinimumHeight(34)
@@ -455,14 +482,15 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
             box.setMinimumContentsLength(6)
             box.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
             box.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
-            box.setAccessibleName("目标 " + name)
-            box.lineEdit().setPlaceholderText("选择对象或输入选区")
-            box.setToolTip("选择对象、链或命名选区，也可直接输入 PyMOL 选区表达式。")
+            box.setAccessibleName("受体 / 目标 A" if i == 0 else "配体、多肽或第二蛋白 / 目标 B")
+            box.lineEdit().setPlaceholderText("选择或搜索受体蛋白" if i == 0 else "选择或搜索配体／第二蛋白")
+            box.setToolTip("可搜索对象、链、配体名或残基号；需要更大范围或表达式时打开“高级选择”。")
             box.editTextChanged.connect(self.schedule_validation)
-            label = QtWidgets.QLabel(name)
+            label = QtWidgets.QLabel("受体 A" if i == 0 else "配体 B")
             label.setObjectName("ii" + name)
             label.setAlignment(QtCore.Qt.AlignCenter)
-            label.setFixedWidth(32)
+            label.setFixedWidth(62)
+            label.setToolTip("第一个分析目标，通常选择受体蛋白。" if i == 0 else "第二个分析目标，可选择小分子、多肽或另一条蛋白。")
             label.setBuddy(box)
             targets.addWidget(label, i, 0)
             targets.addWidget(box, i, 1)
@@ -760,6 +788,13 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self._fluent = install_fluent(self)
         self._sync_workspace_selector()
 
+        # When PyMOL opens its terminal it can make the dock much shorter.
+        # Keep controls at their measured minimum and scroll the body instead
+        # of imposing that height on the host window or crushing the diagram.
+        self.panel_content.installEventFilter(self)
+        self.panel_scroll.viewport().installEventFilter(self)
+        self.reflow.start(0)
+
     def _build_empty_state(self):
         state = QtWidgets.QWidget()
         state.setObjectName("iiEmptyState")
@@ -778,7 +813,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         steps.setHorizontalSpacing(12)
         steps.setVerticalSpacing(14)
         for row, (title, caption) in enumerate((
-                ("选择目标", "在上方填写 A、B 选区，或通过“选择配体”设置受体与配体。"),
+                ("选择两侧", "在两行下拉框中搜索并选择受体 A、配体／第二蛋白 B。"),
                 ("运行分析", "核对两侧原子数，然后点击“分析”。"),
                 ("查看接触", "点击残基对定位三维并核对证据，也可切换二维关系图。"))):
             number = QtWidgets.QLabel(str(row + 1).zfill(2))
@@ -904,18 +939,6 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self._sync_status()
         if expanded:
             self.refresh_targets()
-
-    def choose_ligand_targets(self):
-        dialog = LigandTargetDialog(cmd.get_state(), parent=self)
-        if dialog.exec_() != QtWidgets.QDialog.Accepted:
-            return
-        expressions = dialog.selections()
-        self._target_labels.update(zip(expressions, dialog.labels()))
-        for box, expression in zip(self.selectors, expressions):
-            box.setEditText(expression)
-        if self.result is not None:
-            self.change_targets.setChecked(True)
-        self.validate_selections()
 
     def show_atom_details(self):
         if self.result is None:
@@ -1098,7 +1121,15 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
             QtCore.QSettings("PyMOL", "Interaction Inspector").setValue("evidenceHeight", self._evidence_height)
 
     def _size_evidence(self):
+        page = self.tabs.currentWidget()
+        page_layout = page.layout() if page is not None else None
+        minimum_top = max(85, page.minimumSizeHint().height() if page is not None else 85)
+        if page_layout is not None and page_layout.hasHeightForWidth():
+            minimum_top = max(minimum_top, page_layout.minimumHeightForWidth(max(160, self.tabs.width()-4)))
+        if self.tabs.minimumHeight() != minimum_top:
+            self.tabs.setMinimumHeight(minimum_top)
         if not self.active_indices:
+            self._size_panel_body()
             return
         height = self.split.height()
         if self._evidence_collapsed:
@@ -1107,20 +1138,33 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
             content = body.heightForWidth(width) if body.hasHeightForWidth() else body.sizeHint().height()
             natural = max(self.evidence_title.sizeHint().height() + 32, content)
             self.evidence_card.setMaximumHeight(natural)
-            self.split.setSizes([max(85, height - natural), natural])
+            self.evidence_zone.setMinimumHeight(natural)
+            self.split.setSizes([max(minimum_top, height - natural), natural])
+            self._size_panel_body()
             return
         body = self.detail.scroll.widget().layout()
         width = max(160, self.detail.scroll.viewport().width())
         content = body.heightForWidth(width) if body.hasHeightForWidth() else body.sizeHint().height()
         natural = max(100, content) + self.locate.sizeHint().height() + 24
         self.evidence_card.setMaximumHeight(natural)
-        minimum_top = 140
-        if self.tabs.currentWidget() is self.interaction_map:
-            graph = self.interaction_map
+        self.evidence_zone.setMinimumHeight(120)
+        minimum_top = max(140, minimum_top)
+        if page in (self.interaction_map, self.ligand_diagram):
+            graph = page
             overhead = max(0, graph.height() - graph.view.viewport().height())
-            minimum_top = max(220, overhead + 80)
-        evidence_height = min(self._evidence_height or natural, max(100, height - minimum_top))
-        self.split.setSizes([max(85, height - evidence_height), evidence_height])
+            minimum_top = max(minimum_top, overhead + max(100, graph.view.minimumHeight()))
+        evidence_height = min(self._evidence_height or natural, max(120, height - minimum_top))
+        self.split.setSizes([max(minimum_top, height - evidence_height), evidence_height])
+        self._size_panel_body()
+
+    def _size_panel_body(self):
+        body = self.panel_content.layout()
+        width = max(160, self.panel_scroll.viewport().width())
+        natural = body.minimumSize().height()
+        if body.hasHeightForWidth():
+            natural = max(natural, body.minimumHeightForWidth(width))
+        if self.panel_content.minimumHeight() != natural:
+            self.panel_content.setMinimumHeight(natural)
 
     def _toggle_evidence(self):
         self._evidence_collapsed = not self._evidence_collapsed
@@ -1128,7 +1172,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.active_indices:
+        if hasattr(self, "reflow"):
             self.reflow.start(0)
 
     def _refresh_display(self):
@@ -1266,6 +1310,9 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
             return
         theme = self.theme = PluginTheme(background)
         self.setPalette(theme.palette(self.palette()))
+        for surface in (self.panel_scroll, self.panel_scroll.viewport(), self.panel_content):
+            surface.setPalette(theme.palette(surface.palette()))
+            surface.setAutoFillBackground(True)
         self.settings_dialog.setPalette(theme.palette(self.settings_dialog.palette()))
         self.lock_camera.setPalette(theme.palette(self.lock_camera.palette()))
         self.lock_camera.setStyleSheet("QCheckBox {color:" + theme.values["text"] + "; spacing:6px;}")
@@ -1307,6 +1354,10 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
                 bar.setStyleSheet(DOCK_STYLE.substitute(self.theme.values))
 
     def eventFilter(self, watched, event):
+        if (hasattr(self, "panel_content")
+                and watched in (self.panel_content, self.panel_scroll.viewport())
+                and event.type() in (QtCore.QEvent.Resize, QtCore.QEvent.LayoutRequest)):
+            self.reflow.start(0)
         if isinstance(watched, QtWidgets.QDockWidget) and event.type() == QtCore.QEvent.Close:
             if self._busy:
                 self.cancel_analysis()
@@ -1442,28 +1493,30 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self.debounce.start()
         self._update_dirty()
 
+    def _set_target_advanced(self, enabled):
+        self.advanced_targets.setText("收起高级" if enabled else "高级选择")
+        self.advanced_target_hint.setVisible(enabled)
+        for side, box in enumerate(self.selectors):
+            box.set_advanced(enabled)
+            box.lineEdit().setPlaceholderText(
+                "选择范围或输入 PyMOL 选区" if enabled else
+                "选择或搜索受体蛋白" if side == 0 else "选择或搜索配体／第二蛋白")
+        self.refresh_targets()
+
     def refresh_targets(self):
         try:
-            options = []
-            selections = cmd.get_names("selections")
-            private_selections = bridge.display_selections()
-            options.extend("%" + name for name in selections if name not in private_selections)
-            for name in cmd.get_names("objects"):
-                if cmd.get_type(name) == "object:molecule":
-                    model = "model " + _quoted(name)
-                    options.append(model)
-                    options.extend(model + " and chain " + _quoted(chain)
-                                   for chain in cmd.get_chains(model))
-            for box in self.selectors:
-                saved = box.currentText()
+            advanced = self.advanced_targets.isChecked()
+            options = target_options(cmd.get_state(), advanced=advanced)
+            orders = ({"protein": 0, "ligand": 1, "selection": 2, "object": 3, "chain": 4},
+                      {"ligand": 0, "protein": 1, "selection": 2, "object": 3, "chain": 4})
+            for side, (box, order) in enumerate(zip(self.selectors, orders)):
                 box.blockSignals(True)
                 try:
-                    box.clear()
-                    box.addItems(options)
-                    box.setCurrentIndex(-1)
-                    box.setEditText(saved)
+                    choices = options if advanced or side == 1 else [option for option in options if option["kind"] == "protein"]
+                    box.set_options(sorted(choices, key=lambda option: order.get(option["kind"], 5)))
                 finally:
                     box.blockSignals(False)
+            self._target_labels.update((option["expression"], option["label"]) for option in options)
             self.validate_selections()
         except Exception as error:
             self._notice("无法读取当前选区 · " + str(error))
@@ -1474,10 +1527,12 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         for box in self.selectors:
             box.setToolTip(box.currentText())
         self.run_button.setEnabled(False)
-        self.empty_heading.setText("从两个目标开始")
-        self.empty_caption.setText("选择两个不重叠的结构区域，支持蛋白–配体和蛋白–蛋白分析。")
+        self.empty_heading.setText("先选择受体与配体两侧")
+        self.empty_caption.setText("受体 A 与配体／第二蛋白 B 都需要选择；两侧有原子且不重叠后才能分析。")
         if not a or not b:
-            self.preview.setText("请选择两个目标。")
+            missing = "受体 A 和配体／第二蛋白 B" if not a and not b else "受体 A" if not a else "配体／第二蛋白 B"
+            self.preview.setText("请选择" + missing + "。")
+            self.target_selection_hint.setText("待选择：" + missing + "。两侧都选好后才能分析。")
             return False
         try:
             state = cmd.get_state()
@@ -1486,16 +1541,20 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
                 raise ValueError("PyMOL 无法解析选区。")
         except Exception as error:
             self.preview.setText("选区表达式无效 · " + str(error))
+            self.target_selection_hint.setText("请检查 A、B 的选区表达式；识别到的目标可直接从下拉框选择。")
             return False
         text = "构象 {}   ·   A {} 原子   ·   B {} 原子".format(state, na, nb)
         if overlap:
             text += "   ·   重叠 {} 个原子，请调整选区。".format(overlap)
+            self.target_selection_hint.setText("A、B 有 {} 个重叠原子，请分别选择受体和配体／第二蛋白。".format(overlap))
         elif min(na, nb) == 0:
             text += "   ·   选区为空，请检查目标和构象。"
+            self.target_selection_hint.setText("{} 为空，请重新选择并核对当前构象。".format("受体 A" if na == 0 else "配体／第二蛋白 B"))
         self.preview.setText(text)
         ok = bool(na and nb and not overlap)
         self.run_button.setEnabled(ok and not self._busy)
         if ok:
+            self.target_selection_hint.setText("受体 A 与配体／第二蛋白 B 均已就绪，可以开始分析。")
             self.empty_heading.setText("目标已就绪")
             self.empty_caption.setText("点击上方“分析”，查看当前构象的残基接触与几何证据。")
         self._update_dirty()

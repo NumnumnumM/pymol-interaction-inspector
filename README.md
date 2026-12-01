@@ -2,15 +2,15 @@
 
 在 PyMOL 中分析蛋白–小分子、多肽或蛋白之间的相互作用，结合二维化学结构与三维定位查看接触细节。
 
-**作者：石帅** · **v2.9.3** · [下载安装包](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.9.3.zip) · [完整使用指南](docs/usage.md)
+**作者：石帅** · **v2.9.6** · [下载安装包](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.9.6.zip) · [完整使用指南](docs/usage.md)
 
 ## 界面预览
 
 <p align="center">
-  <a href="docs/images/interface.png"><img src="docs/images/interface.png" alt="Interaction Inspector 实际界面：相互作用列表与几何证据" width="520"></a>
+  <a href="docs/images/interface.png"><img src="docs/images/interface.png" alt="Interaction Inspector 实际界面：清晰的受体与配体目标选择" width="520"></a>
 </p>
 
-选择两个目标，查看接触列表、原子信息与几何证据；点击条目联动三维，再次点击返回总览。
+选择受体 A 和配体／第二蛋白 B，即可分析；下拉框支持搜索并合并相同目标，默认只显示清晰的结构候选。
 
 ## 核心功能
 
@@ -37,11 +37,11 @@
 
 **图例**：颜色区分相互作用类型；长虚线表示符合判据，点线表示候选；编号对应类型与距离索引。点击图片可查看原图。
 
-示例结构：[3PTB](https://www.rcsb.org/structure/3PTB)、[4HHB](https://www.rcsb.org/structure/4HHB)，图片均由插件实际生成。
+示例结构：[3PTB](https://www.rcsb.org/structure/3PTB)、[4HHB](https://www.rcsb.org/structure/4HHB)，图片均由插件实际生成；主界面将 3PTB 配体标识改为空链 UNL，用于演示目标选择。
 
 ## 安装
 
-1. 下载 [interaction_inspector-2.9.3.zip](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.9.3.zip)，无需解压。
+1. 下载 [interaction_inspector-2.9.6.zip](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.9.6.zip)，无需解压。
 2. 在 PyMOL 中选择 `Plugin → Plugin Manager → Install New Plugin`，安装该 ZIP。
 3. 重启 PyMOL，从插件菜单打开 **Interaction Inspector（相互作用分析）**。
 
@@ -49,17 +49,17 @@
 
 ## 快速使用
 
-1. 载入复合物，为目标 A／B 选择互不重叠的对象、链或配体选区，点击 **分析**。
-2. 在接触列表中筛选和定位；切换 **配体图**，点击编号查看单条结构详情。
+1. 载入复合物，在下拉框搜索并选择 **受体 A** 与 **配体／第二蛋白 B**，确认两侧就绪后点击 **分析**。
+2. 在接触列表中筛选和定位；切换 **配体图**，点击编号查看单条结构详情；点击 **返回全部接触** 回到总览。
 3. 点击 **独立窗口** 放大阅读，或通过 **导出** 保存结果与图片；切换复合物使用顶部的 **体系** 下拉框。
 
-结果依赖输入结构、键连接、质子化状态与阈值；“候选氢键”表示证据尚不完整，接触数不代表结合亲和力。
+需要整对象、整链、命名选区或手动表达式时，打开 **高级选择**。结果依赖输入结构与阈值；“候选氢键”表示证据尚不完整，接触数不代表结合亲和力。
 
 ## 文档与开发
 
-[完整使用指南](docs/usage.md) · [更新记录](CHANGELOG.md) · [v2.9.3 验证记录](docs/validation-2.9.3.md) · [反馈问题](https://github.com/NumnumnumM/pymol-interaction-inspector/issues)
+[完整使用指南](docs/usage.md) · [更新记录](CHANGELOG.md) · [v2.9.6 验证记录](docs/validation-2.9.6.md) · [反馈问题](https://github.com/NumnumnumM/pymol-interaction-inspector/issues)
 
-已在 Windows、PyMOL 3.1.8、Qt 5.15.15 验证，162 项原生回归测试通过。图形界面需要带 Qt 的桌面版 PyMOL，二维布局无需额外安装 RDKit。
+已在 Windows、PyMOL 3.1.8、Qt 5.15.15 环境验证。图形界面需要带 Qt 的桌面版 PyMOL，二维布局无需额外安装 RDKit。
 
 ```console
 python -m unittest discover -s tests

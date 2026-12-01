@@ -20,7 +20,7 @@ from .peptide_layout import layout_peptide
 from .peptide_drawing import render_peptide_scene
 from .small_molecule import build_small_molecule_model, layout_small_molecule
 from .theme import _legible
-from .controls import TargetComboBox
+from .controls import TargetComboBox, DiagramBackButton
 from .diagram_window import DiagramWindow
 
 
@@ -331,7 +331,7 @@ class LigandDiagram(QtWidgets.QWidget):
         toolbar.setSpacing(3)
         self.ligand_selector = TargetComboBox()
         self.ligand_selector.setMinimumWidth(0)
-        self.ligand_selector.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.ligand_selector.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         self.ligand_selector.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.ligand_selector.setMinimumContentsLength(4)
         self.ligand_selector.setAccessibleName("二维图配体残基")
@@ -357,14 +357,19 @@ class LigandDiagram(QtWidgets.QWidget):
         peptide_bar = QtWidgets.QHBoxLayout(self.peptide_controls)
         peptide_bar.setContentsMargins(0, 0, 0, 0)
         peptide_bar.setSpacing(6)
-        self.overview_button = QtWidgets.QPushButton("全部接触")
-        self.detail_button = QtWidgets.QPushButton("单条详情")
-        for button in (self.overview_button, self.detail_button):
-            button.setCheckable(True)
-            peptide_bar.addWidget(button)
+        self.overview_button = DiagramBackButton()
+        peptide_bar.addWidget(self.overview_button)
+        self.navigation_label = QtWidgets.QLabel("全部接触")
+        self.navigation_label.setObjectName("iiDiagramViewLabel")
+        peptide_bar.addWidget(self.navigation_label)
         peptide_bar.addStretch(1)
         self.overview_button.clicked.connect(lambda: self.show_peptide_overview(emit=True))
-        self.detail_button.clicked.connect(self.show_peptide_detail)
+        self.back_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Alt+Left"), self)
+        self.back_shortcut.setContext(_QT.WidgetWithChildrenShortcut)
+        self.back_shortcut.activated.connect(self.overview_button.click)
+        self.back_shortcut.setEnabled(False)
+        self.overview_button.hide()
+        self.overview_button.setEnabled(False)
         layout.addWidget(self.peptide_controls)
         self.peptide_controls.hide()
         self.count_label = QtWidgets.QLabel("尚无配体结构")
@@ -372,6 +377,7 @@ class LigandDiagram(QtWidgets.QWidget):
         layout.addWidget(self.count_label)
         self.scene = QtWidgets.QGraphicsScene(self)
         self.view = _DiagramView(self)
+        self.view.setMinimumHeight(112)
         self.view.setScene(self.scene)
         layout.addWidget(self.view, 1)
         self.legend = QtWidgets.QLabel()
@@ -395,6 +401,7 @@ class LigandDiagram(QtWidgets.QWidget):
         self.setStyleSheet("""
           QWidget#iiLigandDiagram {background:%(base)s; color:%(text)s; font-family:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;}
           QWidget#iiLigandDiagram QLabel {background:transparent; color:%(muted)s; font-size:12px;}
+          QWidget#iiLigandDiagram QLabel#iiDiagramViewLabel {color:%(text)s; font-size:13px; font-weight:600;}
           QWidget#iiLigandDiagram QPushButton {font-size:12px; padding:3px 5px; min-height:20px;}
           QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow {background:%(selected)s;color:%(select_ink)s;border:1px solid %(accent)s;padding:3px 8px;}
           QWidget#iiLigandDiagram QComboBox {font-size:12px; padding:3px 5px; min-height:20px;}
@@ -403,6 +410,7 @@ class LigandDiagram(QtWidgets.QWidget):
           QWidget#iiLigandDiagram QComboBox[selectorChrome="true"]::down-arrow {image:none; width:0; height:0;}
           QWidget#iiLigandDiagram QGraphicsView {background:%(base)s; border:0;}
         """ % theme.values)
+        self.overview_button.apply_theme(theme)
         self.scene.setBackgroundBrush(QtGui.QColor(theme.values["base"]))
         if self._expanded_dialog is not None:
             self._expanded_dialog.apply_theme()
@@ -460,6 +468,7 @@ class LigandDiagram(QtWidgets.QWidget):
         self._rebuild()
 
     def _empty(self, message):
+        self._sync_navigation()
         self.count_label.setText("尚无配体结构")
         self.legend.clear()
         self.hint.clear()
@@ -487,7 +496,7 @@ class LigandDiagram(QtWidgets.QWidget):
         self._peptide_mode = False
         self._small_molecule_mode = False
         self._small_molecule_plan = None
-        self.peptide_controls.hide()
+        self._sync_navigation()
         if not self.theme:
             return
         if not self._structure:
@@ -507,6 +516,15 @@ class LigandDiagram(QtWidgets.QWidget):
 
     def _uses_structure_diagram(self):
         return self._peptide_mode or self._small_molecule_mode
+
+    def _sync_navigation(self):
+        available = self._uses_structure_diagram() and bool(self.atom_items)
+        detail = available and self._peptide_detail_index is not None
+        self.peptide_controls.setVisible(available)
+        self.overview_button.setVisible(detail)
+        self.overview_button.setEnabled(detail)
+        self.back_shortcut.setEnabled(detail)
+        self.navigation_label.setText("单条详情" if detail else "全部接触")
 
     @staticmethod
     def _candidate_contains(candidate, residue):
@@ -551,9 +569,7 @@ class LigandDiagram(QtWidgets.QWidget):
             self._empty("化学结构图无法生成：\n" + str(error))
             return
         detail = self._peptide_detail_index is not None
-        self.overview_button.setChecked(not detail)
-        self.detail_button.setChecked(detail)
-        self.detail_button.setEnabled(self._selected_index in indices)
+        self._sync_navigation()
         count = len(plan.get("contacts", ()))
         caption = "单条接触" if detail else "紧凑总览"
         snapshot = "旧快照 · " if self.result.get("source_validation", {}).get("status") == "changed" else ""
@@ -565,7 +581,9 @@ class LigandDiagram(QtWidgets.QWidget):
             warnings = current_row.get("source_warnings", ())
         warning_text = [str(w.get("message") or w.get("code") or w) if isinstance(w, dict) else str(w) for w in warnings]
         self._peptide_warning = "；".join(dict.fromkeys(warning_text))
-        self.hint.setText(self._peptide_warning or "点击编号或索引查看单条接触；全部接触返回总览，Ctrl＋滚轮缩放。")
+        self.hint.setText(self._peptide_warning or (
+            "点击左上方“返回全部接触”或按 Alt＋← 返回总览；Ctrl＋滚轮缩放。" if detail else
+            "点击编号、索引或虚线查看单条接触；Ctrl＋滚轮缩放。"))
         kinds = [kind for kind in COLORS if any(row["type"] == kind for row in model.get("rows", ()))]
         self.legend.setText("　".join("<span style='color:{}'>━ {}</span>".format(
             self.kind_color(kind).name(), escape(_NAMES.get(kind, kind))) for kind in kinds)
@@ -611,9 +629,7 @@ class LigandDiagram(QtWidgets.QWidget):
             self.overview_requested.emit()
 
     def show_peptide_detail(self):
-        if self._peptide_detail_index is not None:
-            self.detail_button.setChecked(True)
-        elif self._selected_index is not None:
+        if self._peptide_detail_index is None and self._selected_index is not None:
             self.activate_peptide_contact(self._selected_index)
 
     def view_state(self):
@@ -765,7 +781,6 @@ class LigandDiagram(QtWidgets.QWidget):
                 self._rebuild()
             else:
                 self._update_highlights()
-            self.detail_button.setEnabled(not as_pair)
             return True
         if pair not in self.pair_indices:
             return False
