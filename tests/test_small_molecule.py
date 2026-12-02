@@ -6,6 +6,7 @@ import unittest
 
 from interaction_inspector.ligand_layout import residue_key
 from interaction_inspector.small_molecule import build_small_molecule_model, layout_small_molecule
+from interaction_inspector.diagram_routes import route_metrics
 
 
 def fixture(count=6, ligand_in_a=False):
@@ -178,6 +179,18 @@ class SmallMoleculeTests(unittest.TestCase):
         self.assertEqual(len(plan["contacts"]), 24)
         self.assertEqual(len(plan["fragments"]), 2)
         self.assert_clear(plan)
+
+    def test_crossing_diagnostics_match_complete_drawn_polylines(self):
+        model = self.build(20)
+        plan = layout_small_molecule(model)
+        actual, reported = route_metrics(plan["contacts"]), plan["diagnostics"]
+        for key, value in actual.items():
+            self.assertEqual(reported[key+"_after"], value)
+        self.assertLessEqual(reported["crossings_after"], reported["crossings_before"])
+        self.assertEqual(reported["route_obstacles_after"], 0)
+        self.assertEqual(reported["node_overlaps"], 0)
+        self.assertEqual(reported["label_overlaps"], 0)
+        self.assertEqual([int(c["number"]) for c in plan["contacts"]], list(range(1, 21)))
 
     def test_details_keep_one_exact_source_contact_and_whole_structures(self):
         model = self.build()

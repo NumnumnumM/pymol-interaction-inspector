@@ -10,6 +10,7 @@ from copy import deepcopy
 import bisect
 import math
 
+from .diagram_routes import optimize_contact_routes, pair_metrics, obstacle_counts
 from .ligand_layout import residue_key
 from .peptide_model import _atoms, _heavy, _group_residues, _order_map, _fragment
 from .peptide_layout import (_NoSpace, _box, _mean, _overlap, _inside, _number,
@@ -149,6 +150,45 @@ def _central_fragment(model, width, height):
     return node
 
 
+def _receptor_slots(keys, slots, grouped, ligand, fragments, center):
+    """Match perimeter structures to their actual chemical attachment ports.
+
+    Angular order is a good starting point, but averaging several different
+    atoms can hide a crossing. Evaluate the real ports for cyclic matches and
+    adjacent exchanges. Only complete residue drawings move between fixed
+    slots; molecular geometry and all source contacts remain intact.
+    """
+    if not keys:
+        return {}
+    cache = {}
+    for key in keys:
+        ids = list(dict.fromkeys(i for row in grouped[key] for i in row["receptor_ids"]))
+        for slot, point in enumerate(slots):
+            cache[key, slot] = _new_fragment(key, fragments[key], point,
+                (point[0]-94, point[1]-75, 188., 150.),
+                (center[0]-point[0], center[1]-point[1]), ids,
+                "receptor:"+key, "receptor", max_scale=24.)
+    def score(order):
+        paths = [_endpoints(row, ligand, cache[key, slot])
+                 for slot, key in enumerate(order) for row in grouped[key]]
+        return (sum(pair_metrics(a, b)[0] for i, a in enumerate(paths) for b in paths[i+1:]),
+                sum(math.dist(*p) for p in paths))
+    orders = [keys[shift:]+keys[:shift] for shift in range(len(keys))]
+    order = min(orders, key=score)
+    best = score(order)
+    for _pass in range(2):
+        changed = False
+        for i in range(len(order)-1):
+            trial = list(order)
+            trial[i], trial[i+1] = trial[i+1], trial[i]
+            value = score(trial)
+            if value < best:
+                order, best, changed = trial, value, True
+        if not changed:
+            break
+    return {key: cache[key, slot] for slot, key in enumerate(order)}
+
+
 def _overview(model, width, height):
     rows = model["rows"]
     fragments = model["fragments"]
@@ -164,17 +204,7 @@ def _overview(model, width, height):
     anchors = {key: _mean([i for r in by_receptor[key] for i in r["ligand_ids"]], ligand["positions"])
                for key in receptor_keys}
     receptor_keys.sort(key=lambda k: (math.atan2(anchors[k][0]-center[0], center[1]-anchors[k][1]) % math.tau, k))
-    if receptor_keys:
-        offset = min(range(len(receptor_keys)), key=lambda shift: sum(
-            math.dist(anchors[key], slots[(i+shift) % len(slots)]) for i, key in enumerate(receptor_keys)))
-        slots = [slots[(i+offset) % len(slots)] for i in range(len(slots))]
-    receptors = {}
-    for key, point in zip(receptor_keys, slots):
-        ids = list(dict.fromkeys(i for row in by_receptor[key] for i in row["receptor_ids"]))
-        direction = (center[0]-point[0], center[1]-point[1])
-        receptors[key] = _new_fragment(key, fragments[key], point,
-            (point[0]-94, point[1]-75, 188., 150.), direction, ids,
-            "receptor:"+key, "receptor", max_scale=24.)
+    receptors = _receptor_slots(receptor_keys, slots, by_receptor, ligand, fragments, center)
     outer = list(receptors.values())
     _resolve_nodes(outer, core, width, height)
     _place_titles(outer, core, width, height)
@@ -215,12 +245,21 @@ def _overview(model, width, height):
                         options.append((blocked*10000+math.dist(p, midpoint)+150, p, box))
         if not options:
             raise _NoSpace("全部接触编号需要更大的画布。")
-        _score, point, box = min(options, key=lambda c: c[0])
+        # Preserve short local labels while choosing the least crossed of
+        # similarly close anchors. Scarce label space is still allocated first.
+        best_local = min(c[0] for c in options)
+        local = [c for c in options if c[0] <= best_local+100.]
+        def label_score(candidate):
+            path = [start, candidate[1], end]
+            crossings = sum(pair_metrics(path, c["points"])[0] for c in contacts)
+            return (int(candidate[0]//10000), crossings, candidate[0])
+        _score, point, box = min(local, key=label_score)
         placed.append(box)
         contacts.append(dict(index=row["index"], number=_number(row), row=row,
                              points=[start, point, end], label=point, label_bounds=box,
                              radius=radius-2, water_bridge=row.get("type") == "water_bridge"))
     route_obstacles = 0
+    route_avoid = []
     for contact in contacts:
         row = contact["row"]
         own = receptors[row["receptorFragment"]]
@@ -230,6 +269,9 @@ def _overview(model, width, height):
         route = _route(start, point, avoid, width, height)+_route(point, end, avoid, width, height)[1:]
         route_obstacles += sum(_segment_box(a, b, obstacle) for a, b in zip(route, route[1:]) for obstacle in avoid)
         contact["points"] = route
+        route_avoid.append(avoid)
+    routing = optimize_contact_routes(contacts, route_avoid, width, height, _route, _segment_box)
+    route_obstacles = routing["route_obstacles"]
     entries = []
     columns = max(1, min(4, int((width-48)//220)))
     index_rows = max(1, math.ceil(len(rows)/columns))
@@ -247,8 +289,9 @@ def _overview(model, width, height):
                 fragments=nodes, trace=[], trace_labels=[], contacts=sorted(contacts, key=lambda c: int(c["number"])),
                 index_entries=entries, notes=notes,
                 diagnostics=dict(contact_count=len(contacts), structure_count=len(nodes),
-                                 node_overlaps=0, label_overlaps=0, route_obstacles=route_obstacles,
-                                 protected_bounds=[], label_bounds=placed))
+                                 **obstacle_counts(nodes, placed), route_obstacles=route_obstacles,
+                                 protected_bounds=[], label_bounds=placed, **{
+                                     k: v for k, v in routing.items() if k != "route_obstacles"}))
 
 
 def layout_small_molecule(model, width=1000, detail_index=None):

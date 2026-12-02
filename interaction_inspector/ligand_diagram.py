@@ -14,7 +14,8 @@ from pymol.Qt import QtCore, QtGui, QtWidgets
 
 from .bridge import COLORS
 from .evidence import _NAMES
-from .ligand_layout import layout_molecule, ligand_candidates, prepare_chemical_structure
+from .ligand_layout import (layout_molecule, ligand_candidates, prepare_chemical_structure,
+                            single_region_candidate)
 from .peptide_model import peptide_candidates, build_peptide_model
 from .peptide_layout import layout_peptide
 from .peptide_drawing import render_peptide_scene
@@ -434,6 +435,10 @@ class LigandDiagram(QtWidgets.QWidget):
                     self._structure = None
                     self._structure_error = str(error)
             self._candidates = ligand_candidates(self._structure)
+            if result and result.get("selection_resolution", {}).get("active"):
+                region = single_region_candidate(self._structure)
+                if region:
+                    self._candidates.insert(0, region)
             self._candidates.extend(peptide_candidates(self._structure) if self._structure else [])
             self._layout_cache.clear()
             self._peptide_models.clear()
@@ -450,6 +455,11 @@ class LigandDiagram(QtWidgets.QWidget):
                 self.ligand_selector.addItem(candidate.get("label") or _short(candidate["key"]), candidate["key"])
                 self.ligand_selector.setItemData(self.ligand_selector.count()-1, candidate["key"], _QT.ToolTipRole)
             selected = next((n for n, c in enumerate(self._candidates) if c["key"] == previous), 0)
+            if result and result.get("selection_resolution", {}).get("active"):
+                # A previous receptor contour can have the same chain key in
+                # a new regional run. Start from its newly chosen B region;
+                # explicit workspace restoration applies saved view state later.
+                selected = next((n for n, c in enumerate(self._candidates) if c.get("side") == "B"), selected)
             self.ligand_selector.setCurrentIndex(selected if self._candidates else -1)
             self._ligand_key = self._candidates[selected]["key"] if self._candidates else None
             self.ligand_selector.blockSignals(False)

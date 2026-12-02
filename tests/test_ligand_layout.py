@@ -4,7 +4,8 @@ from copy import deepcopy
 import math
 import unittest
 
-from interaction_inspector.ligand_layout import layout_molecule, ligand_candidates, prepare_chemical_structure, residue_key
+from interaction_inspector.ligand_layout import (layout_molecule, ligand_candidates,
+    prepare_chemical_structure, residue_key, single_region_candidate)
 
 
 def atoms(count, **extra):
@@ -17,6 +18,22 @@ def ring_bonds(size, offset=0):
 
 
 class LigandLayoutTests(unittest.TestCase):
+    def test_single_region_draws_complete_residue_without_expanding_target(self):
+        source = atoms(4, is_protein=True)
+        for atom in source:
+            atom.update(chain="A", resn="ASP", resi="189")
+        source[-1].update(id="context", resi="190")
+        snapshot = dict(atoms=source, ids_b=["a1"], ids_a=["context"])
+        before = deepcopy(snapshot)
+        candidate = single_region_candidate(snapshot)
+        self.assertEqual(candidate["key"], residue_key(source[0]))
+        self.assertEqual({atom["id"] for atom in candidate["atoms"]}, {"a0", "a1", "a2"})
+        self.assertEqual(candidate["side"], "B")
+        self.assertEqual(snapshot, before)
+        self.assertFalse(ligand_candidates(snapshot))
+        snapshot["ids_b"].append("context")
+        self.assertIsNone(single_region_candidate(snapshot))
+
     def assert_valid(self, drawing, count):
         self.assertEqual(len(drawing["positions"]), count)
         points = list(drawing["positions"].values())

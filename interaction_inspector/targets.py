@@ -174,7 +174,8 @@ def target_options(state=None, advanced=False, role=None):
     Identity is the actual atom membership in each object's effective state.
     Meaningful protein/ligand names win over identical named/object/chain aliases.
     Different objects or states are never merged. A defaults to protein chains;
-    B and an unspecified role include both ligands and protein chains.
+    B and an unspecified role include ligands, protein chains and named regions
+    wholly contained within one protein chain. Broader scopes stay advanced.
     """
     state = int(state or cmd.get_state())
     receptors, ligands, _unresolved = available_targets(state)
@@ -193,12 +194,24 @@ def target_options(state=None, advanced=False, role=None):
     if advanced or str(role or '').upper() != 'A':
         for target in ligands:
             append('ligand', '配体 · ' + target.label, target.resolved(), target)
+    private = bridge.display_selections()
+    chain_members = [((target.model, target.state), set(target.indices))
+                     for target in receptors if not target.scope]
+    for name in sorted(cmd.get_names('selections'), key=lambda value: (value != 'sele', value)):
+        if name not in private:
+            if not advanced:
+                if str(role or '').upper() == 'A':
+                    continue
+                identity = _membership('%' + name, state)
+                if len(identity) != 1:
+                    continue
+                model, effective, indices = identity[0]
+                if not any((model, effective) == scope and set(indices) < members
+                           for scope, members in chain_members):
+                    continue
+            append('selection', '命名选区 · ' + name, '%' + name)
     if not advanced:
         return choices
-    private = bridge.display_selections()
-    for name in sorted(cmd.get_names('selections')):
-        if name not in private:
-            append('selection', '命名选区 · ' + name, '%' + name)
     private_objects = _private_objects()
     for model in sorted(cmd.get_object_list('(all)')):
         if model in private_objects or cmd.get_type(model) != 'object:molecule':

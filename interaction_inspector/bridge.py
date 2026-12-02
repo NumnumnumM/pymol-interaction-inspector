@@ -103,12 +103,44 @@ def _selection_snapshot(expression, state, static_objects, stack):
         raise ValueError("目标选择表达式不能为空。")
     name = cmd.get_unused_name("_ia_selection")
     stack.callback(cmd.delete, name)
-    cmd.select(name, "({})".format(expression), enable=0, state=state)
+    state_expression = str(expression)
+    if state > 1:
+        # PyMOL raises "invalid model" for an exact model clause if that
+        # object has no coordinates in this state. Private all-state leases
+        # keep its exact identity resolvable, allowing an empty state-specific
+        # selection and the static fallback below. Never rely on bare object
+        # selector registration, which may be absent after native commands.
+        from .region_selection import rewrite_model_clauses
+        objects, scopes = {}, {}
+        for obj in cmd.get_object_list("(all)"):
+            objects[_model_selection(obj).split(" ", 1)[1]] = obj
+            single = "'" + obj.replace("\\", "\\\\").replace("'", "\\'") + "'"
+            objects[single] = obj
+            if not re.search(r"[\s()\"']", obj):
+                objects[obj] = obj
+
+        def lease(value):
+            obj = objects.get(value)
+            if obj is None:
+                return None
+            if obj not in scopes:
+                scope = cmd.get_unused_name("_ia_model")
+                stack.callback(cmd.delete, scope)
+                cmd.select(scope, _model_selection(obj), enable=0, state=0)
+                scopes[obj] = "%" + scope
+            return scopes[obj]
+        state_expression = rewrite_model_clauses(state_expression, lease)
+    cmd.select(name, "({})".format(state_expression), enable=0, state=state)
     # A one-state object has no coordinates in state 2+, even when PyMOL is
     # displaying it alongside a trajectory. Evaluate its membership at state 1.
     if static_objects:
-        cmd.select(name, "({}) and ({})".format(expression, static_objects),
-                   enable=0, state=1, merge=1)
+        static_name = cmd.get_unused_name("_ia_static")
+        stack.callback(cmd.delete, static_name)
+        cmd.select(static_name, "({}) and ({})".format(state_expression, static_objects),
+                   enable=0, state=1)
+        # merge=1 at state 1 discards state-2 members in discrete objects.
+        # Combine the two snapshots in the all-state atom domain instead.
+        cmd.select(name, "(%{} or %{})".format(name, static_name), enable=0, state=0)
     indices = cmd.index("%" + name)
     return name, {_atom_id(obj, index) for obj, index in indices}
 
@@ -125,7 +157,49 @@ def selection_counts(selection_a, selection_b, state=None):
 
 
 @_read_without_undo
-def _read_structure(selection_a, selection_b, state, water_selection=None):
+def resolve_analysis_targets(selection_a, selection_b, state=None, mode="auto"):
+    """Preview exactly the same chain-region normalization used by analysis.
+
+    No molecular attributes or user selections are changed. Exclusions use
+    exact state-specific model/index members, including all selected A atoms
+    in each B residue; the original B expression is never widened.
+    """
+    from .region_selection import resolve_membership
+    requested = int(state or 0)
+    if requested < 0:
+        raise ValueError("state 必须是正整数或 0（当前状态）。")
+    state = requested or int(cmd.get_state())
+    selection_a, selection_b = str(selection_a), str(selection_b)
+    static = _static_objects(state)
+    with ExitStack() as stack:
+        a, ids_a = _selection_snapshot(selection_a, state, static, stack)
+        b, ids_b = _selection_snapshot(selection_b, state, static, stack)
+        records = []
+        cmd.iterate("(%{} or %{})".format(a, b),
+                    "records.append((model,index,segi,chain,resi,resn))",
+                    space={"records": records})
+        atoms = {_atom_id(obj, index): dict(object=obj, index=index, segi=segi,
+                                            chain=chain, resi=resi, resn=resn)
+                 for obj, index, segi, chain, resi, resn in records}
+        effective_a, resolution = resolve_membership(atoms, ids_a, ids_b, mode)
+        effective = selection_a
+        if resolution["active"]:
+            by_object = defaultdict(list)
+            for aid in sorted(ids_a - effective_a):
+                atom = atoms[aid]
+                by_object[atom["object"]].append(atom["index"])
+            excluded = " or ".join("({} and index {})".format(
+                _model_selection(obj), "+".join(str(index) for index in sorted(indices)))
+                for obj, indices in sorted(by_object.items()))
+            effective = "({}) and not ({})".format(selection_a, excluded)
+    resolution.update(selection_a=effective, selection_b=selection_b,
+                      requested_selection_a=selection_a, requested_selection_b=selection_b,
+                      state=state)
+    return resolution
+
+
+@_read_without_undo
+def _read_structure(selection_a, selection_b, state, water_selection=None, allow_overlap=False):
     atoms, bonds, object_states = [], [], {}
     nonzero_scopes = set()
     if state > cmd.count_states("all"):
@@ -193,7 +267,7 @@ def _read_structure(selection_a, selection_b, state, water_selection=None):
     ids_b.intersection_update(present)
     if not ids_a or not ids_b:
         raise ValueError("至少一个目标在指定状态中没有原子坐标。")
-    if ids_a.intersection(ids_b):
+    if ids_a.intersection(ids_b) and not allow_overlap:
         raise ValueError("A 与 B 包含相同原子，请选择互不重叠的两个目标。")
     return atoms, bonds, ids_a, ids_b, object_states, nonzero_scopes
 
@@ -391,7 +465,8 @@ def refresh_focus_labels(result):
 
 
 def prepare_analysis(selection_a, selection_b, settings=None, state=None, name="ia_result",
-                     water_selection=None, line_width=DEFAULT_LINE_RADIUS, label_mode="auto"):
+                     water_selection=None, line_width=DEFAULT_LINE_RADIUS, label_mode="auto",
+                     overlap_mode="auto"):
     """Read one detached input snapshot on the PyMOL caller thread."""
     from .structure_guard import capture_signature
     radius = _line_radius(line_width)
@@ -403,16 +478,26 @@ def prepare_analysis(selection_a, selection_b, settings=None, state=None, name="
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name)):
         raise ValueError("结果组名可使用英文字母、数字和下划线，首位不能是数字。")
     water_selection = str(water_selection or "").strip() or None
+    resolution = resolve_analysis_targets(selection_a, selection_b, state, overlap_mode)
+    selection_a, selection_b = resolution["selection_a"], resolution["selection_b"]
     atoms, bonds, ids_a, ids_b, object_states, nonzero_scopes = _read_structure(
         selection_a, selection_b, state, water_selection)
     prepared = dict(atoms=atoms, bonds=bonds, ids_a=ids_a, ids_b=ids_b,
                     settings=dict(settings or {}), nonzero_scopes=nonzero_scopes,
                     selection_a=selection_a, selection_b=selection_b,
+                    requested_selection_a=resolution["requested_selection_a"],
+                    requested_selection_b=resolution["requested_selection_b"],
+                    selection_resolution=resolution, overlap_mode=resolution["mode"],
                     water_selection=water_selection, state=state, name_base=name,
                     object_states=object_states, radius=radius, label_mode=label_mode,
                     finalized=False)
-    prepared["source_guard"] = capture_signature(selection_a, selection_b, state,
-                                                  water_selection, structure=prepared)
+    # Guard the requested chain as well as B. An atom added to an excluded
+    # residue, or an edit outside the effective remainder, changes the source
+    # of the normalization and must invalidate its historical measurements.
+    prepared["source_guard"] = capture_signature(
+        resolution["requested_selection_a"], resolution["requested_selection_b"], state,
+        water_selection, structure=None if resolution["active"] else prepared,
+        allow_overlap=resolution["active"])
     return prepared
 
 
@@ -446,6 +531,10 @@ def finalize_analysis(prepared, result):
     result.update({
         "schema_version": 2, "plugin_version": __version__, "rules_version": "1.1.0",
         "selection_a": prepared["selection_a"], "selection_b": prepared["selection_b"],
+        "requested_selection_a": prepared["requested_selection_a"],
+        "requested_selection_b": prepared["requested_selection_b"],
+        "selection_resolution": deepcopy(prepared["selection_resolution"]),
+        "overlap_mode": prepared["overlap_mode"],
         "target_objects": {side: sorted({atom["object"] for atom in atoms if atom["id"] in selected})
                            for side, selected in (("A", ids_a), ("B", ids_b))},
         "water_selection": prepared["water_selection"],
@@ -481,10 +570,11 @@ def finalize_analysis(prepared, result):
 
 
 def run_analysis(selection_a, selection_b, settings=None, state=None, name="ia_result",
-                 water_selection=None, line_width=DEFAULT_LINE_RADIUS, label_mode="auto"):
+                 water_selection=None, line_width=DEFAULT_LINE_RADIUS, label_mode="auto",
+                 overlap_mode="auto"):
     """Synchronous CLI-compatible prepare, compute and publish pipeline."""
     prepared = prepare_analysis(selection_a, selection_b, settings, state, name,
-                                water_selection, line_width, label_mode)
+                                water_selection, line_width, label_mode, overlap_mode)
     try:
         return finalize_analysis(prepared, compute_analysis(prepared))
     except BaseException:
@@ -880,7 +970,7 @@ def inter_analyze(selection_a, selection_b, name="ia_result", state=0, output=""
                   ring_angle=None, ring_offset=None, cation_pi_distance=None,
                   cation_pi_offset=None, water_distance=None, water_min_angle=None,
                   water_max_angle=None, water_selection=None, line_width=DEFAULT_LINE_RADIUS,
-                  label_mode="auto"):
+                  label_mode="auto", overlap_mode="auto"):
     """inter_analyze selection_a, selection_b [, name [, state [, output]]]
 
     Cutoffs in angstroms or degrees: hbond_distance, hbond_angle, hydrophobic_distance,
@@ -890,6 +980,7 @@ def inter_analyze(selection_a, selection_b, name="ia_result", state=0, output=""
     occupancy_policy: auto (default) or strict.
     line_width: radius of the dashed interaction indicators in angstroms.
     label_mode: auto (compact overview), all or focus (only when inspecting a contact).
+    overlap_mode: auto (exclude a contained region's residues from one chain) or strict.
     """
     options = {"hbond_distance": hbond_distance, "hbond_angle": hbond_angle,
                "hydrophobic_distance": hydrophobic_distance, "salt_distance": salt_distance,
@@ -901,7 +992,8 @@ def inter_analyze(selection_a, selection_b, name="ia_result", state=0, output=""
                 if value is not None and value != ""}
     settings["occupancy_policy"] = occupancy_policy
     result = run_analysis(selection_a, selection_b, settings=settings, state=state, name=name,
-                          water_selection=water_selection, line_width=line_width, label_mode=label_mode)
+                          water_selection=water_selection, line_width=line_width,
+                          label_mode=label_mode, overlap_mode=overlap_mode)
     print("{}: {} interactions (state {}).".format(result["name"],
           len(result["interactions"]), result["state"]))
     for warning in result["warnings"]:

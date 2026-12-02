@@ -4,6 +4,8 @@ from copy import deepcopy
 import math
 import unittest
 
+from interaction_inspector.diagram_routes import route_metrics
+
 from interaction_inspector.ligand_layout import layout_molecule
 from interaction_inspector.peptide_layout import layout_peptide, _place_titles, _rank_label_routes
 
@@ -48,6 +50,18 @@ def overlaps(a, b):
 
 
 class PeptideLayoutTests(unittest.TestCase):
+    def test_crossing_diagnostics_match_actual_routes_without_omitting_rows(self):
+        source = model(20)
+        plan = layout_peptide(source)
+        actual, reported = route_metrics(plan["contacts"]), plan["diagnostics"]
+        for key, value in actual.items():
+            self.assertEqual(reported[key+"_after"], value)
+        self.assertLessEqual(reported["crossings_after"], reported["crossings_before"])
+        self.assertEqual(reported["route_obstacles_after"], 0)
+        self.assertEqual(reported["node_overlaps"], 0)
+        self.assertEqual(reported["label_overlaps"], 0)
+        self.assertEqual({c["index"] for c in plan["contacts"]}, {r["index"] for r in source["rows"]})
+
     def assert_clear(self, plan):
         nodes = plan["fragments"]
         boxes = [n["bounds"] for n in nodes]+[n["title"]["bounds"] for n in nodes]

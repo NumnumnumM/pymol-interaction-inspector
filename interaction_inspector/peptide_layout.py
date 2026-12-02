@@ -12,6 +12,8 @@ import heapq
 import math
 import re
 
+from .diagram_routes import optimize_contact_routes, pair_metrics, obstacle_counts
+
 
 class _NoSpace(ValueError):
     pass
@@ -520,13 +522,30 @@ def _overview(model, width, height):
             _rank, chosen, cached_route = best
             _score, point, box = chosen
         else:
-            _score, point, box = min(options, key=lambda c: c[0])
+            best_local = min(c[0] for c in options)
+            local = [c for c in options if c[0] <= best_local+100.]
+            def label_score(candidate):
+                path = [start, candidate[1], end]
+                crossings = sum(pair_metrics(path, c["points"])[0] for c in contacts)
+                return (int(candidate[0]//10000), crossings, candidate[0])
+            _score, point, box = min(local, key=label_score)
         placed.append(box)
         route = cached_route or (_route(start, point, avoid, width, height)+_route(point, end, avoid, width, height)[1:])
         route_obstacles += sum(_segment_box(a, b, obstacle) for a, b in zip(route, route[1:]) for obstacle in avoid)
         contacts.append(dict(index=row["index"], number=_number(row), row=row, points=route,
                              label=point, label_bounds=box, radius=label_radius-2,
                              water_bridge=row.get("type") == "water_bridge"))
+    route_avoid = []
+    for contact in contacts:
+        row = contact["row"]
+        ligand = ligands[row["ligandFragment"]]
+        receptor = receptors[(row["ligandFragment"], row["receptorFragment"])]
+        avoid = [core]+[b for n in nodes for b in (
+            [n["title"]["bounds"]] if n is ligand or n is receptor
+            else [n["bounds"], n["title"]["bounds"]])]
+        route_avoid.append(avoid+[c["label_bounds"] for c in contacts if c is not contact])
+    routing = optimize_contact_routes(contacts, route_avoid, width, height, _route, _segment_box)
+    route_obstacles = routing["route_obstacles"]
     trace = _project_trace(model, (center[0]-(core_width-32)/2, trace_y-50, core_width-32, 100))
     labels = _trace_labels(model, trace, center[0], trace_y, core_width)
     entries, index_width = [], width if narrow else core_width
@@ -545,8 +564,9 @@ def _overview(model, width, height):
                 trace_labels=labels, contacts=sorted(contacts, key=lambda c: int(c["number"])),
                 index_entries=entries, notes=notes,
                 diagnostics=dict(contact_count=len(contacts), structure_count=len(nodes),
-                    node_overlaps=0, label_overlaps=0, route_obstacles=route_obstacles,
-                    protected_bounds=[core], label_bounds=placed))
+                    **obstacle_counts(nodes, placed, [core]), route_obstacles=route_obstacles,
+                    protected_bounds=[core], label_bounds=placed, **{
+                        k: v for k, v in routing.items() if k != "route_obstacles"}))
 
 
 def _detail(model, width, row):

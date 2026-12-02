@@ -44,6 +44,34 @@ def ligand_candidates(structure):
     return result
 
 
+def single_region_candidate(structure):
+    """Complete chemical fragment for a single protein residue selected as B.
+
+    Callers enable this only for same-chain regional analyses. Context atoms
+    complete the drawing, while analytical target membership stays untouched.
+    """
+    if not isinstance(structure, dict):
+        return None
+    source = structure.get("atoms", [])
+    if isinstance(source, dict):
+        source = list(source.values())
+    selected = set(structure.get("ids_b", []))
+    keys = {residue_key(atom) for atom in source if atom.get("id") in selected}
+    if len(keys) != 1:
+        return None
+    key = next(iter(keys))
+    members = [atom for atom in source if residue_key(atom) == key
+               and str(atom.get("elem", "")).upper() not in _H]
+    if not members or not any(atom.get("is_protein", str(atom.get("resn", "")).upper() in _AA)
+                              for atom in members):
+        return None
+    first = members[0]
+    return dict(key=key, atoms=members, kind="region", side="B",
+                label="{} {} · {} · 目标 B".format(
+                    first.get("resn", ""), first.get("resi", ""),
+                    (first.get("chain", "") + " 链") if first.get("chain") else "空链"))
+
+
 def prepare_chemical_structure(structure, parameters=None):
     """Normalize the detached snapshot with the analysis' exact atom policy.
 

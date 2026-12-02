@@ -89,10 +89,14 @@ def _fingerprint(structure):
 
 
 class StructureSignature:
-    def __init__(self, selection_a, selection_b, state, water_selection, structure):
+    def __init__(self, selection_a, selection_b, state, water_selection, structure,
+                 allow_overlap=False):
         self.selection_a, self.selection_b = str(selection_a), str(selection_b)
         self.state = int(state)
         self.water_selection = str(water_selection or "").strip() or None
+        # A chain-region run keeps the original overlapping inputs solely for
+        # provenance. Analytical inputs remain disjoint after normalization.
+        self.allow_overlap = bool(allow_overlap)
         self._thread = threading.get_ident()
         self.closed = False
         self.scope = None
@@ -128,13 +132,16 @@ class StructureSignature:
                 cmd.delete(self.scope)
 
 
-def capture_signature(selection_a, selection_b, state, water_selection=None, structure=None):
+def capture_signature(selection_a, selection_b, state, water_selection=None, structure=None,
+                      allow_overlap=False):
     """Capture on the PyMOL caller thread, optionally reusing detached input."""
     with _pause_undo():
         if structure is None:
             from .bridge import _read_structure
-            structure = _read_structure(selection_a, selection_b, int(state), water_selection)
-        return StructureSignature(selection_a, selection_b, state, water_selection, structure)
+            structure = _read_structure(selection_a, selection_b, int(state), water_selection,
+                                        allow_overlap=allow_overlap)
+        return StructureSignature(selection_a, selection_b, state, water_selection, structure,
+                                  allow_overlap=allow_overlap)
 
 
 def check_signature(signature):
@@ -150,7 +157,8 @@ def check_signature(signature):
                 return False, "原结构中的原子已删除、重排或对象已被替换，请重新分析。"
             from .bridge import _read_structure
             current = _read_structure(signature.selection_a, signature.selection_b,
-                                      signature.state, signature.water_selection)
+                                      signature.state, signature.water_selection,
+                                      allow_overlap=signature.allow_overlap)
             if _fingerprint(current) != signature.digest:
                 return False, "结构坐标、化学信息或选区内容已变化，请重新分析。"
     except Exception as error:

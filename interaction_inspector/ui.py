@@ -127,7 +127,7 @@ class _ResultCaption(QtWidgets.QLabel):
         self.setMinimumHeight(28)
 
     def show_result(self, result, theme):
-        a, b = result["selection_a"], result["selection_b"]
+        a, b = (result.get("requested_selection_"+side, result["selection_"+side]) for side in ("a", "b"))
         parsed = [_MODEL_CHAIN.fullmatch(expr) for expr in (a, b)]
         self.parts = []
         labels = result.get("target_labels")
@@ -145,10 +145,15 @@ class _ResultCaption(QtWidgets.QLabel):
                 a, b = [chain + " 链" if chain else "空链" for _, chain in targets]
             else:
                 a, b = [obj + "/" + (chain or "空链") for obj, chain in targets]
-        self.parts.extend([(a, "side_a"), ("↔", "muted"), (b, "side_b"),
-                           ("·  构象 {}".format(result["state"]), "muted")])
+        self.parts.extend([(a, "side_a"), ("↔", "muted"), (b, "side_b")])
+        resolution = result.get("selection_resolution", {})
+        if resolution.get("active"):
+            self.parts.append(("· A 排除 {} 残基".format(resolution["excluded_residue_count"]), "muted"))
+        self.parts.append(("·  构象 {}".format(result["state"]), "muted"))
         self.colors = theme.values
         full = "A · {}\nB · {}\n构象 {}".format(result["selection_a"], result["selection_b"], result["state"])
+        if resolution.get("active"):
+            full += "\n" + resolution["reason"]
         self.setToolTip(full)
         self.setAccessibleName(full.replace("\n", "  "))
         self._fit()
@@ -482,15 +487,15 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
             box.setMinimumContentsLength(6)
             box.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
             box.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
-            box.setAccessibleName("受体 / 目标 A" if i == 0 else "配体、多肽或第二蛋白 / 目标 B")
-            box.lineEdit().setPlaceholderText("选择或搜索受体蛋白" if i == 0 else "选择或搜索配体／第二蛋白")
+            box.setAccessibleName("受体 / 目标 A" if i == 0 else "配体、第二蛋白或同链区域 / 目标 B")
+            box.lineEdit().setPlaceholderText("选择或搜索受体蛋白" if i == 0 else "选择配体／蛋白／残基区域")
             box.setToolTip("可搜索对象、链、配体名或残基号；需要更大范围或表达式时打开“高级选择”。")
             box.editTextChanged.connect(self.schedule_validation)
-            label = QtWidgets.QLabel("受体 A" if i == 0 else "配体 B")
+            label = QtWidgets.QLabel("受体 A" if i == 0 else "目标 B")
             label.setObjectName("ii" + name)
             label.setAlignment(QtCore.Qt.AlignCenter)
             label.setFixedWidth(62)
-            label.setToolTip("第一个分析目标，通常选择受体蛋白。" if i == 0 else "第二个分析目标，可选择小分子、多肽或另一条蛋白。")
+            label.setToolTip("第一个分析目标，通常选择受体蛋白。" if i == 0 else "第二个分析目标，可选择小分子、多肽、另一条蛋白或同链残基区域。")
             label.setBuddy(box)
             targets.addWidget(label, i, 0)
             targets.addWidget(box, i, 1)
@@ -503,6 +508,13 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self.run_button.clicked.connect(self.analyze)
         targets.setColumnStretch(1, 1)
         editor.addLayout(targets)
+        self.auto_exclude_region = QtWidgets.QCheckBox("同链区域自动从受体排除")
+        self.auto_exclude_region.setChecked(True)
+        self.auto_exclude_region.setToolTip(
+            "当 B 是 A 同一条链内的一部分时，从 A 排除 B 涉及的完整残基；B 保持原选择。"
+            "相同目标、跨链或部分交叠不会自动处理。")
+        self.auto_exclude_region.toggled.connect(self.schedule_validation)
+        editor.addWidget(self.auto_exclude_region)
         context.addWidget(self.target_editor)
         self.status_area = QtWidgets.QStackedWidget()
         self.status_area.setObjectName("iiStatusArea")
@@ -1064,7 +1076,9 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
             return
         result = self.result
         changed = (tuple(box.currentText().strip() for box in self.selectors) !=
-                   (result["selection_a"], result["selection_b"])
+                   (result.get("requested_selection_a", result["selection_a"]),
+                    result.get("requested_selection_b", result["selection_b"]))
+                   or self._overlap_mode() != result.get("overlap_mode", "auto")
                    or self.water_selection.text().strip() != (result.get("water_selection") or "")
                    or self._settings_values() != result["parameters"]
                    or cmd.get_state() != result["state"])
@@ -1316,6 +1330,8 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self.settings_dialog.setPalette(theme.palette(self.settings_dialog.palette()))
         self.lock_camera.setPalette(theme.palette(self.lock_camera.palette()))
         self.lock_camera.setStyleSheet("QCheckBox {color:" + theme.values["text"] + "; spacing:6px;}")
+        self.auto_exclude_region.setPalette(theme.palette(self.auto_exclude_region.palette()))
+        self.auto_exclude_region.setStyleSheet("QCheckBox {color:" + theme.values["muted"] + "; spacing:6px;}")
         self.setStyleSheet(PANEL_STYLE.substitute(theme.values))
         self.cards.set_theme(theme)
         self.detail.set_theme(theme)
@@ -1500,7 +1516,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
             box.set_advanced(enabled)
             box.lineEdit().setPlaceholderText(
                 "选择范围或输入 PyMOL 选区" if enabled else
-                "选择或搜索受体蛋白" if side == 0 else "选择或搜索配体／第二蛋白")
+                "选择或搜索受体蛋白" if side == 0 else "选择配体／蛋白／残基区域")
         self.refresh_targets()
 
     def refresh_targets(self):
@@ -1522,21 +1538,25 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
             self._notice("无法读取当前选区 · " + str(error))
             self.run_button.setEnabled(False)
 
+    def _overlap_mode(self):
+        return "auto" if self.auto_exclude_region.isChecked() else "strict"
+
     def validate_selections(self):
         a, b = (box.currentText().strip() for box in self.selectors)
         for box in self.selectors:
             box.setToolTip(box.currentText())
         self.run_button.setEnabled(False)
         self.empty_heading.setText("先选择受体与配体两侧")
-        self.empty_caption.setText("受体 A 与配体／第二蛋白 B 都需要选择；两侧有原子且不重叠后才能分析。")
+        self.empty_caption.setText("选择受体 A 与目标 B。同链区域可在 PyMOL 中标记后刷新，在 B 中选择该命名选区。")
         if not a or not b:
             missing = "受体 A 和配体／第二蛋白 B" if not a and not b else "受体 A" if not a else "配体／第二蛋白 B"
             self.preview.setText("请选择" + missing + "。")
-            self.target_selection_hint.setText("待选择：" + missing + "。两侧都选好后才能分析。")
+            self.target_selection_hint.setText("待选择：" + missing + "。同链分析：A 选蛋白链，B 选已标记的残基／区域。")
             return False
         try:
             state = cmd.get_state()
-            na, nb, overlap = bridge.selection_counts(a, b, state)
+            resolution = bridge.resolve_analysis_targets(a, b, state, mode=self._overlap_mode())
+            na, nb, overlap = (resolution[key] for key in ("counts_a", "counts_b", "overlap"))
             if min(na, nb, overlap) < 0:
                 raise ValueError("PyMOL 无法解析选区。")
         except Exception as error:
@@ -1546,7 +1566,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         text = "构象 {}   ·   A {} 原子   ·   B {} 原子".format(state, na, nb)
         if overlap:
             text += "   ·   重叠 {} 个原子，请调整选区。".format(overlap)
-            self.target_selection_hint.setText("A、B 有 {} 个重叠原子，请分别选择受体和配体／第二蛋白。".format(overlap))
+            self.target_selection_hint.setText(resolution["reason"])
         elif min(na, nb) == 0:
             text += "   ·   选区为空，请检查目标和构象。"
             self.target_selection_hint.setText("{} 为空，请重新选择并核对当前构象。".format("受体 A" if na == 0 else "配体／第二蛋白 B"))
@@ -1554,7 +1574,13 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         ok = bool(na and nb and not overlap)
         self.run_button.setEnabled(ok and not self._busy)
         if ok:
-            self.target_selection_hint.setText("受体 A 与配体／第二蛋白 B 均已就绪，可以开始分析。")
+            if resolution["active"]:
+                self.target_selection_hint.setText(
+                    "同链区域已就绪：受体 A 排除 {} 个残基（{} 原子），B 保持原选择。".format(
+                        resolution["excluded_residue_count"], resolution["excluded_atoms"]))
+                self.preview.setText(text + "   ·   A 已排除 {} 残基".format(resolution["excluded_residue_count"]))
+            else:
+                self.target_selection_hint.setText("受体 A 与配体／第二蛋白 B 均已就绪，可以开始分析。")
             self.empty_heading.setText("目标已就绪")
             self.empty_caption.setText("点击上方“分析”，查看当前构象的残基接触与几何证据。")
         self._update_dirty()
@@ -1571,6 +1597,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self._analysis_request = dict(selection_a=a, selection_b=b, settings=self._settings_values(),
                                       state=cmd.get_state(), line_width=self.line_width.value(),
                                       label_mode=self.label_mode.currentData(),
+                                      overlap_mode=self._overlap_mode(),
                                       water_selection=self.water_selection.text().strip() or None)
         self._cancel_requested = False
         self._notice_message = ""
@@ -1753,9 +1780,16 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self._sync_workspace_selector()
 
     def _display_result(self, result, scene=True):
-        a, b = result["selection_a"], result["selection_b"]
+        a, b = (result.get("requested_selection_" + side, result["selection_" + side]) for side in ("a", "b"))
         if a in self._target_labels and b in self._target_labels:
             result["target_labels"] = [self._target_labels[a], self._target_labels[b]]
+        for box, text in zip(self.selectors, (a, b)):
+            box.blockSignals(True)
+            box.setCurrentText(text)
+            box.blockSignals(False)
+        self.auto_exclude_region.blockSignals(True)
+        self.auto_exclude_region.setChecked(result.get("overlap_mode", "auto") == "auto")
+        self.auto_exclude_region.blockSignals(False)
         self._return_to_overview()
         if scene and cmd.get_state() != result["state"]:
             cmd.set("state", result["state"])

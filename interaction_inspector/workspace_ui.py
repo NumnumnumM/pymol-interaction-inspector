@@ -36,7 +36,9 @@ class WorkspaceMixin:
             self.switch_workspace(name)
 
     def _workspace_ui_state(self):
-        return dict(selectors=[self.result["selection_a"], self.result["selection_b"]],
+        return dict(selectors=[self.result.get("requested_selection_"+side, self.result["selection_"+side])
+                               for side in ("a", "b")],
+                    overlap_mode=self.result.get("overlap_mode", "auto"),
                     settings=dict(self.result["parameters"]), water=self.result.get("water_selection") or "",
                     line_width=self.line_width.value(), label_mode=self.label_mode.currentData(),
                     focus_mode=self.focus_mode.currentData(), radius=self.focus_radius.value(),
@@ -95,7 +97,11 @@ class WorkspaceMixin:
         self.advanced_targets.setChecked(advanced)
         self.advanced_targets.blockSignals(False)
         self._set_target_advanced(advanced)
-        for box, text in zip(self.selectors, ui.get("selectors", (result["selection_a"], result["selection_b"]))):
+        self.auto_exclude_region.blockSignals(True)
+        self.auto_exclude_region.setChecked(ui.get("overlap_mode", result.get("overlap_mode", "auto")) == "auto")
+        self.auto_exclude_region.blockSignals(False)
+        requested = [result.get("requested_selection_"+side, result["selection_"+side]) for side in ("a", "b")]
+        for box, text in zip(self.selectors, ui.get("selectors", requested)):
             box.blockSignals(True); box.setCurrentText(text); box.blockSignals(False)
         settings = ui.get("settings", result["parameters"])
         for key, spin in self.thresholds.items():
