@@ -111,7 +111,8 @@ class _LabelItem(QtWidgets.QGraphicsItem):
 
 
 class _AtomItem(QtWidgets.QGraphicsItem):
-    def __init__(self, owner, atom, degree, *, detail=False, selected=False, isolated=False):
+    def __init__(self, owner, atom, degree, *, detail=False, selected=False, isolated=False,
+                 analysis_role=None):
         super().__init__()
         self.owner, self.atom = owner, atom
         self.size = 17 if detail else 14
@@ -130,10 +131,13 @@ class _AtomItem(QtWidgets.QGraphicsItem):
             self.bounds = QtCore.QRectF(-5, -5, 10, 10)
         self.setZValue(4)
         self.setAcceptedMouseButtons(_QT.NoButton)
-        self.setToolTip(_tooltip([str(atom.get("resn", "")) + " " + str(atom.get("resi", "")),
+        lines = [str(atom.get("resn", "")) + " " + str(atom.get("resi", "")),
                                   str(atom.get("chain", "")) + " 链 · " + str(atom.get("name", "")),
                                   "元素 " + element, "输入形式电荷 " + str(atom.get("formal_charge", 0)),
-                                  "未提供残基内连接；未补造化学键。" if isolated else "", atom.get("id", "")]))
+                                  "未提供残基内连接；未补造化学键。" if isolated else "", atom.get("id", "")]
+        if analysis_role:
+            lines.insert(0, analysis_role)
+        self.setToolTip(_tooltip(lines))
         self.setData(0, "peptide_atom")
         self.setData(1, str(atom.get("id", "")))
 
@@ -397,6 +401,11 @@ def render_peptide_scene(owner, plan):
     peptide sites. Contact dictionaries always retain original source indices.
     """
     scene = owner.scene
+    regional = bool(plan.get("diagram_regions"))
+    role_labels = dict(A="受体区域 A", B="选取区域 B")
+    role_labels.update(plan.get("region_labels") or {})
+    trace_side = plan.get("trace_side") if regional else None
+    trace_color = "side_" + trace_side.lower() if trace_side in ("A", "B") else "muted" if regional else "side_b"
     atom_items, node_items, number_items = {}, {}, {}
     pair_indices, pair_edges = defaultdict(list), defaultdict(list)
     detail = plan.get("view") == "detail" or plan.get("detail_index") is not None
@@ -407,6 +416,8 @@ def render_peptide_scene(owner, plan):
     edges = {}
     for contact in contacts:
         edge = PeptideContactItem(owner, contact)
+        if regional:
+            edge.setToolTip(_tooltip([role_labels["A"] + " ↔ " + role_labels["B"]]) + edge.toolTip())
         scene.addItem(edge)
         edges[edge.index] = edge
         pair_indices[edge.pair].append(edge.index)
@@ -419,8 +430,11 @@ def render_peptide_scene(owner, plan):
         trace_segments[-1].append(point)
     for segment in trace_segments:
         if len(segment) > 1:
-            item = scene.addPath(_trace_curve([p["point"] for p in segment]), QtGui.QPen(_color(owner, "side_b"), 2.8))
+            item = scene.addPath(_trace_curve([p["point"] for p in segment]), QtGui.QPen(_color(owner, trace_color), 2.8))
             item.setData(0, "peptide_contour")
+            if trace_side in ("A", "B"):
+                item.setData(1, trace_side)
+                item.setToolTip(_tooltip([role_labels[trace_side], "所显示区域的主链轮廓"]))
             item.setZValue(1)
             item.setAcceptedMouseButtons(_QT.NoButton)
     for label in plan.get("trace_labels", []):
@@ -430,10 +444,13 @@ def render_peptide_scene(owner, plan):
             line = scene.addLine(QtCore.QLineF(a, b), QtGui.QPen(_color(owner, "border"), .8))
             line.setAcceptedMouseButtons(_QT.NoButton)
             line.setZValue(1)
-            marker = scene.addEllipse(a.x()-2.7, a.y()-2.7, 5.4, 5.4, QtGui.QPen(_color(owner, "base"), .7), QtGui.QBrush(_color(owner, "side_b")))
+            marker = scene.addEllipse(a.x()-2.7, a.y()-2.7, 5.4, 5.4, QtGui.QPen(_color(owner, "base"), .7), QtGui.QBrush(_color(owner, trace_color)))
             marker.setZValue(2)
+            if regional:
+                marker.setData(0, "peptide_region_trace_marker")
+                marker.setData(1, trace_side)
         scene.addItem(_LabelItem(owner, label["text"], label["point"], int(label.get("size", 12)),
-                                 label.get("anchor", "middle"), label.get("color", "side_b")))
+                                 label.get("anchor", "middle"), trace_color if regional else label.get("color", "side_b")))
 
     selected_ids = set()
     if detail and contacts:
@@ -442,6 +459,9 @@ def render_peptide_scene(owner, plan):
         selected_ids.update(str(i) for pair in row.get("atom_pairs", []) for i in pair[:2])
     for entry in plan.get("fragments", []):
         fragment = entry["fragment"]
+        analysis_side = entry.get("analysis_side", fragment.get("analysis_side")) if regional else None
+        analysis_role = role_labels.get(analysis_side) if analysis_side in ("A", "B") else None
+        title_color = "side_" + analysis_side.lower() if analysis_side in ("A", "B") else "text"
         occurrence = entry.get("occurrence", entry["key"])
         positions = {str(k): p for k, p in entry["positions"].items()}
         atoms = {str(a["id"]): a for a in fragment.get("atoms", []) if str(a.get("elem", "")).upper() not in {"H", "D", "T"}}
@@ -473,26 +493,42 @@ def render_peptide_scene(owner, plan):
         isolated = {str(i) for i in fragment.get("isolated", [])}
         for atom_id, atom in atoms.items():
             item = _AtomItem(owner, atom, degree[atom_id], detail=detail, selected=atom_id in selected_ids,
-                             isolated=atom_id in isolated)
+                             isolated=atom_id in isolated, analysis_role=analysis_role)
+            if analysis_side in ("A", "B"):
+                item.setData(2, analysis_side)
             item.setPos(_point(positions[atom_id]))
             scene.addItem(item)
             atom_items[(occurrence, atom_id)] = item
         title = entry.get("title", {})
         if title:
-            if title.get("leader"):
-                line = scene.addPath(_rounded_path(title["leader"]), QtGui.QPen(_color(owner, "border"), .8))
-                line.setData(0, "peptide_title_leader")
-                line.setToolTip("残基名称对应引线，不代表化学键或相互作用。")
-                line.setAcceptedMouseButtons(_QT.NoButton)
-                line.setZValue(1)
-            item = _LabelItem(owner, title["text"], title["point"], 14 if detail else 13, title.get("anchor", "middle"))
+            item = _LabelItem(owner, title["text"], title["point"], 14 if detail else 13,
+                              title.get("anchor", "middle"), title_color)
             item.setData(0, "peptide_residue_title")
             item.setData(1, occurrence)
-            item.setToolTip(str(fragment.get("residueKey", entry["key"])))
+            residue = str(fragment.get("residueKey", entry["key"]))
+            item.setToolTip(_tooltip([analysis_role, residue]) if analysis_role else residue)
+            if analysis_side in ("A", "B"):
+                item.setData(2, analysis_side)
             scene.addItem(item)
             node_items[occurrence] = item
     for contact in contacts:
         edge = edges[int(contact["index"])]
+        if contact.get("number_offset") and contact.get("number_leader"):
+            # Association only: the coloured dashed interaction itself stays
+            # atom-to-atom and straight. Its number remains independently
+            # clickable, while this quiet leader never captures a mouse hit.
+            leader = QtWidgets.QGraphicsPathItem(_rounded_path(contact["number_leader"]))
+            color = QtGui.QColor(owner.kind_color(edge.kind))
+            color.setAlpha(135)
+            pen = QtGui.QPen(color, .9)
+            pen.setCapStyle(_QT.RoundCap)
+            leader.setPen(pen)
+            leader.setZValue(.5)
+            leader.setAcceptedMouseButtons(_QT.NoButton)
+            leader.setData(0, "peptide_number_leader")
+            leader.setData(1, edge.index)
+            leader.setToolTip("接触编号对应引线，不代表额外相互作用。")
+            scene.addItem(leader)
         label = PeptideContactLabel(owner, edge, contact["label"], mode="detail" if detail else "number", radius=contact.get("radius", 14))
         scene.addItem(label)
         number_items[edge.index] = [label]

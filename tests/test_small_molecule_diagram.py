@@ -213,7 +213,7 @@ class SmallMoleculeDiagramTests(unittest.TestCase):
             self.assertEqual(image.pixelColor(0, 0).name(), "#333333")
             text = " ".join(ElementTree.fromstring(svg.read_text(encoding="utf-8")).itertext())
             for label in ("ASP 9", "ARG 12", "LIG 1"):
-                self.assertIn(label, text)
+                self.assertIn("".join(label.split()), "".join(text.split()))
             self.owner.select_source(1)
             self.pump()
             self.assertTrue(self.owner.export_image(png))

@@ -152,6 +152,12 @@ class DiagramWindow(QtWidgets.QDialog):
         self.fullscreen_button.clicked.connect(self.toggle_fullscreen)
         header.addWidget(self.fullscreen_button)
         layout.addLayout(header)
+        self.region_legend = QtWidgets.QLabel()
+        self.region_legend.setTextFormat(_QT.RichText)
+        self.region_legend.setWordWrap(True)
+        self.region_legend.setToolTip("A/B 是分析目标身份；链名保留原结构标识，虚线颜色仍表示相互作用类型。")
+        self.region_legend.hide()
+        layout.addWidget(self.region_legend)
         controls = QtWidgets.QHBoxLayout()
         self.diagram_view = DiagramView(owner, self)
         self.fit_width_button = QtWidgets.QPushButton("适应宽度")
@@ -235,6 +241,9 @@ class DiagramWindow(QtWidgets.QDialog):
         self._context = token
         self._context_result = self.owner.result
         self.context_label.setText(self.owner.count_label.text())
+        region_legend = self.owner.region_legend_html()
+        self.region_legend.setText(region_legend)
+        self.region_legend.setVisible(bool(region_legend))
         detail = (self.owner._uses_structure_diagram() and self.owner.has_diagram()
                   and self.owner._peptide_detail_index is not None)
         self.overview_button.setVisible(detail)

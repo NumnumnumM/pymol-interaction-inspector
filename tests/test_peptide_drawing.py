@@ -3,6 +3,9 @@
 from copy import deepcopy
 from importlib import import_module
 import os
+from pathlib import Path
+import subprocess
+import sys
 import unittest
 from xml.etree import ElementTree
 
@@ -10,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from pymol.Qt import QtCore, QtGui, QtWidgets
     from interaction_inspector.peptide_drawing import render_peptide_scene, PeptideContactLabel
-    from interaction_inspector.theme import PluginTheme
+    from interaction_inspector.theme import PluginTheme, _contrast
 except ImportError:
     QtWidgets = None
 
@@ -46,6 +49,26 @@ def _fixture(detail=False):
                 index_entries=[] if detail else [dict(index=row["index"], number=str(row["index"]+1).zfill(2), row=row,
                                                       position=(170, 270+slot*22), width=160, height=22)
                                                 for slot, row in enumerate(rows)], notes=[])
+
+
+def _regional_fixture(detail=False, trace_side="B"):
+    plan = _fixture(detail)
+    plan.update(diagram_regions=True, trace_side=trace_side,
+                region_labels=dict(A="受体区域 A", B="选取区域 B"))
+    for entry, side in zip(plan["fragments"], ("B", "A")):
+        fragment = entry["fragment"]
+        fragment.update(chain="A", analysis_side=side)
+        fragment["residueKey"] = "obj/-/A/{} {}".format(fragment["resn"], fragment["resi"])
+        entry.update(key=fragment["residueKey"], analysis_side=side,
+                     role="receptor" if side == "B" else "ligand")
+        text = "{} {} · {} {} · A链".format(side, "选取" if side == "B" else "受体",
+                                          fragment["resn"], fragment["resi"])
+        x, y = entry["title"]["point"]
+        entry["title"].update(text=text, bounds=(x-95, y-15, 190, 20))
+    for contact in plan["contacts"]:
+        contact["row"]["b_residue"] = plan["fragments"][0]["key"]
+    plan["trace_labels"] = [dict(text="11", point=(70, 245), **{"from": (60, 265)})]
+    return plan
 
 
 @unittest.skipIf(QtWidgets is None, "PyMOL/Qt runtime required")
@@ -204,6 +227,99 @@ class PeptideDrawingTests(unittest.TestCase):
         self.assertGreaterEqual(label.radius, 26)
         self.assertGreaterEqual(label.boundingRect().width(), 52)
         self.assertEqual(label.edge.number, "1000")
+
+    def test_same_chain_region_titles_have_explicit_roles_and_legible_distinct_colors(self):
+        for base in ("#333333", "#f0f0f0"):
+            with self.subTest(base=base):
+                self.owner.scene.clear()
+                self.owner.theme = PluginTheme(base)
+                plan = _regional_fixture()
+                before = deepcopy(plan)
+                rendered = render_peptide_scene(self.owner, plan)
+                titles = rendered["node_items"]
+                colors = set()
+                for entry in plan["fragments"]:
+                    side = entry["analysis_side"]
+                    item = titles[entry["occurrence"]]
+                    self.assertIn(side + (" 选取" if side == "B" else " 受体"), item.text)
+                    self.assertIn("A链", item.text, "The original chain must remain visible on both sides")
+                    self.assertIn("选取区域 B" if side == "B" else "受体区域 A", item.toolTip())
+                    self.assertIn(entry["key"], item.toolTip())
+                    self.assertEqual(item.data(2), side)
+                    color = self.owner.theme.values[item.color]
+                    colors.add(color)
+                    self.assertGreaterEqual(_contrast(color, base), 4.5)
+                    self.assertFalse(item.background)
+                self.assertEqual(len(colors), 2)
+                self.assertEqual(plan, before, "Rendering must not rewrite target, contact or chemistry metadata")
+                for items in rendered["pair_edges"].values():
+                    for edge in items:
+                        self.assertEqual(edge.pen().color(), self.owner.kind_color("hbond"))
+                        self.assertIn("受体区域 A", edge.toolTip())
+                        self.assertIn("选取区域 B", edge.toolTip())
+                self.assertEqual({item.atom["id"]: item.data(2) for item in rendered["atom_items"].values()},
+                                 dict(n="B", c="B", o="B", a="A", b="A"))
+
+    def test_regional_trace_follows_analysis_side_without_decorative_strokes(self):
+        for side in ("A", "B"):
+            with self.subTest(side=side):
+                self.owner.scene.clear()
+                plan = _regional_fixture(trace_side=side)
+                render_peptide_scene(self.owner, plan)
+                color = QtGui.QColor(self.owner.theme.values["side_" + side.lower()])
+                traces = [item for item in self.owner.scene.items() if item.data(0) == "peptide_contour"]
+                self.assertTrue(traces)
+                for trace in traces:
+                    self.assertEqual(trace.pen().color(), color)
+                    self.assertEqual(trace.data(1), side)
+                markers = [item for item in self.owner.scene.items() if item.data(0) == "peptide_region_trace_marker"]
+                self.assertEqual(len(markers), 1)
+                self.assertEqual(markers[0].brush().color(), color)
+                accents = [item for item in self.owner.scene.items() if item.data(0) == "peptide_region_accent"]
+                self.assertEqual(accents, [])
+
+    def test_regional_detail_vector_export_retains_both_roles_chain_identity_and_contact(self):
+        if os.name == "nt" and QtWidgets.QApplication.platformName() != "windows":
+            # Windows' offscreen Helvetica font engine reports text bounds
+            # around (100000,100000), so Qt culls baseline text before SVG
+            # painting. Check actual export in a native isolated interpreter;
+            # no widget is shown and no existing PyMOL process is involved.
+            env = dict(os.environ, QT_QPA_PLATFORM="windows")
+            child = subprocess.run(
+                [sys.executable, "-m", "unittest", "tests.test_peptide_drawing.PeptideDrawingTests."
+                 "test_regional_detail_vector_export_retains_both_roles_chain_identity_and_contact"],
+                cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=30)
+            self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+            return
+        rendered = render_peptide_scene(self.owner, _regional_fixture(detail=True))
+        self.assertEqual(set(rendered["number_items"]), {5})
+        self.assertEqual(rendered["fragments"], 2)
+        QtSvg = import_module(QtCore.__name__.split(".")[0] + ".QtSvg")
+        buffer = QtCore.QBuffer()
+        self.assertTrue(buffer.open(QtCore.QIODevice.WriteOnly))
+        generator = QtSvg.QSvgGenerator()
+        generator.setOutputDevice(buffer)
+        generator.setSize(QtCore.QSize(500, 360))
+        generator.setViewBox(QtCore.QRect(0, 0, 500, 360))
+        painter = QtGui.QPainter(generator)
+        self.owner.scene.render(painter)
+        painter.end()
+        text = " ".join(ElementTree.fromstring(bytes(buffer.data())).itertext())
+        buffer.close()
+        for label in ("B 选取", "A 受体", "ARG 11", "ASP 231", "A链", "3.21"):
+            self.assertIn(label, text)
+
+    def test_nonregional_titles_and_trace_keep_existing_appearance(self):
+        plan = _regional_fixture()
+        plan["diagram_regions"] = False
+        rendered = render_peptide_scene(self.owner, plan)
+        self.assertFalse(any(item.data(0) == "peptide_region_accent" for item in self.owner.scene.items()))
+        self.assertTrue(all(item.color == "text" for item in rendered["node_items"].values()))
+        self.assertTrue(all(item.data(2) is None for item in rendered["atom_items"].values()))
+        for trace in self.owner.scene.items():
+            if trace.data(0) == "peptide_contour":
+                self.assertEqual(trace.pen().color(), QtGui.QColor(self.owner.theme.values["side_b"]))
 
 
 if __name__ == "__main__":

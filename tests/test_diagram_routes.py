@@ -4,7 +4,7 @@ from copy import deepcopy
 import unittest
 
 from interaction_inspector.diagram_routes import (pair_metrics, route_metrics,
-                                                 optimize_contact_routes)
+    optimize_contact_routes, simplify_contact_routes, path_bends)
 from interaction_inspector.peptide_layout import _route, _segment_box
 
 
@@ -70,6 +70,26 @@ class DiagramRouteTests(unittest.TestCase):
         self.assertEqual(metrics["crossings_before"], metrics["crossings_after"])
         self.assertEqual(metrics["shared_segments_after"], 0)
         self.assertEqual(metrics["routes_improved"], 0)
+
+    def test_shortcuts_remove_redundant_bends_but_keep_number_and_endpoints(self):
+        contact = dict(index=4, number="05", label=(120., 40.),
+                       points=[(20., 40.), (40., 80.), (80., 80.), (120., 40.), (160., 40.)],
+                       row=dict(source_id="row-five"))
+        original = deepcopy(contact)
+        self.assertEqual(simplify_contact_routes([contact], [[]], _segment_box), 1)
+        self.assertEqual(contact["points"], [(20., 40.), (120., 40.), (160., 40.)])
+        self.assertEqual(path_bends(contact["points"]), 0)
+        self.assertEqual({k: v for k, v in contact.items() if k != "points"},
+                         {k: v for k, v in original.items() if k != "points"})
+
+    def test_shortcut_keeps_a_real_obstacle_detour(self):
+        contact = dict(index=0, label=(120., 40.),
+                       points=[(20., 40.), (35., 85.), (95., 85.), (120., 40.), (160., 40.)])
+        obstacles = [[(50., 20., 30., 50.)]]
+        simplify_contact_routes([contact], obstacles, _segment_box)
+        self.assertGreater(path_bends(contact["points"]), 0)
+        self.assertFalse(any(_segment_box(a, b, box) for a, b in zip(contact["points"], contact["points"][1:])
+                             for box in obstacles[0]))
 
 
 if __name__ == "__main__":

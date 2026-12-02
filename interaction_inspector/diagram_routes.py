@@ -10,6 +10,7 @@ import math
 
 
 _EPS = 1.e-7
+CROSSING_COST = 110.
 
 
 def _cross(a, b):
@@ -103,12 +104,76 @@ def _self_crossings(points):
                for c, d in zip(points[i+2:], points[i+3:]))
 
 
-def _clean(points):
+def _clean(points, anchors=()):
     result = []
     for p in points:
         if not result or not _same(result[-1], p):
             result.append(tuple(p))
+    # Collinear waypoints are not bends. Retain number anchors explicitly so
+    # later routing passes can still split the contact at its displayed number.
+    for i in range(len(result)-2, 0, -1):
+        a, p, b = result[i-1:i+2]
+        if any(_same(p, anchor) for anchor in anchors):
+            continue
+        if (abs(_cross(_sub(p, a), _sub(b, p))) <= 1.e-6*max(1., math.dist(a, b))
+                and math.dist(a, p)+math.dist(p, b) <= math.dist(a, b)+1.e-5):
+            result.pop(i)
     return result
+
+
+def path_bends(points):
+    """Count visible direction changes, ignoring on-line number waypoints."""
+    return max(0, len(_clean(points))-2)
+
+
+def visual_route_cost(points, crossings=0, shared_length=0.):
+    """A local crossing is worth a short detour, never a large V or loop."""
+    return _length(points)+18.*path_bends(points)+CROSSING_COST*crossings+2.*shared_length
+
+
+def simplify_contact_routes(contacts, obstacles, segment_box, crossing_budget=None):
+    """Shortcut redundant vertices while retaining each current number anchor.
+
+    Every shortcut is checked against the final bodies, titles and other
+    numbers. Bounded passes avoid moving a number or changing contact identity.
+    A small crossing can be preferable to a long unnecessary detour.
+    """
+    changed = 0
+    current_crossings = route_metrics(contacts)["crossings"]
+    for i, contact in enumerate(contacts):
+        anchor = contact["label"]
+        others = [c["points"] for j, c in enumerate(contacts) if j != i]
+        boxes = obstacles[i]
+        def score(points):
+            pairs = [pair_metrics(points, other) for other in others]
+            hits = sum(segment_box(a, b, box) for a, b in zip(points, points[1:]) for box in boxes)
+            hits += sum(sum(pair_metrics(points, other["number_leader"])[:2])
+                        for j, other in enumerate(contacts) if i != j and other.get("number_leader"))
+            crossings, shared = sum(p[0] for p in pairs), sum(p[2] for p in pairs)
+            return hits, _self_crossings(points), visual_route_cost(points, crossings, shared), crossings, _length(points)
+        current = _clean(contact["points"], (anchor,))
+        original_crossings = score(current)[3]
+        for _pass in range(2):
+            best, best_score = current, score(current)
+            for start in range(len(current)-2):
+                for end in range(len(current)-1, start+1, -1):
+                    if any(_same(p, anchor) for p in current[start+1:end]):
+                        continue
+                    candidate = _clean(current[:start+1]+current[end:], (anchor,))
+                    candidate_score = score(candidate)
+                    if (crossing_budget is not None and current_crossings+candidate_score[3]-original_crossings > crossing_budget
+                            and candidate_score[0] >= best_score[0]):
+                        continue
+                    if candidate_score < best_score:
+                        best, best_score = candidate, candidate_score
+            if best == current:
+                break
+            current = best
+        if current != contact["points"]:
+            contact["points"] = current
+            changed += 1
+            current_crossings += score(current)[3]-original_crossings
+    return changed
 
 
 def optimize_contact_routes(contacts, obstacles, width, height, route, segment_box):
@@ -194,7 +259,7 @@ def optimize_contact_routes(contacts, obstacles, width, height, route, segment_b
                     if blocked(points, boxes):
                         continue
                     candidate = points+legs[1][1:] if side == 0 else legs[0]+points[1:]
-                    candidates.append(_clean(candidate))
+                    candidates.append(_clean(candidate, (anchor,)))
             for candidate in candidates:
                 if _length(candidate) > limit:
                     continue

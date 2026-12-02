@@ -5,9 +5,10 @@ import math
 import unittest
 
 from interaction_inspector.diagram_routes import route_metrics
+from interaction_inspector.diagram_titles import title_is_outward, title_is_adjacent
 
 from interaction_inspector.ligand_layout import layout_molecule
-from interaction_inspector.peptide_layout import layout_peptide, _place_titles, _rank_label_routes
+from interaction_inspector.peptide_layout import layout_peptide, _place_titles, _rank_label_routes, _route, _segment_box
 
 
 def _fragment(key, resi, chain):
@@ -50,6 +51,14 @@ def overlaps(a, b):
 
 
 class PeptideLayoutTests(unittest.TestCase):
+    def test_narrow_legal_corridor_uses_smaller_corner_clearance(self):
+        boxes = [(30., 0., 20., 60.), (53., 40., 20., 60.)]
+        path = _route((10., 75.), (90., 25.), boxes, 100., 100.)
+        self.assertGreater(len(path), 2)
+        self.assertFalse(any(_segment_box(a, b, box)
+                             for a, b in zip(path, path[1:]) for box in boxes))
+        self.assertEqual((path[0], path[-1]), ((10., 75.), (90., 25.)))
+
     def test_crossing_diagnostics_match_actual_routes_without_omitting_rows(self):
         source = model(20)
         plan = layout_peptide(source)
@@ -200,7 +209,7 @@ class PeptideLayoutTests(unittest.TestCase):
                 self.assertFalse(overlaps(a, b))
         self.assert_clear(plan)
 
-    def test_a_few_pixels_of_clearance_keep_name_with_its_own_structure(self):
+    def test_outward_name_in_dense_sector_keeps_a_clear_association_with_own_structure(self):
         # A dense upper sector has a 22.8px chemical gap: atom bodies are clear,
         # yet an unadjusted 20px title with padding would be sent far away.
         def node(body, name):
@@ -215,10 +224,11 @@ class PeptideLayoutTests(unittest.TestCase):
         before = target["bounds"]
         _place_titles(nodes, core, 1000, 1050)
         self.assertLessEqual(math.dist(before[:2], target["bounds"][:2]), 10.)
-        self.assertAlmostEqual(target["title"]["point"][0], target["center"][0])
+        self.assertTrue(title_is_outward(target["bounds"], target["title"]["bounds"], (500., 525.)))
         self.assertLess(target["title"]["point"][1], target["bounds"][1])
-        self.assertLess(target["title"]["association_gap"], 10.)
-        self.assertNotIn("leader", target["title"])
+        self.assertTrue(title_is_adjacent(target["bounds"], target["title"]["bounds"],
+                                          [n["bounds"] for n in nodes if n is not target]))
+        self.assertNotIn("leader", target["title"], "Names must identify their structure by proximity")
         boxes = [n["bounds"] for n in nodes]+[n["title"]["bounds"] for n in nodes]+[core]
         for i, a in enumerate(boxes):
             for b in boxes[i+1:]:

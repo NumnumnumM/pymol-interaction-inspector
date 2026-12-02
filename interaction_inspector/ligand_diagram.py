@@ -20,6 +20,7 @@ from .peptide_model import peptide_candidates, build_peptide_model
 from .peptide_layout import layout_peptide
 from .peptide_drawing import render_peptide_scene
 from .small_molecule import build_small_molecule_model, layout_small_molecule
+from .diagram_regions import annotate_region_model, annotate_region_plan
 from .theme import _legible
 from .controls import TargetComboBox, DiagramBackButton
 from .diagram_window import DiagramWindow
@@ -548,9 +549,15 @@ class LigandDiagram(QtWidgets.QWidget):
                     self._peptide_models.clear()
                     self._peptide_layouts.clear()
                 build_model = build_peptide_model if self._peptide_mode else build_small_molecule_model
-                self._peptide_models[cache_key] = build_model(
+                model = build_model(
                     self._structure, self.result.get("interactions", []), candidate,
                     visible_indices=self.visible_indices)
+                # Role provenance comes from the complete requested snapshot.
+                # The drawing copy may have filtered alternate conformers whose
+                # IDs are still present in the original target membership.
+                role_structure = self.result.get("chemical_structure") or self._structure
+                self._peptide_models[cache_key] = annotate_region_model(
+                    model, role_structure)
             model = self._peptide_models[cache_key]
             indices = {row["index"] for row in model.get("rows", ())}
             if self._peptide_detail_index not in indices:
@@ -561,8 +568,8 @@ class LigandDiagram(QtWidgets.QWidget):
             plan_key = cache_key + (self._peptide_detail_index,)
             if plan_key not in self._peptide_layouts:
                 make_layout = layout_peptide if self._peptide_mode else layout_small_molecule
-                self._peptide_layouts[plan_key] = make_layout(
-                    model, width=1000, detail_index=self._peptide_detail_index)
+                self._peptide_layouts[plan_key] = annotate_region_plan(make_layout(
+                    model, width=1000, detail_index=self._peptide_detail_index), model)
             plan = self._peptide_layouts[plan_key]
             if len(self._peptide_layouts) > 24:
                 self._peptide_layouts = {plan_key: plan}
@@ -595,9 +602,13 @@ class LigandDiagram(QtWidgets.QWidget):
             "点击左上方“返回全部接触”或按 Alt＋← 返回总览；Ctrl＋滚轮缩放。" if detail else
             "点击编号、索引或虚线查看单条接触；Ctrl＋滚轮缩放。"))
         kinds = [kind for kind in COLORS if any(row["type"] == kind for row in model.get("rows", ()))]
-        self.legend.setText("　".join("<span style='color:{}'>━ {}</span>".format(
+        type_legend = "　".join("<span style='color:{}'>━ {}</span>".format(
             self.kind_color(kind).name(), escape(_NAMES.get(kind, kind))) for kind in kinds)
-            + ("<br>长虚线：符合判据　点线：候选" if kinds else ""))
+        region_legend = self.region_legend_html()
+        self.legend.setText((region_legend + "<br>" if region_legend else "") + type_legend
+                            + ("<br>长虚线：符合判据　点线：候选" if kinds else ""))
+        self.legend.setToolTip("A/B 表示分析目标身份，链名保留原结构标识。标题颜色区分区域，虚线颜色表示相互作用类型。"
+                               if region_legend else "")
         for button in (self.fit_button, self.zoom_in, self.zoom_out, self.expand_button):
             button.setEnabled(bool(self.atom_items))
         if self._manual_zoom:
@@ -606,6 +617,15 @@ class LigandDiagram(QtWidgets.QWidget):
             self._fit_timer.start(0)
         self._sync_expanded_context()
         self._update_highlights()
+
+    def region_legend_html(self):
+        plan = self._peptide_plan or {}
+        if not self.theme or not plan.get("diagram_regions"):
+            return ""
+        labels = plan.get("region_labels", {"A": "受体区域 A", "B": "选取区域 B"})
+        prefix = "区域：" if plan.get("same_chain_regions") else "目标："
+        return prefix + "　".join("<span style='color:{}'>■ {}</span>".format(
+            self.theme.values["side_" + side.lower()], escape(labels[side])) for side in ("A", "B"))
 
     def activate_peptide_contact(self, index):
         if not self._uses_structure_diagram() or self.result is None or index not in self.visible_indices:
@@ -875,8 +895,12 @@ class LigandDiagram(QtWidgets.QWidget):
         candidate = next((c for c in self._candidates if c["key"] == self._ligand_key), {})
         caption = candidate.get("label") or _short(self._ligand_key)
         title = ("多肽化学相互作用图 · " if self._peptide_mode else "配体二维化学相互作用图 · ") + caption
+        regional = bool((self._peptide_plan or {}).get("diagram_regions"))
+        region_labels = (self._peptide_plan or {}).get("region_labels", {"A": "受体区域 A", "B": "选取区域 B"})
+        region_height = 24. if regional else 0.
+        description = disclaimer + (" A/B 为分析目标身份，链名保留原结构标识。" if regional else "")
         warning_height = metric.boundingRect(QtCore.QRect(0, 0, round(width-32), 1000), _QT.TextWordWrap, warning).height()+7 if warning else 0
-        header = 98.+warning_height
+        header = 98.+region_height+warning_height
         height = bounds.height()+header+38+legend_y
         suffix = Path(str(path)).suffix.lower()
         if suffix == ".svg":
@@ -891,7 +915,7 @@ class LigandDiagram(QtWidgets.QWidget):
             device.setSize(QtCore.QSize(math.ceil(width), math.ceil(height)))
             device.setViewBox(QtCore.QRect(0, 0, math.ceil(width), math.ceil(height)))
             device.setTitle(title)
-            device.setDescription(disclaimer)
+            device.setDescription(description)
             scale = 1
         elif suffix == ".png":
             scale = 2
@@ -901,13 +925,16 @@ class LigandDiagram(QtWidgets.QWidget):
             if device.isNull():
                 raise ValueError("无法创建配体图图片；请缩小筛选范围。")
             device.fill(QtGui.QColor(self.theme.values["base"]))
-            device.setText("Description", disclaimer)
+            device.setText("Description", description)
             if self._uses_structure_diagram():
                 device.setText("Contact source indices", ",".join(str(c["index"]) for c in (self._peptide_plan or {}).get("contacts", ())))
                 device.setText("Diagram scope", "single contact" if self._peptide_detail_index is not None else "all visible contacts")
             device.setText("Ligand", str(self._ligand_key))
             device.setText("Selection A", str(self.result.get("selection_a", "")))
             device.setText("Selection B", str(self.result.get("selection_b", "")))
+            if regional:
+                device.setText("Region A", region_labels["A"])
+                device.setText("Region B", region_labels["B"])
             device.setText("Source status", str(self.result.get("source_validation", {}).get("status", "unknown")))
         else:
             raise ValueError("配体图支持 PNG 或 SVG 格式。")
@@ -937,8 +964,19 @@ class LigandDiagram(QtWidgets.QWidget):
             painter.setPen(QtGui.QColor(self.theme.values["muted"]))
             painter.drawText(QtCore.QRectF(16, 37, width-32, 20), _QT.AlignLeft | _QT.AlignVCenter, disclaimer)
             painter.drawText(QtCore.QRectF(16, 60, width-32, 28), _QT.AlignLeft | _QT.AlignVCenter | _QT.TextWordWrap, self.count_label.text()+"　长虚线：符合判据　点线：候选")
+            if regional:
+                region_x = 16.
+                for side in ("A", "B"):
+                    color = QtGui.QColor(self.theme.values["side_" + side.lower()])
+                    painter.fillRect(QtCore.QRectF(region_x, 94, 7, 7), color)
+                    label_width = metric.horizontalAdvance(region_labels[side]) + 4
+                    painter.setPen(color)
+                    painter.drawText(QtCore.QRectF(region_x+13, 88, label_width, 20),
+                                     _QT.AlignLeft | _QT.AlignVCenter, region_labels[side])
+                    region_x += label_width+35
+                painter.setPen(QtGui.QColor(self.theme.values["muted"]))
             if warning:
-                painter.drawText(QtCore.QRectF(16, 88, width-32, warning_height), _QT.AlignLeft | _QT.AlignTop | _QT.TextWordWrap, warning)
+                painter.drawText(QtCore.QRectF(16, 88+region_height, width-32, warning_height), _QT.AlignLeft | _QT.AlignTop | _QT.TextWordWrap, warning)
             self.scene.render(painter, QtCore.QRectF((width-bounds.width())/2, header, bounds.width(), bounds.height()), bounds)
             for kind, x, y in legend_entries:
                 painter.setPen(QtGui.QPen(self.kind_color(kind), 1.8))

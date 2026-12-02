@@ -2,7 +2,7 @@
 
 import sys
 
-__version__ = "2.9.8"
+__version__ = "2.10.1"
 __license__ = "MIT"
 __url__ = "https://github.com/NumnumnumM/pymol-interaction-inspector"
 

@@ -11,6 +11,8 @@ import bisect
 import math
 
 from .diagram_routes import optimize_contact_routes, pair_metrics, obstacle_counts
+from .diagram_placement import (port_objective, swapped_orders, search_assignments,
+                                choose_routed_assignment, refine_contact_labels)
 from .ligand_layout import residue_key
 from .peptide_model import _atoms, _heavy, _group_residues, _order_map, _fragment
 from .peptide_layout import (_NoSpace, _box, _mean, _overlap, _inside, _number,
@@ -150,7 +152,19 @@ def _central_fragment(model, width, height):
     return node
 
 
-def _receptor_slots(keys, slots, grouped, ligand, fragments, center):
+def _receptor_slot_cache(keys, slots, grouped, ligand, fragments, center):
+    cache = {}
+    for key in keys:
+        ids = list(dict.fromkeys(i for row in grouped[key] for i in row["receptor_ids"]))
+        for slot, point in enumerate(slots):
+            cache[key, slot] = _new_fragment(key, fragments[key], point,
+                (point[0]-94, point[1]-75, 188., 150.),
+                (center[0]-point[0], center[1]-point[1]), ids,
+                "receptor:"+key, "receptor", max_scale=24.)
+    return cache
+
+
+def _receptor_slots(keys, slots, grouped, ligand, fragments, center, order_override=None, cache=None):
     """Match perimeter structures to their actual chemical attachment ports.
 
     Angular order is a good starting point, but averaging several different
@@ -160,19 +174,13 @@ def _receptor_slots(keys, slots, grouped, ligand, fragments, center):
     """
     if not keys:
         return {}
-    cache = {}
-    for key in keys:
-        ids = list(dict.fromkeys(i for row in grouped[key] for i in row["receptor_ids"]))
-        for slot, point in enumerate(slots):
-            cache[key, slot] = _new_fragment(key, fragments[key], point,
-                (point[0]-94, point[1]-75, 188., 150.),
-                (center[0]-point[0], center[1]-point[1]), ids,
-                "receptor:"+key, "receptor", max_scale=24.)
+    cache = cache or _receptor_slot_cache(keys, slots, grouped, ligand, fragments, center)
+    if order_override is not None:
+        return {key: cache[key, slot] for slot, key in enumerate(order_override)}
     def score(order):
         paths = [_endpoints(row, ligand, cache[key, slot])
                  for slot, key in enumerate(order) for row in grouped[key]]
-        return (sum(pair_metrics(a, b)[0] for i, a in enumerate(paths) for b in paths[i+1:]),
-                sum(math.dist(*p) for p in paths))
+        return port_objective(paths)
     orders = [keys[shift:]+keys[:shift] for shift in range(len(keys))]
     order = min(orders, key=score)
     best = score(order)
@@ -189,7 +197,27 @@ def _receptor_slots(keys, slots, grouped, ligand, fragments, center):
     return {key: cache[key, slot] for slot, key in enumerate(order)}
 
 
-def _overview(model, width, height):
+def _small_assignments(model, width, height):
+    ligand = _central_fragment(model, width, height)
+    grouped = defaultdict(list)
+    for row in model["rows"]:
+        grouped[row["receptorFragment"]].append(row)
+    keys = sorted(grouped)
+    center = (width/2, height/2)
+    anchors = {key: _mean([i for row in grouped[key] for i in row["ligand_ids"]], ligand["positions"])
+               for key in keys}
+    keys.sort(key=lambda key: (math.atan2(anchors[key][0]-center[0], center[1]-anchors[key][1]) % math.tau, key))
+    slots = _ring_slots(len(keys), center, width/2-110., height/2-100.)
+    cache = _receptor_slot_cache(keys, slots, grouped, ligand, model["fragments"], center)
+    initial = tuple(_receptor_slots(keys, slots, grouped, ligand, model["fragments"], center, cache=cache))
+    def score(order):
+        paths = [_endpoints(row, ligand, cache[key, slot])
+                 for slot, key in enumerate(order) for row in grouped[key]]
+        return port_objective(paths)
+    return search_assignments(initial, swapped_orders, score, limit=80, rounds=2, keep=5)
+
+
+def _overview(model, width, height, placement=None):
     rows = model["rows"]
     fragments = model["fragments"]
     ligand = _central_fragment(model, width, height)
@@ -204,10 +232,11 @@ def _overview(model, width, height):
     anchors = {key: _mean([i for r in by_receptor[key] for i in r["ligand_ids"]], ligand["positions"])
                for key in receptor_keys}
     receptor_keys.sort(key=lambda k: (math.atan2(anchors[k][0]-center[0], center[1]-anchors[k][1]) % math.tau, k))
-    receptors = _receptor_slots(receptor_keys, slots, by_receptor, ligand, fragments, center)
+    receptors = _receptor_slots(receptor_keys, slots, by_receptor, ligand, fragments, center, placement)
     outer = list(receptors.values())
     _resolve_nodes(outer, core, width, height)
-    _place_titles(outer, core, width, height)
+    _place_titles(outer, core, width, height, soft_paths=[
+        _endpoints(row, ligand, receptors[row["receptorFragment"]]) for row in rows])
     nodes = [ligand]+outer
     reserves = [b for n in nodes for b in (n["bounds"], n["title"]["bounds"])]
     radius = max(16., 6+len(str(max((r["number"] for r in rows), default=1)))*4.5)
@@ -271,6 +300,9 @@ def _overview(model, width, height):
         contact["points"] = route
         route_avoid.append(avoid)
     routing = optimize_contact_routes(contacts, route_avoid, width, height, _route, _segment_box)
+    routing.update(refine_contact_labels(contacts, route_avoid, [b for n in nodes for b in (n["bounds"], n["title"]["bounds"])],
+                                           width, height, _segment_box, route=_route))
+    placed = [c["label_bounds"] for c in contacts]
     route_obstacles = routing["route_obstacles"]
     entries = []
     columns = max(1, min(4, int((width-48)//220)))
@@ -318,7 +350,11 @@ def layout_small_molecule(model, width=1000, detail_index=None):
         if height+attempt*150 > 24000:
             raise ValueError("完整接触图超过画布上限；请缩小目标范围，未省略任何接触。")
         try:
-            return _overview(model, width, height+attempt*150)
+            actual_height = height+attempt*150
+            assignments = _small_assignments(model, width, actual_height)
+            return choose_routed_assignment(assignments[0], assignments,
+                lambda state: _overview(model, width, actual_height, state),
+                max_extra=1 if len(rows) > 26 else 3)
         except _NoSpace:
             if attempt == 6:
                 raise ValueError("无法在完整画布中清晰放置全部结构，请缩小目标范围。")
