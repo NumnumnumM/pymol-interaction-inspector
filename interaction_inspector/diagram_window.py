@@ -5,17 +5,77 @@ import math
 
 from pymol.Qt import QtCore, QtGui, QtWidgets
 
-from .controls import DiagramBackButton
+from .controls import DiagramBackButton, ActionButton
 
 
 _QT = QtCore.Qt
 
 
-class DiagramView(QtWidgets.QGraphicsView):
+def draw_edit_canvas(view,painter,exposed,owner):
+    """View-only paper boundary: never becomes part of scene/export geometry."""
+    if (not getattr(owner,'_editing_enabled',False) or not owner.has_diagram()
+            or getattr(owner,'_peptide_detail_index',None) is not None):return
+    paper=owner.scene.sceneRect()
+    painter.save()
+    outside=QtGui.QPainterPath();outside.addRect(exposed)
+    inside=QtGui.QPainterPath();inside.addRect(paper)
+    shade=QtGui.QColor('#000000')
+    shade.setAlpha(38 if QtGui.QColor(owner.theme.values['base']).lightness()<128 else 14)
+    painter.fillPath(outside.subtracted(inside),shade)
+    color=QtGui.QColor(owner.theme.values['muted']);color.setAlpha(145)
+    pen=QtGui.QPen(color,1.);pen.setCosmetic(True)
+    painter.setPen(pen);painter.setBrush(_QT.NoBrush);painter.drawRect(paper)
+    # Keep the annotation readable even when a large chemical page is fitted
+    # into a narrow dock. Its position follows the page, its font does not zoom.
+    corner=view.mapFromScene(paper.topLeft())
+    painter.resetTransform()
+    font=QtGui.QFont(view.font());font.setPixelSize(11);painter.setFont(font)
+    painter.drawText(QtCore.QPointF(corner.x()+6,corner.y()-5),'可编辑画布 · 重叠仅提示')
+    painter.restore()
+
+
+class EditDragViewMixin:
+    """Route editing gestures before Qt item clicks or implicit hand dragging."""
+    def mousePressEvent(self,event):
+        if self.owner.drag_mouse_press(self,event):
+            event.accept();return
+        if self.owner.edit_drag_available() and event.button()==_QT.LeftButton:
+            # Empty editing space pans. Contact numbers/lines must not silently
+            # switch to a detail scene during a layout gesture.
+            self._edit_pan_interactive=self.isInteractive()
+            self.setInteractive(False)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self,event):
+        if self.owner.drag_mouse_move(self,event):
+            event.accept();return
+        before=self.mapToScene(self.viewport().rect().center())
+        super().mouseMoveEvent(event)
+        if event.buttons()&_QT.LeftButton and self.mapToScene(self.viewport().rect().center())!=before:
+            if self is self.owner.view:self.owner._manual_zoom=True
+            elif hasattr(self,'mode'):self.mode='manual'
+
+    def mouseReleaseEvent(self,event):
+        if self.owner.drag_mouse_release(self,event):
+            event.accept();return
+        super().mouseReleaseEvent(event)
+        if hasattr(self,'_edit_pan_interactive'):
+            self.setInteractive(self._edit_pan_interactive)
+            del self._edit_pan_interactive
+
+    def mouseDoubleClickEvent(self,event):
+        if self.owner.edit_drag_available():
+            self.owner.drag_mouse_press(self,event)
+            event.accept();return
+        super().mouseDoubleClickEvent(event)
+
+
+class DiagramView(EditDragViewMixin,QtWidgets.QGraphicsView):
     scale_changed = QtCore.Signal(float)
 
     def __init__(self, owner, parent=None):
         super().__init__(owner.scene, parent)
+        self.owner=owner
         self.mode = "width"
         self.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.TextAntialiasing)
@@ -31,7 +91,7 @@ class DiagramView(QtWidgets.QGraphicsView):
 
     def _fit(self, mode):
         self.mode = mode
-        bounds = self.scene().sceneRect()
+        bounds = self.sceneRect()
         if bounds.isEmpty():
             return
         scale = max(.03, (self.viewport().width()-24)/bounds.width())
@@ -93,8 +153,12 @@ class DiagramView(QtWidgets.QGraphicsView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.mode in ("width", "all"):
+        if self.mode in ("width", "all") and not self.owner.has_active_drag():
             self._fit(self.mode)
+
+    def drawForeground(self,painter,rect):
+        super().drawForeground(painter,rect)
+        draw_edit_canvas(self,painter,rect,self.owner)
 
     def keyPressEvent(self, event):
         if event.key() in (_QT.Key_Equal, _QT.Key_Plus):
@@ -168,6 +232,10 @@ class DiagramWindow(QtWidgets.QDialog):
                                  (self.actual_size_button, self.diagram_view.actual_size)):
             button.clicked.connect(callback)
             controls.addWidget(button)
+        self.layout_button=ActionButton("布局")
+        self.layout_button.setMinimumWidth(72)
+        self.layout_button.setMenu(owner.layout_menu)
+        controls.addWidget(self.layout_button)
         controls.addStretch(1)
         self.zoom_out = QtWidgets.QPushButton("−")
         self.zoom_in = QtWidgets.QPushButton("+")
@@ -189,9 +257,10 @@ class DiagramWindow(QtWidgets.QDialog):
         controls.addWidget(self.zoom_label)
         layout.addLayout(controls)
         layout.addWidget(self.diagram_view, 1)
-        hint = QtWidgets.QLabel("滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回")
-        hint.setObjectName("iiDiagramHint")
-        layout.addWidget(hint)
+        self.hint = QtWidgets.QLabel("滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回")
+        self.hint.setObjectName("iiDiagramHint")
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
         self.diagram_view.scale_changed.connect(self._show_scale)
         self.fullscreen_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("F11"), self)
         self.fullscreen_shortcut.activated.connect(self.toggle_fullscreen)
@@ -221,11 +290,28 @@ class DiagramWindow(QtWidgets.QDialog):
           QSlider::handle:horizontal {width:12px;margin:-5px 0;background:%(text)s;border-radius:2px;}
           QScrollBar:vertical {background:%(base)s;width:10px;margin:0;}
           QScrollBar:horizontal {background:%(base)s;height:10px;margin:0;}
-          QScrollBar::handle {background:%(border)s;border-radius:3px;min-height:30px;min-width:30px;}
+          QScrollBar::handle:vertical {background:%(border)s;border-radius:3px;min-height:30px;}
+          QScrollBar::handle:horizontal {background:%(border)s;border-radius:3px;min-width:30px;}
+          QGraphicsView > QWidget {background:%(base)s;}
           QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;border:0;background:transparent;}
           QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
         """ % theme.values)
         self.overview_button.apply_theme(theme)
+        # Native scroll-area containers may keep the Windows light palette
+        # despite the dialog's QSS; style these local surfaces explicitly.
+        scrollbar_style = """
+          QScrollBar:vertical {background:%(base)s;width:10px;margin:0;border:0;}
+          QScrollBar:horizontal {background:%(base)s;height:10px;margin:0;border:0;}
+          QScrollBar::handle:vertical {background:%(border)s;min-height:30px;}
+          QScrollBar::handle:horizontal {background:%(border)s;min-width:30px;}
+          QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;border:0;background:transparent;}
+          QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
+        """ % theme.values
+        for bar in (self.diagram_view.verticalScrollBar(),self.diagram_view.horizontalScrollBar()):
+            bar.setPalette(theme.palette(bar.palette()))
+            bar.setStyleSheet(scrollbar_style)
+            bar.parentWidget().setPalette(theme.palette(bar.parentWidget().palette()))
+            bar.parentWidget().setAutoFillBackground(True)
 
     def before_scene_change(self):
         if self._context is not None and not self.owner.scene.sceneRect().isEmpty():
@@ -249,12 +335,16 @@ class DiagramWindow(QtWidgets.QDialog):
         self.overview_button.setVisible(detail)
         self.overview_button.setEnabled(detail)
         self.back_shortcut.setEnabled(detail)
+        self.hint.setText('编辑布局 · 在边框内自由移动残基，重叠仅提示；Esc 取消当前拖动。'
+                          if self.owner._editing_enabled and not detail else
+                          '滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回')
         if changed:
             previous = self._cameras.get(token)
             if previous:
                 self.diagram_view.restore_camera(previous[1])
             else:
-                self.diagram_view.fit_width()
+                (self.diagram_view.fit_all if self.owner._editing_enabled and not detail else
+                 self.diagram_view.fit_width)()
         elif self._pending_camera and self._pending_camera[0] == token:
             self.diagram_view.restore_camera(self._pending_camera[1])
         elif not self.diagram_view.manual:

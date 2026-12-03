@@ -1,0 +1,317 @@
+{
+  "version": "2.11.0",
+  "base_version": "2.10.1",
+  "date": "2026-12-02",
+  "repository_url": "https://github.com/NumnumnumM/pymol-interaction-inspector",
+  "license": "MIT",
+  "sha256": "088c2793340e5f859b18fee1c3ba7c54458c3e04f52b601df3758f4c8362d88f",
+  "module_count": 61,
+  "archive_file_count": 62,
+  "native_tests": 397,
+  "portable_tests": 226,
+  "native_only_tests": 171,
+  "packaged_installation": true,
+  "local_installation_verified": true,
+  "scientific_engine_unchanged": true,
+  "added_modules": [
+    "advanced_tools.py",
+    "analysis_report.py",
+    "cross_comparison.py",
+    "cross_comparison_dialog.py",
+    "diagram_edit.py",
+    "diagram_job.py",
+    "ensemble.py",
+    "ensemble_dialog.py",
+    "interface_area.py",
+    "interface_area_dialog.py",
+    "project_scene.py",
+    "project_ui.py",
+    "projects.py",
+    "residue_mapping.py",
+    "science_io.py",
+    "science_job.py"
+  ],
+  "changed_modules": [
+    "__init__.py",
+    "bridge.py",
+    "diagram_window.py",
+    "ligand_diagram.py",
+    "peptide_drawing.py",
+    "theme.py",
+    "ui.py",
+    "workspace_ui.py"
+  ],
+  "actual_installer": {
+    "version": "2.11.0",
+    "sha256": "088c2793340e5f859b18fee1c3ba7c54458c3e04f52b601df3758f4c8362d88f",
+    "public_structure": "3PTB",
+    "actual_installer": true,
+    "module_count": 61,
+    "archive_file_count": 62,
+    "installed_modules_match_source": true,
+    "license_matches_source": true,
+    "loaded_package_only_from_temporary_install": true,
+    "menu_about_verified": true,
+    "chemical_diagram": true,
+    "editor_move_lock_undo_redo": true,
+    "stable_filter": true,
+    "project_systems": 2,
+    "project_append_and_editor_restore": true,
+    "offline_report_systems": 2,
+    "cross_menu_comparison": true,
+    "ensemble_valid_states": 2,
+    "ensemble_fresh_guard_3d_callback": true,
+    "buried_sasa": 280.99691699497527,
+    "sasa_owned_surface_cleanup": true,
+    "private_guards_released": true,
+    "source_coordinates_b_occupancy_charge_unchanged": true,
+    "elapsed_seconds": 12.984
+  },
+  "project_recovery": {
+    "workspaces": 2,
+    "contacts": [
+      9,
+      9
+    ],
+    "edit_and_lock_restored": true,
+    "stable_filter": true,
+    "original_atoms_unchanged_before_removal": true,
+    "source_guards_valid": true,
+    "typing_changes": [
+      0,
+      0
+    ],
+    "project_bytes": 2008271,
+    "html_bytes": 321730,
+    "report_rows": [
+      8,
+      9
+    ]
+  },
+  "project_layout_recovery": {
+    "BEN": {
+      "atoms": 41,
+      "fragments": 6,
+      "shown_contacts": 9,
+      "maximum_drift": 0.0,
+      "missing": [],
+      "edit": [
+        "ligand:entry_3ptb/-/A/BEN 1",
+        0,
+        14
+      ],
+      "canvas_before": [
+        1000.0,
+        822.0
+      ],
+      "canvas_after": [
+        1000.0,
+        822.0
+      ]
+    },
+    "1EVE": {
+      "atoms": 113,
+      "fragments": 8,
+      "shown_contacts": 9,
+      "maximum_drift": 0.0,
+      "missing": [],
+      "edit": [
+        "ligand:entry_1eve/-/A/E20 2001",
+        0,
+        14
+      ],
+      "canvas_before": [
+        1000.0,
+        831.0
+      ],
+      "canvas_after": [
+        1000.0,
+        831.0
+      ]
+    },
+    "4HHB17": {
+      "atoms": 230,
+      "fragments": 24,
+      "shown_contacts": 17,
+      "maximum_drift": 0.0,
+      "missing": [],
+      "edit": [
+        "ligand:entry_4hhb/-/D/VAL 34",
+        0,
+        14
+      ],
+      "canvas_before": [
+        1000.0,
+        1200.0
+      ],
+      "canvas_after": [
+        1000.0,
+        1200.0
+      ]
+    }
+  },
+  "offline_browser": {
+    "browser": "Microsoft Edge headless",
+    "source": "3PTB-restored-report.html",
+    "systems": 2,
+    "rows": [
+      8,
+      9
+    ],
+    "svg_pointer_selection": true,
+    "table_selection": true,
+    "search": true,
+    "zoom_and_fit": true,
+    "parameters": true,
+    "responsive_single_column": true,
+    "external_requests": [],
+    "script_errors": []
+  },
+  "scientific_tools": {
+    "public_structure": "3PTB",
+    "area_seconds": 0.703,
+    "atom_counts": {
+      "A": 1543,
+      "B": 9
+    },
+    "total_buried_sasa": 344.3502168514017,
+    "mean_interface_area": 172.17510842570084,
+    "ensemble_seconds": 0.407,
+    "ensemble_valid_frames": 2,
+    "feature_count": 12,
+    "all_frequencies": [
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5
+    ],
+    "source_unchanged": true,
+    "surface_copy_cleanup": true,
+    "clicked_source_index": 0
+  },
+  "main_tools": {
+    "menu_actions": true,
+    "valid_states": 2,
+    "clicked_state": 2,
+    "clicked_index": 0,
+    "fresh_guard_callback": true,
+    "source_unchanged_after_ensemble": true,
+    "area_busy_retained_after_workspace_switch": true,
+    "area_busy_before_workspace_switch": true,
+    "area_reopen_and_cleanup": true,
+    "private_guards_released": true,
+    "source_coords_and_b_unchanged": true,
+    "stale_ensemble_activation_refused": true
+  },
+  "cross_comparison": {
+    "public_fixture": "PDB 3PTB, two independently named receptor objects",
+    "fixture_change": "Second BEN translated 1.2 Angstrom before baseline snapshot",
+    "before_project": {
+      "counts": {
+        "shared": 3,
+        "new": 2,
+        "lost": 2,
+        "unavailable": 0
+      },
+      "ca_count": 223,
+      "rmsd": 1.548007627931231e-06,
+      "contacts": [
+        9,
+        6
+      ]
+    },
+    "native_clicks": [
+      {
+        "change": "shared",
+        "side": "target",
+        "workspace": "ia_result01",
+        "contact_index": 4,
+        "residue": "second_complex/-/X/VAL 213"
+      },
+      {
+        "change": "shared",
+        "side": "reference",
+        "workspace": "ia_result",
+        "contact_index": 6,
+        "residue": "entry_3ptb/-/A/VAL 213"
+      },
+      {
+        "change": "new",
+        "side": "target",
+        "workspace": "ia_result01",
+        "contact_index": 1,
+        "residue": "second_complex/-/X/SER 190"
+      }
+    ],
+    "after_project": {
+      "counts": {
+        "shared": 3,
+        "new": 2,
+        "lost": 2,
+        "unavailable": 0
+      },
+      "ca_count": 223,
+      "rmsd": 1.548007627931231e-06,
+      "source_objects": [
+        {
+          "A": [
+            "ii_project_entry_3ptb01"
+          ],
+          "B": [
+            "ii_project_entry_3ptb01"
+          ]
+        },
+        {
+          "A": [
+            "ii_project_second_complex01"
+          ],
+          "B": [
+            "ii_project_second_complex01"
+          ]
+        }
+      ]
+    },
+    "restored_native_clicks": [
+      {
+        "change": "shared",
+        "side": "target",
+        "workspace": "ia_project01",
+        "contact_index": 4,
+        "residue": "ii_project_second_complex01/-/X/VAL 213"
+      },
+      {
+        "change": "new",
+        "side": "target",
+        "workspace": "ia_project01",
+        "contact_index": 1,
+        "residue": "ii_project_second_complex01/-/X/SER 190"
+      },
+      {
+        "change": "shared",
+        "side": "reference",
+        "workspace": "ia_project",
+        "contact_index": 6,
+        "residue": "ii_project_entry_3ptb01/-/A/VAL 213"
+      }
+    ],
+    "old_result_same_name_reuse_rejected": true,
+    "menu_action": true,
+    "source_atoms_and_bonds_unchanged": true,
+    "comparison_did_not_move_camera": true,
+    "source_ids_remapped_per_system": true,
+    "project_measured_contacts_preserved": true,
+    "independent_copy_cleanup": true,
+    "private_guards_and_copy_leases_released": true,
+    "isolated_settings": true,
+    "native_windows_qt": true,
+    "seconds": 12.891
+  }
+}

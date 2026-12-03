@@ -1,0 +1,151 @@
+"""Small native entry points; analysis tools stay in dedicated modeless windows."""
+from copy import deepcopy
+
+from pymol.Qt import QtWidgets
+
+from . import bridge
+
+
+class AnalysisToolsMixin:
+    def _setup_extended_actions(self, options):
+        self._tool_dialogs = {}
+        project = options.addMenu("项目")
+        self.project_open_action = project.addAction("打开分析项目…", self.open_project_dialog)
+        self.project_save_action = project.addAction("保存分析项目…", self.save_project_dialog)
+        project.addSeparator()
+        self.project_report_action = project.addAction("导出离线交互报告…", self.export_report_dialog)
+        tools = options.addMenu("分析工具")
+        self.cross_comparison_action = tools.addAction("同受体配体接触对比…", self.open_cross_comparison)
+        self.cross_comparison_action.setToolTip("比较同一受体与不同配体；支持分别加载的复合物。请先分别完成分析并保留两个体系。")
+        self.ensemble_action = tools.addAction("多构象接触出现率…", self.open_ensemble)
+        self.interface_area_action = tools.addAction("界面埋藏面积…", self.open_interface_area)
+        self._sync_extended_actions()
+
+    def _sync_extended_actions(self):
+        if not hasattr(self, "project_open_action"):
+            return
+        idle = not getattr(self, "_busy", False)
+        entries = getattr(self, "_workspaces", {})
+        diagram_ready = getattr(getattr(self, "ligand_diagram", None), "_layout_job_key", None) is None
+        self.project_open_action.setEnabled(idle)
+        self.project_save_action.setEnabled(idle and bool(entries) and diagram_ready)
+        self.project_report_action.setEnabled(idle and bool(entries) and diagram_ready)
+        self.cross_comparison_action.setEnabled(idle and bool(entries))
+        self.interface_area_action.setEnabled(idle and self.result is not None)
+        # Opening this tool requires a completed, interpretable target pair.
+        self.ensemble_action.setEnabled(idle and self.result is not None)
+
+    def _show_tool(self, key, factory, *, replace=False):
+        old = self._tool_dialogs.get(key)
+        if old is not None and replace:
+            if hasattr(old, "cancel_and_release"):
+                old.cancel_and_release()
+            old.close()
+            self._tool_dialogs.pop(key, None)
+            old = None
+        if old is None:
+            old = factory()
+            self._tool_dialogs[key] = old
+        old.set_theme(self.theme)
+        old.show()
+        old.raise_()
+        old.activateWindow()
+        return old
+
+    def open_cross_comparison(self, _checked=False):
+        from .cross_comparison_dialog import CrossComparisonDialog
+        if self._busy:
+            return
+        if len(self._workspaces) < 2:
+            self._notice("请先分别分析两个配体：保留当前结果，点击‘新体系’，选择另一复合物的受体 A 与配体 B 并分析，再打开此工具。仅载入结构不会生成对比结果。")
+            return
+        records = [entry["result"] for entry in self._workspaces.values()]
+        def build():
+            dialog = CrossComparisonDialog(self, records=records, theme=self.theme)
+            dialog.contact_requested.connect(self._cross_contact_requested)
+            return dialog
+        dialog = self._show_tool("cross", build)
+        dialog.set_records(records)
+
+    def _cross_contact_requested(self, payload):
+        result = payload.get("result")
+        entry = self._workspaces.get(result.get("name")) if isinstance(result, dict) else None
+        if self._busy or result is None or entry is None or entry.get("result") is not result:
+            self._notice("来源体系已关闭或正在分析，请重新打开对比窗口。")
+            return
+        self.switch_workspace(result["name"])
+        index = payload.get("contact_index")
+        if isinstance(index, int) and 0 <= index < len(result["interactions"]):
+            self._choose_evidence(index)
+
+    def open_ensemble(self, _checked=False):
+        from .ensemble_dialog import EnsembleDialog
+        if self._busy or self.result is None:
+            return
+        result = self.result
+        args = dict(selection_a=result.get("requested_selection_a", result["selection_a"]),
+                    selection_b=result.get("requested_selection_b", result["selection_b"]),
+                    settings=dict(result["parameters"]), water_selection=result.get("water_selection"),
+                    overlap_mode=result.get("overlap_mode", "auto"), theme=self.theme)
+        token = (args["selection_a"], args["selection_b"], repr(sorted(args["settings"].items())), args["water_selection"])
+        existing = self._tool_dialogs.get("ensemble")
+        if existing is not None and getattr(existing, "_busy", False):
+            if getattr(existing, "_workspace_token", None) != token:
+                self._notice("多构象工具仍在统计原目标，请先完成或取消，再切换目标。")
+            self._show_tool("ensemble", lambda: existing)
+            return
+        def build():
+            dialog = EnsembleDialog(self, **args)
+            dialog.frame_requested.connect(self._ensemble_frame_requested)
+            dialog._workspace_token = token
+            return dialog
+        self._show_tool("ensemble", build, replace=existing is not None and getattr(existing, "_workspace_token", None) != token)
+
+    def _ensemble_frame_requested(self, payload):
+        if self._busy:
+            return
+        prepared = None
+        try:
+            dialog = self._tool_dialogs.get("ensemble")
+            record = next(record for record in dialog.records
+                          if record.get("state") == payload["state"] and record.get("status") == "complete")
+            prepared = bridge.prepare_analysis(payload["selection_a"], payload["selection_b"],
+                settings=payload["settings"], state=payload["state"], name="ia_ensemble_view",
+                water_selection=payload.get("water_selection"), overlap_mode=payload.get("overlap_mode", "auto"))
+            if prepared["source_guard"].digest != payload.get("source_signature"):
+                raise ValueError("此构象的来源已变化，请重新统计后再定位。")
+            self._use_batch_result(dict(prepared=prepared, computed=deepcopy(record),
+                                       contact_index=payload.get("contact_index")))
+        except Exception as error:
+            self._notice("未定位多构象记录 · "+str(error))
+        finally:
+            if prepared is not None:
+                bridge.discard_analysis(prepared)
+
+    def open_interface_area(self, _checked=False):
+        from .interface_area_dialog import InterfaceAreaDialog
+        if self._busy or self.result is None:
+            return
+        result = self.result
+        existing = self._tool_dialogs.get("area")
+        if existing is not None and getattr(existing, "_job", None) is not None:
+            if existing.result is not result:
+                self._notice("界面面积工具仍在计算上一体系，请先完成或取消，再切换目标。")
+            self._show_tool("area", lambda: existing)
+            return
+        self._show_tool("area", lambda: InterfaceAreaDialog(self, result, theme=self.theme),
+                        replace=existing is not None and existing.result is not result)
+
+    def _theme_extended_tools(self):
+        for dialog in getattr(self, "_tool_dialogs", {}).values():
+            dialog.set_theme(self.theme)
+
+    def _close_extended_tools(self):
+        for dialog in list(getattr(self, "_tool_dialogs", {}).values()):
+            try:
+                if hasattr(dialog, "cancel_and_release"):
+                    dialog.cancel_and_release()
+                dialog.close()
+            except RuntimeError:
+                pass
+        self._tool_dialogs = {}

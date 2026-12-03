@@ -166,6 +166,7 @@ QListWidget#iiReviewList {color:$text; background:$surface; border:1px solid $bo
 QListWidget#iiReviewList::item {padding:7px 5px; border-bottom:1px solid $border;}
 QListWidget#iiReviewList::item:selected {background:$selected; color:$select_ink;}
 QHeaderView, QHeaderView::section {font:12px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;}
+QHeaderView {background:$raised; color:$muted;}
 QHeaderView::section {background:$raised; color:$muted; border:none; border-bottom:1px solid $border; padding:2px;}
 QTableCornerButton::section {background:$raised; border:0;}
 QTabWidget::pane {border:1px solid $border; background:$base;}

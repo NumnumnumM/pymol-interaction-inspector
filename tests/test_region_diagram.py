@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from tests.diagram_wait import wait_for_diagram
 from unittest.mock import patch
 from xml.etree import ElementTree
 
@@ -60,6 +61,8 @@ class RegionDiagramTests(unittest.TestCase):
     def pump(self):
         for _ in range(4):
             self.app.processEvents()
+
+        wait_for_diagram(self.app,getattr(self.owner,"ligand_diagram",None))
 
     def run_region(self, b=None, a=None, mode="auto"):
         result = bridge.run_analysis(a or self.a, b or self.a + " and resi 3",

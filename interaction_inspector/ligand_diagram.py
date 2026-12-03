@@ -5,6 +5,8 @@ perception run while painting, filtering, selecting, or exporting the diagram.
 """
 
 from collections import defaultdict
+from copy import deepcopy
+import json
 from html import escape
 from importlib import import_module
 import math
@@ -22,8 +24,10 @@ from .peptide_drawing import render_peptide_scene
 from .small_molecule import build_small_molecule_model, layout_small_molecule
 from .diagram_regions import annotate_region_model, annotate_region_plan
 from .theme import _legible
-from .controls import TargetComboBox, DiagramBackButton
-from .diagram_window import DiagramWindow
+from .controls import TargetComboBox, DiagramBackButton, ActionButton
+from .diagram_window import DiagramWindow, EditDragViewMixin
+from .diagram_edit import DiagramEditor, FragmentDragPreview, bind_occurrences, visible_plan
+from .diagram_job import LayoutJob
 
 
 _QT = QtCore.Qt
@@ -220,7 +224,7 @@ class _ResidueItem(QtWidgets.QGraphicsItem):
         event.accept()
 
 
-class _DiagramView(QtWidgets.QGraphicsView):
+class _DiagramView(EditDragViewMixin,QtWidgets.QGraphicsView):
     def __init__(self, owner):
         super().__init__(owner)
         self.owner = owner
@@ -250,6 +254,9 @@ class _DiagramView(QtWidgets.QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
+        if self.owner.edit_drag_available():
+            self.owner.drag_mouse_press(self,event)
+            event.accept();return
         recent = (self._last_interactive_click.isValid() and self._last_interactive_click.elapsed()
                   <= QtWidgets.QApplication.doubleClickInterval()+100)
         if recent or self._interactive_at(event.pos()):
@@ -269,8 +276,13 @@ class _DiagramView(QtWidgets.QGraphicsView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if not self.owner._manual_zoom:
+        if not self.owner._manual_zoom and not self.owner.has_active_drag():
             self.owner._fit_timer.start(0)
+
+    def drawForeground(self,painter,rect):
+        super().drawForeground(painter,rect)
+        from .diagram_window import draw_edit_canvas
+        draw_edit_canvas(self,painter,rect,self.owner)
 
     def keyPressEvent(self, event):
         if event.key() in (_QT.Key_Down, _QT.Key_Right, _QT.Key_Up, _QT.Key_Left):
@@ -297,6 +309,8 @@ class LigandDiagram(QtWidgets.QWidget):
 
     picked = QtCore.Signal(object, object, bool, bool)
     overview_requested = QtCore.Signal()
+    layout_finished = QtCore.Signal()
+    drag_finished = QtCore.Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -320,12 +334,34 @@ class LigandDiagram(QtWidgets.QWidget):
         self._expanded_dialog = None
         self.number_items = {}
         self._manual_zoom = False
+        self._async_layout = False
+        self._stable_layout = False
+        self._editing_enabled = False
+        self._editors = {}
+        self._saved_editor_states = {}
+        self._editor = None
+        self._editor_context = None
+        self._selected_fragment = None
+        self._fragment_drag = None
+        self._drag_rebuild_pending = False
+        self._rendered_result = None
+        self._rendered_candidate = None
+        self._rendered_indices = ()
+        self._pending_restore_camera = None
+        self._layout_job_key = None
+        self._layout_job = LayoutJob(self)
+        self._layout_job.finished.connect(self._layout_ready)
+        self._layout_job.failed.connect(self._layout_failed)
+        self._layout_job.busy_changed.connect(self._layout_busy_changed)
         self._selected_pair = self._selected_index = None
         self._selected_members, self._as_pair = [], False
         self.pair_indices, self.pair_edges, self.node_items, self.atom_items = {}, {}, {}, {}
         self._fit_timer = QtCore.QTimer(self)
         self._fit_timer.setSingleShot(True)
         self._fit_timer.timeout.connect(self._fit_scene)
+        self._drop_timer=QtCore.QTimer(self)
+        self._drop_timer.setSingleShot(True)
+        self._drop_timer.timeout.connect(self._refresh_after_drop)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -354,6 +390,33 @@ class LigandDiagram(QtWidgets.QWidget):
         self.expand_button.setAccessibleName("打开配体图独立窗口")
         self.expand_button.clicked.connect(self.enlarge_diagram)
         toolbar.addWidget(self.expand_button)
+        self.layout_button = ActionButton("布局")
+        self.layout_button.setMinimumWidth(64)
+        self.layout_button.setAccessibleName("二维图编辑与布局选项")
+        self.layout_menu = QtWidgets.QMenu(self.layout_button)
+        self.layout_button.setMenu(self.layout_menu)
+        self.edit_action = self.layout_menu.addAction("编辑残基位置")
+        self.edit_action.setCheckable(True)
+        self.edit_action.toggled.connect(self.set_editing)
+        self.stable_action = self.layout_menu.addAction("筛选时固定排布")
+        self.stable_action.setCheckable(True)
+        self.stable_action.toggled.connect(self.set_stable_layout)
+        self.compact_action = self.layout_menu.addAction("按当前筛选紧凑重排", self.compact_layout)
+        self.layout_menu.addSeparator()
+        self.lock_action = self.layout_menu.addAction("锁定 / 解锁选中残基", self.toggle_fragment_lock)
+        self.undo_action = self.layout_menu.addAction("撤销移动", self.undo_layout)
+        self.redo_action = self.layout_menu.addAction("重做移动", self.redo_layout)
+        self.reset_action = self.layout_menu.addAction("恢复自动排布", self.reset_layout)
+        self.layout_menu.addSeparator()
+        self.cancel_layout_action = self.layout_menu.addAction("取消后台排布", self.cancel_layout)
+        self.layout_menu.aboutToShow.connect(self._sync_layout_actions)
+        self.undo_shortcut=QtWidgets.QShortcut(QtGui.QKeySequence.Undo,self)
+        self.undo_shortcut.setContext(_QT.WidgetWithChildrenShortcut)
+        self.undo_shortcut.activated.connect(self.undo_layout)
+        self.redo_shortcut=QtWidgets.QShortcut(QtGui.QKeySequence.Redo,self)
+        self.redo_shortcut.setContext(_QT.WidgetWithChildrenShortcut)
+        self.redo_shortcut.activated.connect(self.redo_layout)
+        toolbar.addWidget(self.layout_button)
         layout.addLayout(toolbar)
         self.peptide_controls = QtWidgets.QWidget()
         peptide_bar = QtWidgets.QHBoxLayout(self.peptide_controls)
@@ -381,6 +444,7 @@ class LigandDiagram(QtWidgets.QWidget):
         self.view = _DiagramView(self)
         self.view.setMinimumHeight(112)
         self.view.setScene(self.scene)
+        self.view.installEventFilter(self)
         layout.addWidget(self.view, 1)
         self.legend = QtWidgets.QLabel()
         self.legend.setWordWrap(True)
@@ -413,6 +477,10 @@ class LigandDiagram(QtWidgets.QWidget):
           QWidget#iiLigandDiagram QGraphicsView {background:%(base)s; border:0;}
         """ % theme.values)
         self.overview_button.apply_theme(theme)
+        self.layout_menu.setPalette(theme.palette(self.layout_menu.palette()))
+        self.layout_menu.setAttribute(_QT.WA_TranslucentBackground,False)
+        self.layout_menu.setAutoFillBackground(True)
+        self.layout_menu.setStyleSheet("QMenu {background:%(base)s;color:%(text)s;border:1px solid %(border)s;padding:5px 0;} QMenu::item {padding:6px 22px;} QMenu::item:selected {background:%(selected)s;color:%(select_ink)s;} QMenu::separator {height:1px;background:%(border)s;margin:4px 8px;}" % theme.values)
         self.scene.setBackgroundBrush(QtGui.QColor(theme.values["base"]))
         if self._expanded_dialog is not None:
             self._expanded_dialog.apply_theme()
@@ -425,6 +493,12 @@ class LigandDiagram(QtWidgets.QWidget):
         same_run = result is self.result
         self.result, self.visible_indices = result, indices
         if not same_run:
+            self._layout_job.cancel()
+            self._layout_job_key = None
+            self._editors.clear()
+            self._saved_editor_states.clear()
+            self._editor = None
+            self._selected_fragment = None
             self._structure = result.get("chemical_structure") if result else None
             self._structure_error = None
             if self._structure:
@@ -478,7 +552,16 @@ class LigandDiagram(QtWidgets.QWidget):
         self._peptide_overview_camera = None
         self._rebuild()
 
+    def _clear_drawing(self):
+        self.cancel_fragment_preview()
+        self.scene.clear()
+        self.pair_indices, self.pair_edges, self.node_items, self.atom_items = {}, {}, {}, {}
+        self.number_items = {}
+        self.fragment_groups = {}
+        self._peptide_plan = self._small_molecule_plan = None
+
     def _empty(self, message):
+        self._clear_drawing()
         self._sync_navigation()
         self.count_label.setText("尚无配体结构")
         self.legend.clear()
@@ -492,22 +575,27 @@ class LigandDiagram(QtWidgets.QWidget):
         text.setTextWidth(270)
         text.setPos(10, 20)
         self.scene.setSceneRect(0, 0, 295, max(150, text.boundingRect().height()+45))
+        self._sync_edit_canvas()
         for button in (self.fit_button, self.zoom_in, self.zoom_out, self.expand_button):
             button.setEnabled(False)
         self._fit_timer.start(0)
 
     def _rebuild(self):
+        if self.has_active_drag():
+            drag=self._fragment_drag
+            if (self.result is drag['result'] and self._ligand_key==drag.get('candidate')
+                    and tuple(self.visible_indices)==drag.get('indices')
+                    and self._editing_enabled and self._peptide_detail_index is None
+                    and self._stable_layout==drag.get('stable')):
+                self._drag_rebuild_pending=True
+                return
+        self.cancel_fragment_preview()
+        self._drop_timer.stop()
         center = self.view.mapToScene(self.view.viewport().rect().center())
         if self._expanded_dialog is not None:
             self._expanded_dialog.before_scene_change()
-        self.scene.clear()
-        self.pair_indices, self.pair_edges, self.node_items, self.atom_items = {}, {}, {}, {}
-        self.number_items = {}
-        self._peptide_plan = None
         self._peptide_mode = False
         self._small_molecule_mode = False
-        self._small_molecule_plan = None
-        self._sync_navigation()
         if not self.theme:
             return
         if not self._structure:
@@ -541,54 +629,129 @@ class LigandDiagram(QtWidgets.QWidget):
     def _candidate_contains(candidate, residue):
         return residue in candidate.get("residue_keys", (candidate["key"],))
 
+    def _set_scene_interactive(self,enabled):
+        self.view.setInteractive(bool(enabled))
+        if self._expanded_dialog is not None:
+            self._expanded_dialog.diagram_view.setInteractive(bool(enabled))
+
+    def set_async_layout(self, enabled=True):
+        """Enable nonblocking GUI use; synchronous mode remains for scripting."""
+        self._async_layout = bool(enabled)
+
+    def _layout_indices(self):
+        if self._stable_layout and self._peptide_detail_index is None:
+            return tuple(range(len(self.result.get("interactions", ()))))
+        return tuple(self.visible_indices)
+
     def _build_peptide(self, candidate, center):
-        cache_key = (candidate["key"], tuple(self.visible_indices))
-        try:
-            if cache_key not in self._peptide_models:
-                if len(self._peptide_models) >= 8:
-                    self._peptide_models.clear()
-                    self._peptide_layouts.clear()
-                build_model = build_peptide_model if self._peptide_mode else build_small_molecule_model
-                model = build_model(
-                    self._structure, self.result.get("interactions", []), candidate,
-                    visible_indices=self.visible_indices)
-                # Role provenance comes from the complete requested snapshot.
-                # The drawing copy may have filtered alternate conformers whose
-                # IDs are still present in the original target membership.
-                role_structure = self.result.get("chemical_structure") or self._structure
-                self._peptide_models[cache_key] = annotate_region_model(
-                    model, role_structure)
-            model = self._peptide_models[cache_key]
-            indices = {row["index"] for row in model.get("rows", ())}
-            if self._peptide_detail_index not in indices:
-                self._peptide_detail_index = None
-            if self._selected_index not in indices and not self._as_pair:
-                self._selected_pair = self._selected_index = None
-                self._selected_members = []
-            plan_key = cache_key + (self._peptide_detail_index,)
-            if plan_key not in self._peptide_layouts:
-                make_layout = layout_peptide if self._peptide_mode else layout_small_molecule
-                self._peptide_layouts[plan_key] = annotate_region_plan(make_layout(
-                    model, width=1000, detail_index=self._peptide_detail_index), model)
-            plan = self._peptide_layouts[plan_key]
-            if len(self._peptide_layouts) > 24:
-                self._peptide_layouts = {plan_key: plan}
-            self._peptide_plan = plan
-            self._small_molecule_plan = plan if self._small_molecule_mode else None
-            rendered = render_peptide_scene(self, plan)
-            for name in ("pair_indices", "pair_edges", "node_items", "atom_items", "number_items"):
-                setattr(self, name, rendered.get(name, {}))
-        except (ValueError, TypeError, KeyError) as error:
-            self.scene.clear()
-            self._peptide_plan = self._small_molecule_plan = None
-            self.pair_indices, self.pair_edges, self.node_items, self.atom_items = {}, {}, {}, {}
-            self.number_items = {}
-            self._empty("化学结构图无法生成：\n" + str(error))
+        if self._peptide_detail_index not in self.visible_indices:
+            self._peptide_detail_index = self._peptide_last_activated = None
+        if self._selected_index not in self.visible_indices and not self._as_pair:
+            self._selected_pair = self._selected_index = None
+            self._selected_members = []
+        indices = self._layout_indices()
+        cache_key = (candidate["key"], indices)
+        plan_key = cache_key + (self._peptide_detail_index,)
+        job_key = (id(self.result), plan_key)
+        if plan_key in self._peptide_layouts:
+            self._layout_job.cancel()
+            self._layout_job_key = None
+            self._finish_plan(self._peptide_models[cache_key],self._peptide_layouts[plan_key],cache_key,center)
             return
+        structure,rows,candidate_copy,roles = deepcopy((self._structure,self.result.get("interactions",[]),
+            candidate,self.result.get("chemical_structure") or self._structure))
+        peptide,detail = self._peptide_mode,self._peptide_detail_index
+        def compute():
+            build = build_peptide_model if peptide else build_small_molecule_model
+            model = annotate_region_model(build(structure,rows,candidate_copy,visible_indices=indices),roles)
+            layout = layout_peptide if peptide else layout_small_molecule
+            return model,bind_occurrences(annotate_region_plan(layout(model,width=1000,detail_index=detail),model))
+        if self._async_layout and detail is None:
+            if job_key != self._layout_job_key:
+                self._layout_job_key=job_key
+                self._layout_job.request(job_key,compute)
+            self._set_scene_interactive(False)
+            self.count_label.setText("正在后台排布 · 保留上一张图")
+            self.hint.setText("排布完成后自动更新；可在“布局”菜单取消。")
+            return
+        self._layout_job.cancel()
+        self._layout_job_key=None
+        try:
+            model,plan=compute()
+            self._peptide_models[cache_key],self._peptide_layouts[plan_key]=model,plan
+            self._finish_plan(model,plan,cache_key,center)
+        except (ValueError,TypeError,KeyError) as error:
+            self._empty("化学结构图无法生成：\n"+str(error))
+
+    def _layout_ready(self,key,value):
+        if key != self._layout_job_key or key[0] != id(self.result):
+            return
+        self._layout_job_key=None
+        model,plan=value
+        plan_key=key[1]; cache_key=plan_key[:2]
+        if plan_key[0] != self._ligand_key or plan_key[2] != self._peptide_detail_index:
+            return
+        self._peptide_models[cache_key],self._peptide_layouts[plan_key]=model,plan
+        center=self.view.mapToScene(self.view.viewport().rect().center())
+        self._finish_plan(model,plan,cache_key,center)
+
+    def _layout_failed(self,key,error):
+        if key != self._layout_job_key:
+            return
+        self._layout_job_key=None
+        if self._rendered_result is self.result:
+            self._set_scene_interactive(True)
+            self.hint.setText("排布未完成，保留上一张图："+error)
+        else:
+            self._empty("化学结构图无法生成：\n"+error)
+
+    def _layout_busy_changed(self,busy):
+        self.cancel_layout_action.setEnabled(bool(busy))
+
+    def cancel_layout(self):
+        self._layout_job.cancel()
+        self._layout_job_key=None
+        self._set_scene_interactive(self._rendered_result is self.result)
+        self.count_label.setText('已取消排布 · 保留上一张图')
+        self.hint.setText("已取消排布；上一张图保留，未修改分析数据。")
+
+    def _finish_plan(self,model,base,cache_key,center):
+        detail=self._peptide_detail_index is not None
+        restore_warning=''
+        if len(self._peptide_layouts)>24:
+            keep=cache_key+(self._peptide_detail_index,)
+            self._peptide_layouts={keep:base}
+            self._peptide_models={cache_key:model}
+        self._editor=None
+        if not detail:
+            context=json.dumps([cache_key[0],list(cache_key[1])],ensure_ascii=False,separators=(",",":"))
+            if context not in self._editors:
+                try:
+                    self._editors[context]=DiagramEditor(base,self._saved_editor_states.get(context))
+                except ValueError:
+                    self._editors[context]=DiagramEditor(base)
+                    restore_warning="已保存的排布不再适合当前结构，已恢复自动排布。"
+            self._editor,self._editor_context=self._editors[context],context
+            if len(self._editors)>12:
+                old=next(key for key in self._editors if key!=context)
+                self._saved_editor_states[old]=self._editors.pop(old).snapshot()
+            plan=visible_plan(self._editor.plan,self.visible_indices,self._stable_layout)
+        else:
+            plan=deepcopy(base)
+        self._clear_drawing()
+        self._peptide_plan=plan
+        self._small_molecule_plan=plan if self._small_molecule_mode else None
+        self._rendered_result,self._rendered_candidate=self.result,self._ligand_key
+        self._rendered_indices=tuple(self.visible_indices)
+        self._set_scene_interactive(True)
+        rendered=render_peptide_scene(self,plan)
+        for name in ("pair_indices","pair_edges","node_items","atom_items","number_items","fragment_groups"):
+            setattr(self,name,rendered.get(name,{}))
+        indices={row["index"] for row in model.get("rows",())}
         detail = self._peptide_detail_index is not None
         self._sync_navigation()
         count = len(plan.get("contacts", ()))
-        caption = "单条接触" if detail else "紧凑总览"
+        caption = "单条接触" if detail else "固定排布" if self._stable_layout else "紧凑总览"
         snapshot = "旧快照 · " if self.result.get("source_validation", {}).get("status") == "changed" else ""
         self.count_label.setText(snapshot + "{} · {} / {} 条 · {} 处残基结构".format(
             caption, count, len(indices), len(plan.get("fragments", ()))))
@@ -598,7 +761,7 @@ class LigandDiagram(QtWidgets.QWidget):
             warnings = current_row.get("source_warnings", ())
         warning_text = [str(w.get("message") or w.get("code") or w) if isinstance(w, dict) else str(w) for w in warnings]
         self._peptide_warning = "；".join(dict.fromkeys(warning_text))
-        self.hint.setText(self._peptide_warning or (
+        self.hint.setText(restore_warning or self._peptide_warning or (
             "点击左上方“返回全部接触”或按 Alt＋← 返回总览；Ctrl＋滚轮缩放。" if detail else
             "点击编号、索引或虚线查看单条接触；Ctrl＋滚轮缩放。"))
         kinds = [kind for kind in COLORS if any(row["type"] == kind for row in model.get("rows", ()))]
@@ -611,12 +774,332 @@ class LigandDiagram(QtWidgets.QWidget):
                                if region_legend else "")
         for button in (self.fit_button, self.zoom_in, self.zoom_out, self.expand_button):
             button.setEnabled(bool(self.atom_items))
+        self._sync_edit_canvas()
+        if self._editing_enabled and not detail:
+            self.hint.setText('编辑布局 · 在边框内拖动残基，重叠仅提示；Esc 取消，布局菜单可撤销。'+
+                              (' '+self._peptide_warning if self._peptide_warning else ''))
         if self._manual_zoom:
             self.view.centerOn(center)
         else:
             self._fit_timer.start(0)
         self._sync_expanded_context()
         self._update_highlights()
+        self._sync_layout_actions()
+        if self._pending_restore_camera:
+            state=self._pending_restore_camera
+            self._pending_restore_camera=None
+            self._restore_camera(state)
+        self.layout_finished.emit()
+
+    def _sync_layout_actions(self):
+        available=self._editor is not None and self._peptide_detail_index is None and self.has_diagram()
+        self.edit_action.setEnabled(available)
+        self.lock_action.setEnabled(available and self._selected_fragment is not None)
+        selected=next((n for n in (self._peptide_plan or {}).get('fragments',())
+                       if n.get('occurrence',n['key'])==self._selected_fragment),None)
+        if selected and self._editor:
+            verb='解锁' if self._selected_fragment in self._editor.locked else '锁定'
+            self.lock_action.setText(verb+' '+selected['title']['text'])
+        else:
+            self.lock_action.setText('锁定 / 解锁选中残基')
+        self.undo_action.setEnabled(available and bool(self._editor.undo_stack))
+        self.redo_action.setEnabled(available and bool(self._editor.redo_stack))
+        self.reset_action.setEnabled(available)
+
+    def _sync_edit_canvas(self):
+        bounds=self.scene.sceneRect()
+        editing=self._editing_enabled and self.has_diagram() and self._peptide_detail_index is None
+        margin=max(26.,min(bounds.width(),bounds.height())*.035) if editing else 0.
+        display=bounds.adjusted(-margin,-margin,margin,margin)
+        views=[self.view]
+        if self._expanded_dialog is not None:views.append(self._expanded_dialog.diagram_view)
+        for view in views:
+            if editing:
+                if view.sceneRect()!=display:view.setSceneRect(display)
+                view._edit_canvas_active=True
+            elif getattr(view,'_edit_canvas_active',False):
+                # A null rect restores QGraphicsView's normal automatic
+                # scene tracking. Never replace an untouched non-edit view's
+                # automatic rect: that can schedule a new fit/scrollbar pass
+                # while only the other, independent view is being zoomed.
+                view.setSceneRect(QtCore.QRectF());view._edit_canvas_active=False
+            view.viewport().update()
+
+    def set_editing(self,enabled):
+        self._editing_enabled=bool(enabled)
+        self.edit_action.blockSignals(True); self.edit_action.setChecked(bool(enabled)); self.edit_action.blockSignals(False)
+        if self.result is not None:
+            self._rebuild()
+
+    def set_stable_layout(self,enabled=True):
+        self._stable_layout=bool(enabled)
+        self.stable_action.blockSignals(True); self.stable_action.setChecked(bool(enabled)); self.stable_action.blockSignals(False)
+        if self.result is not None:
+            self._rebuild()
+
+    def compact_layout(self):
+        self.set_stable_layout(False)
+
+    def has_active_drag(self):
+        return self._fragment_drag is not None
+
+    def edit_drag_available(self):
+        return self._editing_enabled and self._peptide_detail_index is None and self.has_diagram()
+
+    def _pick_drag_fragment(self,view,position):
+        """Nearest visible ink within eight viewport DIP, at every zoom."""
+        point=QtCore.QPointF(position);candidates=[]
+        def distance(a,b):
+            vx,vy=b.x()-a.x(),b.y()-a.y()
+            t=max(0.,min(1.,((point.x()-a.x())*vx+(point.y()-a.y())*vy)/(vx*vx+vy*vy or 1.)))
+            return math.hypot(point.x()-a.x()-t*vx,point.y()-a.y()-t*vy)
+        for order,group in enumerate(self.fragment_groups.values()):
+            if not group.isVisible() or not group.isEnabled() or group.opacity()<.05:continue
+            path=group.deviceTransform(view.viewportTransform()).map(group.shape())
+            if not path.boundingRect().adjusted(-8,-8,8,8).contains(point):continue
+            if path.contains(point):nearest=0.
+            else:
+                nearest=min((distance(a,b) for polygon in path.toSubpathPolygons()
+                             for a,b in zip(polygon,polygon[1:])),default=float('inf'))
+            if nearest<=8.:
+                candidates.append((nearest,-group.zValue(),order,group))
+        return min(candidates,key=lambda x:x[:3])[-1] if candidates else None
+
+    def drag_mouse_press(self,view,event):
+        if event.button()!=_QT.LeftButton or not self.edit_drag_available():return False
+        if not view.viewport().rect().contains(event.pos()):return False
+        if self.has_active_drag():self.finish_fragment_drag(self._fragment_drag['group'])
+        group=self._pick_drag_fragment(view,event.localPos())
+        if group is None:return False
+        self._selected_fragment=group.occurrence
+        self.scene.clearSelection()
+        for item in self.fragment_groups.values():
+            item.setZValue(6 if item is group else 4);item.update()
+        group.setSelected(True);self._sync_layout_actions()
+        if group.locked:
+            self.hint.setText('这个残基已锁定；在布局菜单中解锁后可移动。')
+            return True
+        if not self.begin_fragment_drag(group):return True
+        drag=self._fragment_drag
+        drag.update(controller=True,view=view,anchor=QtCore.QPointF(event.localPos()),
+                    inverse=view.transform().inverted()[0])
+        group._dragging=True
+        view.setFocus(_QT.MouseFocusReason)
+        self._manual_zoom=True
+        if self._expanded_dialog is not None:self._expanded_dialog.diagram_view.mode='manual'
+        self._fit_timer.stop();self._drop_timer.stop()
+        QtWidgets.QApplication.instance().installEventFilter(self)
+        view.viewport().grabMouse()
+        return True
+
+    def _drag_pointer(self,view,point):
+        drag=self._fragment_drag
+        if drag is None or not drag.get('controller') or drag.get('view') is not view:return False
+        delta=QtCore.QPointF(point)-drag['anchor']
+        inverse=drag['inverse'];delta=inverse.map(delta)-inverse.map(QtCore.QPointF())
+        self.preview_fragment_move(drag['group'],delta.x(),delta.y())
+        return True
+
+    def drag_mouse_move(self,view,event):
+        return self._drag_pointer(view,event.localPos())
+
+    def drag_mouse_release(self,view,event):
+        if event.button()!=_QT.LeftButton or not self._drag_pointer(view,event.localPos()):return False
+        self.finish_fragment_drag(self._fragment_drag['group'])
+        return True
+
+    def _release_drag_input(self,drag):
+        if drag.get('controller'):
+            QtWidgets.QApplication.instance().removeEventFilter(self)
+            view=drag.get('view')
+            if view is not None and QtWidgets.QWidget.mouseGrabber() is view.viewport():
+                view.viewport().releaseMouse()
+
+    def _refresh_after_drop(self):
+        if self.has_active_drag():
+            self._drag_rebuild_pending=True
+            return
+        self._drag_rebuild_pending=False
+        views=[self.view]
+        if self._expanded_dialog is not None:views.append(self._expanded_dialog.diagram_view)
+        cameras=[(view,QtGui.QTransform(view.transform()),view.mapToScene(view.viewport().rect().center())) for view in views]
+        if self.result is not None:self._rebuild()
+        self._fit_timer.stop()
+        for view,transform,center in cameras:
+            view.setTransform(transform);view.centerOn(center)
+
+    @staticmethod
+    def _native_drag_bounds(group,preview):
+        """Use real glyph/port extents only when consistent with the model.
+
+        Some font engines return missing-glyph rectangles far from the text.
+        Such renderer metadata is not a chemical boundary and must not stop
+        otherwise valid movements. No platform/sentinel coordinate is special.
+        """
+        pure=QtCore.QRectF(*preview.bounds[0])
+        for bounds in preview.bounds[1:]:pure=pure.united(QtCore.QRectF(*bounds))
+        native=group.mapToScene(group.shape()).boundingRect()
+        values=(native.left(),native.top(),native.right(),native.bottom())
+        reference=(pure.left(),pure.top(),pure.right(),pure.bottom())
+        tolerance=max(24.,max(pure.width(),pure.height())*.2)
+        if (all(math.isfinite(v) for v in values) and not native.isEmpty()
+                and all(abs(a-b)<=tolerance for a,b in zip(values,reference))):return native
+        return None
+
+    def begin_fragment_drag(self,group):
+        self.cancel_fragment_preview()
+        if (not self._editing_enabled or self._editor is not group.editor or not self.has_diagram()
+                or self._peptide_detail_index is not None or group.occurrence in self._editor.locked):
+            return False
+        preview = FragmentDragPreview(self._peptide_plan,group.occurrence)
+        edges = {edge.index:edge for values in self.pair_edges.values() for edge in values}
+        self._fragment_drag = dict(group=group,preview=preview,result=self.result,editor=self._editor,
+                                   edges=edges,hint=self.hint.text(),valid=True,finishing=False,
+                                   start_pos=QtCore.QPointF(group.pos()),candidate=self._ligand_key,
+                                   indices=tuple(self.visible_indices),stable=self._stable_layout,
+                                   ink_bounds=self._native_drag_bounds(group,preview))
+        self.hint.setText("正在拖动 · 连线实时跟随，重叠仅提示；边框内松手保留，Esc 取消。")
+        return True
+
+    def preview_fragment_move(self,group,dx,dy):
+        drag = self._fragment_drag
+        if drag is None or drag['group'] is not group:
+            return
+        requested=(dx,dy)
+        # Model geometry is authoritative. Plausible native text/charge/port
+        # extents can tighten it slightly; anomalous font bounds cannot.
+        bounds=drag['ink_bounds'];paper=self.scene.sceneRect()
+        if bounds is not None:
+            dx=max(min(0.,paper.left()-bounds.left()),min(dx,max(0.,paper.right()-bounds.right())))
+            dy=max(min(0.,paper.top()-bounds.top()),min(dy,max(0.,paper.bottom()-bounds.bottom())))
+        value = drag['preview'].geometry(dx,dy)
+        value['clamped']=value['clamped'] or any(abs(a-b)>1e-6 for a,b in zip(requested,value['delta']))
+        group.setPos(drag['start_pos']+QtCore.QPointF(*value['delta']))
+        for contact in value['contacts']:
+            edge = drag['edges'].get(contact['index'])
+            if edge is not None:
+                edge.set_geometry(contact)
+        group._invalid_preview = False
+        overlap=bool(value.get('overlap',{}).get('count'))
+        group._overlap_preview=overlap
+        group.update()
+        drag['geometry']=value
+        notices=[]
+        if value['clamped']:notices.append('已到画布边界')
+        if overlap:notices.append('存在交叠，重叠仅提示')
+        self.hint.setText(' · '.join(notices+['连线实时跟随；松手保留，Esc 取消']))
+
+    def cancel_fragment_preview(self):
+        drag, self._fragment_drag = self._fragment_drag, None
+        if drag is None:
+            return False
+        group = drag['group']
+        group._dragging = group._invalid_preview = group._overlap_preview = False
+        group.setPos(drag['start_pos'])
+        group.update()
+        for contact, *_rest in drag['preview'].contacts:
+            edge = drag['edges'].get(contact['index'])
+            if edge is not None:
+                edge.set_geometry(contact)
+        if group.scene() and group.scene().mouseGrabberItem() is group:
+            group.ungrabMouse()
+        self._release_drag_input(drag)
+        self.hint.setText(drag['hint'])
+        self.drag_finished.emit()
+        return True
+
+    def finish_fragment_drag(self,group):
+        drag = self._fragment_drag
+        if drag is None or drag['group'] is not group:
+            return
+        if drag['finishing']:return
+        drag['finishing']=True
+        delta=group.pos()-drag['start_pos'];dx,dy=delta.x(),delta.y()
+        if abs(dx)+abs(dy)<.5:
+            self.cancel_fragment_preview()
+            return
+        if self.result is not drag['result'] or self._editor is not drag['editor']:
+            self.cancel_fragment_preview();return
+        try:
+            self._editor.move(group.occurrence,dx,dy)
+        except (ValueError,TypeError) as error:
+            self.cancel_fragment_preview();self.hint.setText(str(error));return
+        # Commit before returning from release. Keep the translated live group
+        # until an idle redraw so a rapid next press cannot cancel this edit.
+        self._peptide_plan=visible_plan(self._editor.plan,self.visible_indices,self._stable_layout)
+        if self._small_molecule_mode:self._small_molecule_plan=self._peptide_plan
+        for contact in self._peptide_plan.get('contacts',()):
+            edge=drag['edges'].get(contact['index'])
+            if edge is not None:edge.set_geometry(contact)
+        self._fragment_drag=None
+        group._dragging=group._invalid_preview=group._overlap_preview=False;group.update()
+        self._release_drag_input(drag)
+        self._sync_layout_actions()
+        self.hint.setText('已保留此位置；可继续调整或撤销。')
+        self._drop_timer.start(0)
+        self.drag_finished.emit()
+
+    def eventFilter(self,watched,event):
+        if self._fragment_drag is not None:
+            drag=self._fragment_drag;view=drag.get('view')
+            relevant=(self,view,view.viewport() if view else None,view.window() if view else None)
+            if event.type() in (QtCore.QEvent.Hide,QtCore.QEvent.Close) and watched in relevant:
+                self.cancel_fragment_preview()
+            elif event.type() == QtCore.QEvent.KeyPress and event.key() == _QT.Key_Escape:
+                self.cancel_fragment_preview()
+                event.accept()
+                return True
+            elif drag.get('controller') and event.type()==QtCore.QEvent.UngrabMouse and watched is view.viewport():
+                self.finish_fragment_drag(drag['group'])
+            elif drag.get('controller') and watched is not view.viewport() and event.type() in (
+                    QtCore.QEvent.MouseMove,QtCore.QEvent.MouseButtonRelease):
+                if hasattr(event,'globalPos'):
+                    self._drag_pointer(view,view.viewport().mapFromGlobal(event.globalPos()))
+                    if event.type()==QtCore.QEvent.MouseButtonRelease and event.button()==_QT.LeftButton:
+                        self.finish_fragment_drag(drag['group'])
+                    return True
+        return super().eventFilter(watched,event)
+
+    def hideEvent(self,event):
+        self.cancel_fragment_preview()
+        super().hideEvent(event)
+
+    def move_fragment(self,key,dx,dy):
+        self.cancel_fragment_preview()
+        if self._editor is None or self._peptide_detail_index is not None or not self.has_diagram():
+            return False
+        try:
+            self._editor.move(str(key),dx,dy)
+        except (ValueError,TypeError) as error:
+            self.hint.setText(str(error))
+            self._rebuild()
+            self.hint.setText(str(error))
+            return False
+        self._selected_fragment=str(key)
+        self._rebuild()
+        self.hint.setText("已移动整个残基图并重连端点；原始三维坐标未改变。")
+        return True
+
+    def toggle_fragment_lock(self):
+        self.cancel_fragment_preview()
+        if self._editor is not None and self._selected_fragment and self.has_diagram():
+            self._editor.toggle_lock(self._selected_fragment)
+            self._rebuild()
+
+    def undo_layout(self):
+        self.cancel_fragment_preview()
+        if self._editor is not None and self.has_diagram():
+            self._editor.undo(); self._rebuild()
+
+    def redo_layout(self):
+        self.cancel_fragment_preview()
+        if self._editor is not None and self.has_diagram():
+            self._editor.redo(); self._rebuild()
+
+    def reset_layout(self):
+        self.cancel_fragment_preview()
+        if self._editor is not None and self.has_diagram():
+            self._editor.reset(); self._rebuild()
 
     def region_legend_html(self):
         plan = self._peptide_plan or {}
@@ -628,7 +1111,7 @@ class LigandDiagram(QtWidgets.QWidget):
             self.theme.values["side_" + side.lower()], escape(labels[side])) for side in ("A", "B"))
 
     def activate_peptide_contact(self, index):
-        if not self._uses_structure_diagram() or self.result is None or index not in self.visible_indices:
+        if not self._uses_structure_diagram() or self.result is None or index not in self.visible_indices or self._rendered_result is not self.result:
             return False
         if self._peptide_last_activated == index and self._peptide_detail_index == index:
             self.show_peptide_overview(emit=True)
@@ -666,7 +1149,8 @@ class LigandDiagram(QtWidgets.QWidget):
         center = self.view.mapToScene(self.view.viewport().rect().center())
         return dict(candidate=self._ligand_key, detail=self._peptide_detail_index,
                     manual=self._manual_zoom, scale=self.view.transform().m11(),
-                    center=[center.x(), center.y()])
+                    center=[center.x(), center.y()],stable_layout=self._stable_layout,
+                    layout_editor={**deepcopy(self._saved_editor_states),**{key:editor.snapshot() for key,editor in self._editors.items()}})
 
     def _restore_camera(self, state):
         if state.get("manual"):
@@ -681,6 +1165,12 @@ class LigandDiagram(QtWidgets.QWidget):
     def restore_view_state(self, state):
         if not state or not isinstance(state, dict):
             return
+        self.cancel_fragment_preview()
+        self._stable_layout=bool(state.get("stable_layout",self._stable_layout))
+        self.stable_action.blockSignals(True); self.stable_action.setChecked(self._stable_layout); self.stable_action.blockSignals(False)
+        self._saved_editor_states=deepcopy(state.get("layout_editor") or {})
+        self._editors.clear()
+        self._pending_restore_camera=deepcopy(state)
         candidate = next((c for c in self._candidates if c["key"] == state.get("candidate")), None)
         if candidate is not None:
             self.ligand_selector.setCurrentIndex(self.ligand_selector.findData(candidate["key"]))
@@ -696,6 +1186,8 @@ class LigandDiagram(QtWidgets.QWidget):
             return
         if self._expanded_dialog is None:
             self._expanded_dialog = DiagramWindow(self)
+            self._expanded_dialog.installEventFilter(self)
+            self._expanded_dialog.diagram_view.installEventFilter(self)
         dialog = self._expanded_dialog
         dialog.apply_theme()
         if dialog.isMinimized():
@@ -707,6 +1199,7 @@ class LigandDiagram(QtWidgets.QWidget):
 
     def _sync_expanded_context(self):
         if self._expanded_dialog is not None:
+            self._sync_edit_canvas()
             token = (id(self.result), self._ligand_key, tuple(self.visible_indices),
                      self._peptide_detail_index if self._uses_structure_diagram() else None)
             self._expanded_dialog.sync_context(token)
@@ -825,7 +1318,11 @@ class LigandDiagram(QtWidgets.QWidget):
         return (list(self.pair_indices[self._selected_pair]), None, True) if self._as_pair else (list(self._selected_members), self._selected_index, False)
 
     def has_diagram(self):
-        return bool(self.atom_items)
+        if self._structure is None and self._rendered_result is None and self.result is not None and 'chemical_structure' not in self.result:
+            return bool(self.atom_items)
+        return bool(self.atom_items and self._rendered_result is self.result
+                    and self._rendered_candidate == self._ligand_key and self._layout_job_key is None
+                    and self._rendered_indices == tuple(self.visible_indices))
 
     def export_stem(self, stale=False):
         from .export_names import suggested_export_stem, suggested_scene_export_stem
@@ -861,9 +1358,10 @@ class LigandDiagram(QtWidgets.QWidget):
         self._fit_scene()
 
     def _fit_scene(self):
+        if self.has_active_drag():return
         if not self._manual_zoom and self.scene.items():
             self.view.resetTransform()
-            self.view.fitInView(self.scene.sceneRect(), _QT.KeepAspectRatio)
+            self.view.fitInView(self.view.sceneRect(), _QT.KeepAspectRatio)
             if self.view.transform().m11() > 1.2:
                 self.view.resetTransform()
                 self.view.scale(1.2, 1.2)
@@ -874,9 +1372,29 @@ class LigandDiagram(QtWidgets.QWidget):
         self._manual_zoom = True
         self.view.scale(target/current, target/current)
 
+    def render_figure(self,painter,target=None,source=None):
+        """Paint canonical figure order without changing the live selection."""
+        layers=[(group,group.zValue()) for group in self.fragment_groups.values()]
+        selected=(self._selected_pair,self._selected_index,self._as_pair)
+        hovered=[(edge,edge.hovered) for edges in self.pair_edges.values() for edge in edges]
+        try:
+            self._selected_pair=self._selected_index=None;self._as_pair=False
+            for edge,_hovered in hovered:edge.hovered=False
+            self._update_highlights()
+            for group,_z in layers:group.setZValue(4)
+            self.scene.render(painter,target or QtCore.QRectF(),source or QtCore.QRectF())
+        finally:
+            for group,z in layers:group.setZValue(z)
+            self._selected_pair,self._selected_index,self._as_pair=selected
+            for edge,hover in hovered:edge.hovered=hover
+            self._update_highlights()
+
     def export_image(self, path):
-        if not self.atom_items or self.theme is None:
-            raise ValueError("没有可导出的配体化学图；请先分析含配体的目标。")
+        self.cancel_fragment_preview()
+        if (not self.atom_items or self.theme is None or self._rendered_result is not self.result
+                or self._rendered_candidate != self._ligand_key or self._layout_job_key is not None
+                or self._rendered_indices != tuple(self.visible_indices)):
+            raise ValueError("当前结构图尚未生成；请等待后台排布完成后导出。")
         bounds = self.scene.sceneRect()
         width = max(420., bounds.width())
         export_font = QtGui.QFont(self.font())
@@ -977,7 +1495,7 @@ class LigandDiagram(QtWidgets.QWidget):
                 painter.setPen(QtGui.QColor(self.theme.values["muted"]))
             if warning:
                 painter.drawText(QtCore.QRectF(16, 88+region_height, width-32, warning_height), _QT.AlignLeft | _QT.AlignTop | _QT.TextWordWrap, warning)
-            self.scene.render(painter, QtCore.QRectF((width-bounds.width())/2, header, bounds.width(), bounds.height()), bounds)
+            self.render_figure(painter, QtCore.QRectF((width-bounds.width())/2, header, bounds.width(), bounds.height()), bounds)
             for kind, x, y in legend_entries:
                 painter.setPen(QtGui.QPen(self.kind_color(kind), 1.8))
                 painter.drawLine(QtCore.QPointF(x, height-19-legend_y+y), QtCore.QPointF(x+14, height-19-legend_y+y))

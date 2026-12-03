@@ -44,7 +44,14 @@ class SourceChangedError(ValueError):
 
 def display_selections():
     from .structure_guard import private_selections
-    return _scene_selections() | _context_selections() | private_selections()
+    from .project_scene import private_copy_selections
+    # A surface tool may not have been imported yet; avoid pulling its Qt
+    # controls into every lightweight source read.
+    from sys import modules
+    surface = modules.get(__package__+".interface_area_dialog")
+    surface_selections = surface.private_surface_selections() if surface is not None else set()
+    return (_scene_selections() | _context_selections() | private_selections()
+            | private_copy_selections() | surface_selections)
 
 
 def result_guard(result):
@@ -756,7 +763,7 @@ def resume_result(result):
 
 
 @_read_without_undo
-def clear_result(result):
+def clear_result(result, *, cleanup_project=True):
     """Remove this run's graphics and release the corresponding cached result."""
     if not result:
         return
@@ -780,6 +787,9 @@ def clear_result(result):
                 _SUSPENDED.discard(group)
                 if guard is not None:
                     guard.close()
+    if cleanup_project and result.get("project_owned_objects"):
+        from .project_scene import cleanup_copies
+        cleanup_copies(result)
 
 
 @_read_without_undo
@@ -790,7 +800,7 @@ def retire_stale_result(result):
     The same scoped native Undo pause restores the user's original mode and
     preserves their existing molecular edit as the next undoable operation.
     """
-    clear_result(result)
+    clear_result(result, cleanup_project=False)
 
 
 @_read_without_undo

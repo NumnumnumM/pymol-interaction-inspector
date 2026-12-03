@@ -31,6 +31,8 @@ from .workspace_ui import WorkspaceMixin
 from .workspaces import SourceVisibility, workspace_identity, workspace_title
 from .theme import DOCK_STYLE, PANEL_STYLE, PluginTheme, host_background
 from .about import AboutDialog
+from .project_ui import ProjectMixin
+from .advanced_tools import AnalysisToolsMixin
 
 
 KINDS = {
@@ -283,7 +285,7 @@ def _readings(row):
 
 
 
-class Inspector(WorkspaceMixin, QtWidgets.QWidget):
+class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("iiPanel")
@@ -387,6 +389,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self.change_targets.toggled.connect(self._edit_targets)
         options.addAction(self.advanced)
         self.batch_action = options.addAction("批量分析与配体对比…", self.open_batch_comparison)
+        self._setup_extended_actions(options)
         self.atom_details = options.addAction("A/B 原子过滤明细…", self.show_atom_details)
         self.atom_details.setEnabled(False)
         self.enlarge = options.addAction("放大审阅当前接触…", self.open_review)
@@ -605,6 +608,9 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self.interaction_map = InteractionMap()
         self.tabs.addTab(self.interaction_map, "二维关系图")
         self.ligand_diagram = LigandDiagram()
+        self.ligand_diagram.set_async_layout(True)
+        self.ligand_diagram.set_stable_layout(True)
+        self.ligand_diagram.layout_finished.connect(lambda *_: self._sync_extended_actions())
         self.tabs.addTab(self.ligand_diagram, "配体结构图")
         self.tabs.tabBar().hide()
         self.views_menu = options.addMenu("结果视图")
@@ -1345,6 +1351,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
             self.scene_export_dialog.set_theme(theme)
         if self.about_dialog is not None:
             self.about_dialog.apply_theme(theme)
+        self._theme_extended_tools()
         self.view_navigation.set_theme(theme)
         self.filter_summary.set_theme(theme)
         if self.result:
@@ -1619,6 +1626,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
         self.advanced.setEnabled(not busy)
         self.change_targets.setEnabled(not busy)
         self.batch_action.setEnabled(not busy)
+        self._sync_extended_actions()
         self.clean.setEnabled(self.result is not None and not busy)
         self.run_button.setText("分析中…" if busy else ("重新分析" if self.result is not None else "分析"))
         self.run_button.setEnabled(not busy)
@@ -1643,6 +1651,7 @@ class Inspector(WorkspaceMixin, QtWidgets.QWidget):
 
     def _cancel_on_destroy(self):
         self._detach_focus_render()
+        self._close_extended_tools()
         if self.batch_dialog is not None:
             self.batch_dialog.cancel_and_release()
         # A host may delete the dock without sending Close. Restore only

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from tests.diagram_wait import wait_for_diagram
 from unittest.mock import patch
 from xml.etree import ElementTree
 
@@ -64,6 +65,8 @@ class Diagram2100Tests(unittest.TestCase):
     def pump(self):
         for _ in range(4):
             self.app.processEvents()
+
+        wait_for_diagram(self.app,getattr(self.owner,"ligand_diagram",None))
 
     def run_pair(self, a, b):
         result = bridge.run_analysis(a, b)

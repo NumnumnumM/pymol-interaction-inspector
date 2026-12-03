@@ -27,6 +27,7 @@ class WorkspaceMixin:
         box.setCurrentIndex(max(0, box.findData(target)))
         box.blockSignals(False)
         self.clear_workspaces_action.setEnabled(bool(self._workspaces) and not self._busy)
+        self._sync_extended_actions()
 
     def _workspace_selected(self, index):
         name = self.workspace_selector.itemData(index)
@@ -44,6 +45,7 @@ class WorkspaceMixin:
                     focus_mode=self.focus_mode.currentData(), radius=self.focus_radius.value(),
                     lock_camera=self.lock_camera.isChecked(), atom_labels=self.atom_label_mode.currentData(),
                     query=self.residue_search.text(), types=[k for k,v in self.filters.items() if v.isChecked()],
+                    visible_indices=list(self.visible_indices),
                     evidence=self._evidence_filter, scope=deepcopy(self.selection_scope),
                     selection_indices=None if self._selection_indices is None else set(self._selection_indices),
                     page=self.tabs.currentWidget(), indices=list(self.active_indices), current=self.current_index,

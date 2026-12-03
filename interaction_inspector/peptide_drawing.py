@@ -225,6 +225,18 @@ def _rounded_path(points):
     return path
 
 
+def _make_number_leader(owner,edge,points):
+    leader=QtWidgets.QGraphicsPathItem(_rounded_path(points))
+    color=QtGui.QColor(owner.kind_color(edge.kind));color.setAlpha(135)
+    pen=QtGui.QPen(color,.9);pen.setCapStyle(_QT.RoundCap)
+    leader.setPen(pen);leader.setZValue(.5)
+    leader.setAcceptedMouseButtons(_QT.NoButton)
+    leader.setData(0,'peptide_number_leader');leader.setData(1,edge.index)
+    leader.setToolTip('接触编号对应引线，不代表额外相互作用。')
+    owner.scene.addItem(leader);edge.number_leader=leader
+    return leader
+
+
 class PeptideContactItem(QtWidgets.QGraphicsPathItem):
     """One source record, never a residue-pair/channel aggregate."""
 
@@ -246,6 +258,21 @@ class PeptideContactItem(QtWidgets.QGraphicsPathItem):
         self.setData(0, "peptide_contact")
         self.setData(1, self.index)
         self.refresh()
+
+    def set_geometry(self, contact):
+        """Update only path/number items during a drag; no scene reconstruction."""
+        self.setPath(_rounded_path(contact['points']))
+        for label in self.labels:
+            if label.mode in ('number', 'detail'):
+                label.setPos(_point(contact['label']))
+        leader = getattr(self, 'number_leader', None)
+        points=contact.get('number_leader')
+        if leader is None and points:
+            leader=_make_number_leader(self.owner,self,points)
+        if leader is not None:
+            leader.setVisible(bool(points))
+            if points:
+                leader.setPath(_rounded_path(points))
 
     def shape(self):
         stroker = QtGui.QPainterPathStroker()
@@ -393,6 +420,102 @@ def _trace_curve(points):
     return path
 
 
+class _FragmentGroup(QtWidgets.QGraphicsItemGroup):
+    """Move a complete detached fragment, never individual chemical atoms."""
+    def __init__(self,owner,entry):
+        super().__init__()
+        self.owner=owner
+        self.occurrence=str(entry.get("occurrence",entry["key"]))
+        self.source_result=getattr(owner,"result",None)
+        self.editor=getattr(owner,"_editor",None)
+        self._dragging = self._invalid_preview = self._overlap_preview = False
+        self._outline=QtGui.QPainterPath()
+        editing=bool(getattr(owner,"_editing_enabled",False))
+        self.locked=bool(self.editor and self.occurrence in self.editor.locked)
+        self.setData(0,"peptide_fragment_edit")
+        self.setData(1,self.occurrence)
+        self.setZValue(6 if getattr(owner,'_selected_fragment',None)==self.occurrence else 4)
+        self.setFlag(QtWidgets.QGraphicsItem.ItemIsMovable,editing and not self.locked)
+        self.setFlag(QtWidgets.QGraphicsItem.ItemIsSelectable,editing)
+        self.setFlag(QtWidgets.QGraphicsItem.ItemIsFocusable,editing)
+        self.setAcceptedMouseButtons(_QT.LeftButton if editing else _QT.NoButton)
+        if editing:
+            self.setCursor(_QT.ForbiddenCursor if self.locked else _QT.OpenHandCursor)
+            self.setToolTip(entry["title"]["text"]+(" · 位置已锁定" if self.locked else " · 拖动整个残基图；布局菜单可锁定或撤销"))
+        if entry.get("inactive"):
+            self.setOpacity(.22)
+
+    def refresh_outline(self):
+        outline=QtGui.QPainterPath()
+        outline.setFillRule(_QT.WindingFill)
+        for item in self.childItems():
+            part=QtGui.QPainterPath()
+            if isinstance(item,_BondItem):
+                line=QtGui.QPainterPath(item.start);line.lineTo(item.end)
+                stroke=QtGui.QPainterPathStroker();stroke.setWidth(8.)
+                stroke.setCapStyle(_QT.RoundCap);part=stroke.createStroke(line)
+            elif isinstance(item,_AtomItem):
+                part.addEllipse(item.boundingRect().adjusted(-2,-2,2,2))
+            elif isinstance(item,_LabelItem):
+                part.addRoundedRect(item.boundingRect().adjusted(-2,-2,2,2),2.,2.)
+            else:continue
+            outline.addPath(item.mapToParent(part))
+        self._outline=outline
+
+    def shape(self):
+        # Transparent corners between a title and its molecule must not steal
+        # clicks from other fragments when the drawing is freely overlapped.
+        return self._outline
+
+    def paint(self,painter,option,widget=None):
+        # scene.render (PNG/SVG/HTML) supplies no viewport widget. Selection
+        # decorations belong only to live views, never the scientific figure.
+        if widget is None or not getattr(self.owner,'_editing_enabled',False):return
+        if self._dragging or self.isSelected() or getattr(self.owner,'_selected_fragment',None)==self.occurrence:
+            color=_color(self.owner,'#e6b65c' if self._overlap_preview else 'accent')
+            fill=QtGui.QColor(color);fill.setAlpha(23)
+            color.setAlpha(115);pen=QtGui.QPen(color,1.)
+            painter.setPen(pen);painter.setBrush(fill)
+            painter.drawPath(self._outline)
+
+    def mousePressEvent(self,event):
+        self.owner._selected_fragment=self.occurrence
+        for group in self.owner.fragment_groups.values():
+            group.setZValue(6 if group is self else 4);group.update()
+        self.owner._sync_layout_actions()
+        if self.locked:
+            self.owner.hint.setText("这个残基已锁定；在布局菜单中解锁后可移动。")
+            event.accept(); return
+        self.scene().clearSelection()
+        self.setFocus(_QT.MouseFocusReason)
+        super().mousePressEvent(event)
+        self._dragging = self.owner.begin_fragment_drag(self)
+
+    def mouseMoveEvent(self,event):
+        if not self._dragging:
+            event.accept(); return
+        super().mouseMoveEvent(event)
+        self.owner.preview_fragment_move(self,self.pos().x(),self.pos().y())
+
+    def keyPressEvent(self,event):
+        if event.key() == _QT.Key_Escape and self._dragging:
+            self.owner.cancel_fragment_preview()
+            event.accept(); return
+        super().keyPressEvent(event)
+
+    def sceneEvent(self,event):
+        if event.type() == QtCore.QEvent.UngrabMouse and self._dragging:
+            self._dragging=False
+            self.owner.finish_fragment_drag(self)
+        return super().sceneEvent(event)
+
+    def mouseReleaseEvent(self,event):
+        dragging, self._dragging = self._dragging, False
+        super().mouseReleaseEvent(event)
+        if dragging:
+            self.owner.finish_fragment_drag(self)
+
+
 def render_peptide_scene(owner, plan):
     """Add a plan to ``owner.scene`` and return LigandDiagram-compatible maps.
 
@@ -406,7 +529,7 @@ def render_peptide_scene(owner, plan):
     role_labels.update(plan.get("region_labels") or {})
     trace_side = plan.get("trace_side") if regional else None
     trace_color = "side_" + trace_side.lower() if trace_side in ("A", "B") else "muted" if regional else "side_b"
-    atom_items, node_items, number_items = {}, {}, {}
+    atom_items, node_items, number_items, fragment_groups = {}, {}, {}, {}
     pair_indices, pair_edges = defaultdict(list), defaultdict(list)
     detail = plan.get("view") == "detail" or plan.get("detail_index") is not None
     contacts = list(plan.get("contacts", []))
@@ -458,6 +581,7 @@ def render_peptide_scene(owner, plan):
         selected_ids.update(str(i) for side in ("a_ids", "b_ids") for i in row.get(side, []))
         selected_ids.update(str(i) for pair in row.get("atom_pairs", []) for i in pair[:2])
     for entry in plan.get("fragments", []):
+        before_items=set(scene.items())
         fragment = entry["fragment"]
         analysis_side = entry.get("analysis_side", fragment.get("analysis_side")) if regional else None
         analysis_role = role_labels.get(analysis_side) if analysis_side in ("A", "B") else None
@@ -511,24 +635,24 @@ def render_peptide_scene(owner, plan):
                 item.setData(2, analysis_side)
             scene.addItem(item)
             node_items[occurrence] = item
+        if not detail:
+            group=_FragmentGroup(owner,entry)
+            # Preserve creation/stack order for equal-z bonds, atoms and
+            # labels. Iterating a set here made a rebuild change overlap
+            # paint order, and therefore exported pixels, nondeterministically.
+            added=[item for item in scene.items(_QT.AscendingOrder) if item not in before_items]
+            scene.addItem(group)
+            for item in added:
+                group.addToGroup(item)
+            group.refresh_outline()
+            fragment_groups[occurrence]=group
     for contact in contacts:
         edge = edges[int(contact["index"])]
         if contact.get("number_offset") and contact.get("number_leader"):
             # Association only: the coloured dashed interaction itself stays
             # atom-to-atom and straight. Its number remains independently
             # clickable, while this quiet leader never captures a mouse hit.
-            leader = QtWidgets.QGraphicsPathItem(_rounded_path(contact["number_leader"]))
-            color = QtGui.QColor(owner.kind_color(edge.kind))
-            color.setAlpha(135)
-            pen = QtGui.QPen(color, .9)
-            pen.setCapStyle(_QT.RoundCap)
-            leader.setPen(pen)
-            leader.setZValue(.5)
-            leader.setAcceptedMouseButtons(_QT.NoButton)
-            leader.setData(0, "peptide_number_leader")
-            leader.setData(1, edge.index)
-            leader.setToolTip("接触编号对应引线，不代表额外相互作用。")
-            scene.addItem(leader)
+            _make_number_leader(owner,edge,contact['number_leader'])
         label = PeptideContactLabel(owner, edge, contact["label"], mode="detail" if detail else "number", radius=contact.get("radius", 14))
         scene.addItem(label)
         number_items[edge.index] = [label]
@@ -544,4 +668,4 @@ def render_peptide_scene(owner, plan):
                                  note.get("anchor", "middle"), note.get("color", "muted")))
     scene.setSceneRect(0., 0., float(plan["width"]), float(plan["height"]))
     return dict(atom_items=atom_items, pair_indices=dict(pair_indices), pair_edges=dict(pair_edges),
-                node_items=node_items, number_items=number_items, fragments=len(plan.get("fragments", [])))
+                node_items=node_items, number_items=number_items, fragment_groups=fragment_groups, fragments=len(plan.get("fragments", [])))

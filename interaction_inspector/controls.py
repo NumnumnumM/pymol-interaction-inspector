@@ -29,6 +29,17 @@ def paint_chevron(painter, rect, direction, color):
     painter.restore()
 
 
+def _indicator_color(option, enabled=True, role=QtGui.QPalette.ButtonText):
+    color = option.palette.color(QtGui.QPalette.Active if enabled else QtGui.QPalette.Disabled,role)
+    if not enabled and color == option.palette.color(QtGui.QPalette.Active,role):
+        # A parent's `color:` QSS can flatten every palette group to the same
+        # ink. Keep unavailable steps visibly disabled in that case as well.
+        background = option.palette.color(QtGui.QPalette.Base)
+        color = QtGui.QColor(*(round(a+(b-a)*.45)
+                              for a,b in zip(color.getRgb()[:3],background.getRgb()[:3])))
+    return color
+
+
 class TargetComboBox(QtWidgets.QComboBox):
     """Paint the editable target selector's mark independently of QSS images."""
 
@@ -44,14 +55,56 @@ class TargetComboBox(QtWidgets.QComboBox):
                                           QtWidgets.QStyle.SC_ComboBoxArrow, self)
 
     def paintEvent(self, event):
-        super().paintEvent(event)
         option = QtWidgets.QStyleOptionComboBox()
         self.initStyleOption(option)
         rect = self.style().subControlRect(QtWidgets.QStyle.CC_ComboBox, option,
                                           QtWidgets.QStyle.SC_ComboBoxArrow, self)
-        group = QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled
-        painter = QtGui.QPainter(self)
-        paint_chevron(painter, rect, "down", option.palette.color(group, QtGui.QPalette.ButtonText))
+        # QStyleSheetStyle can paint its own native arrow without forwarding
+        # PE_IndicatorArrowDown to ChevronStyle. Suppress only that subcontrol;
+        # Qt still owns the frame, label, popup hit area and editable line edit.
+        option.subControls &= ~QtWidgets.QStyle.SC_ComboBoxArrow
+        painter = QtWidgets.QStylePainter(self)
+        painter.drawComplexControl(QtWidgets.QStyle.CC_ComboBox, option)
+        painter.drawControl(QtWidgets.QStyle.CE_ComboBoxLabel, option)
+        paint_chevron(painter, rect, "down", _indicator_color(option,self.isEnabled()))
+
+
+class _ChevronSpinBoxMixin:
+    """Paint line indicators independently of native and nested QSS arrows.
+
+    The native spin box keeps its original subcontrol geometry and all input
+    handling. Only the arrow painting is shared with the target selectors.
+    """
+
+    def indicator_rects(self):
+        option = QtWidgets.QStyleOptionSpinBox()
+        self.initStyleOption(option)
+        return {direction: self.style().subControlRect(QtWidgets.QStyle.CC_SpinBox,
+                    option, control, self)
+                for direction, control in (('up',QtWidgets.QStyle.SC_SpinBoxUp),
+                                           ('down',QtWidgets.QStyle.SC_SpinBoxDown))}
+
+    def paintEvent(self, event):
+        option = QtWidgets.QStyleOptionSpinBox()
+        self.initStyleOption(option)
+        rects = self.indicator_rects()
+        option.subControls &= ~(QtWidgets.QStyle.SC_SpinBoxUp | QtWidgets.QStyle.SC_SpinBoxDown)
+        painter = QtWidgets.QStylePainter(self)
+        painter.drawComplexControl(QtWidgets.QStyle.CC_SpinBox, option)
+        if self.buttonSymbols() == QtWidgets.QAbstractSpinBox.NoButtons:
+            return
+        for direction, flag in (('up',QtWidgets.QAbstractSpinBox.StepUpEnabled),
+                                ('down',QtWidgets.QAbstractSpinBox.StepDownEnabled)):
+            paint_chevron(painter, rects[direction], direction,
+                          _indicator_color(option,bool(self.isEnabled() and option.stepEnabled & flag)))
+
+
+class ChevronSpinBox(_ChevronSpinBoxMixin, QtWidgets.QSpinBox):
+    """Native integer input with the plugin's two line chevrons."""
+
+
+class ChevronDoubleSpinBox(_ChevronSpinBoxMixin, QtWidgets.QDoubleSpinBox):
+    """Native decimal input with the plugin's two line chevrons."""
 
 
 class ActionButton(QtWidgets.QPushButton):

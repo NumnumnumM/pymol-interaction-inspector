@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from tests.diagram_wait import wait_for_diagram
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -55,6 +56,8 @@ class RegionEditorTests(unittest.TestCase):
     def pump(self):
         for _ in range(6):
             self.app.processEvents()
+
+        wait_for_diagram(self.app,getattr(self.owner,"ligand_diagram",None))
 
     def set_pair(self, a=None, b=None):
         for box, selection in zip(self.owner.selectors, (a or self.a, b or self.b)):

@@ -1,0 +1,167 @@
+{
+  "version": "2.11.1",
+  "base_version": "2.11.0",
+  "date": "2026-12-02",
+  "repository_url": "https://github.com/NumnumnumM/pymol-interaction-inspector",
+  "license": "MIT",
+  "sha256": "94161beec94fd985caba71c1aa57fb583ea5d739c6ee8dd080fef4f5af28f5b4",
+  "module_count": 61,
+  "archive_file_count": 62,
+  "native_tests": 419,
+  "portable_tests": 235,
+  "native_only_tests": 184,
+  "packaged_installation": true,
+  "local_installation_verified": true,
+  "scientific_engine_unchanged": true,
+  "changed_modules": [
+    "__init__.py",
+    "advanced_tools.py",
+    "controls.py",
+    "cross_comparison.py",
+    "cross_comparison_dialog.py",
+    "diagram_edit.py",
+    "ensemble_dialog.py",
+    "interface_area_dialog.py",
+    "ligand_diagram.py",
+    "peptide_drawing.py",
+    "residue_mapping.py"
+  ],
+  "actual_installer": {
+    "version": "2.11.1",
+    "sha256": "94161beec94fd985caba71c1aa57fb583ea5d739c6ee8dd080fef4f5af28f5b4",
+    "public_structure": "3PTB",
+    "actual_installer": true,
+    "module_count": 61,
+    "archive_file_count": 62,
+    "installed_modules_match_source": true,
+    "license_matches_source": true,
+    "loaded_package_only_from_temporary_install": true,
+    "menu_about_verified": true,
+    "chemical_diagram": true,
+    "editor_move_lock_undo_redo": true,
+    "stable_filter": true,
+    "project_systems": 2,
+    "project_append_and_editor_restore": true,
+    "offline_report_systems": 2,
+    "cross_menu_comparison": true,
+    "ensemble_valid_states": 2,
+    "ensemble_fresh_guard_3d_callback": true,
+    "buried_sasa": 280.99691699497527,
+    "sasa_owned_surface_cleanup": true,
+    "private_guards_released": true,
+    "source_coordinates_b_occupancy_charge_unchanged": true,
+    "elapsed_seconds": 12.937
+  },
+  "live_drag": {
+    "BEN": {
+      "public_fixture": "3PTB_trypsin_BEN.pse",
+      "contacts": 9,
+      "fragments": 6,
+      "moving_contacts": 9,
+      "mouse_move_events": 120,
+      "held_endpoints_match_actual_atom_items": true,
+      "history_during_drag": 0,
+      "history_after_release": 1,
+      "move_handler_ms": {
+        "median": 0.177,
+        "p95": 0.256,
+        "max": 0.366
+      },
+      "release_validation_and_render_ms": 107.235,
+      "source_unchanged": true,
+      "collision_cancelled": true
+    },
+    "4HHB": {
+      "public_fixture": "4HHB_chains_A_D.pse",
+      "contacts": 17,
+      "fragments": 38,
+      "moving_contacts": 3,
+      "mouse_move_events": 120,
+      "held_endpoints_match_actual_atom_items": true,
+      "history_during_drag": 0,
+      "history_after_release": 1,
+      "move_handler_ms": {
+        "median": 0.079,
+        "p95": 0.125,
+        "max": 0.247
+      },
+      "release_validation_and_render_ms": 193.705,
+      "source_unchanged": true,
+      "collision_cancelled": true
+    }
+  },
+  "control_themes_and_dpi": [
+    {
+      "scale": "1.25",
+      "public_structure": "3PTB",
+      "themes": [
+        {
+          "theme": "dark",
+          "device_pixel_ratio": 1.25,
+          "states": 2,
+          "spin_indicators_nonempty": true,
+          "combo_indicator_nonempty": true,
+          "source_unchanged": true,
+          "application_and_unrelated_style_unchanged": true
+        },
+        {
+          "theme": "light",
+          "device_pixel_ratio": 1.25,
+          "states": 2,
+          "spin_indicators_nonempty": true,
+          "combo_indicator_nonempty": true,
+          "source_unchanged": true,
+          "application_and_unrelated_style_unchanged": true
+        }
+      ],
+      "all_guards_released": true
+    },
+    {
+      "scale": "1.50",
+      "public_structure": "3PTB",
+      "themes": [
+        {
+          "theme": "dark",
+          "device_pixel_ratio": 1.5,
+          "states": 2,
+          "spin_indicators_nonempty": true,
+          "combo_indicator_nonempty": true,
+          "source_unchanged": true,
+          "application_and_unrelated_style_unchanged": true
+        },
+        {
+          "theme": "light",
+          "device_pixel_ratio": 1.5,
+          "states": 2,
+          "spin_indicators_nonempty": true,
+          "combo_indicator_nonempty": true,
+          "source_unchanged": true,
+          "application_and_unrelated_style_unchanged": true
+        }
+      ],
+      "all_guards_released": true
+    }
+  ],
+  "public_cross_comparison": {
+    "case": "Public 3PTB, independently named/rotated receptor copies",
+    "residues": 223,
+    "contacts": [
+      9,
+      9
+    ],
+    "differences": {
+      "shared": 5,
+      "new": 0,
+      "lost": 0,
+      "unavailable": 0
+    },
+    "rmsd": 1.548007627931231e-06,
+    "original_ids_preserved": true,
+    "source_models_and_camera_unchanged": true,
+    "native_ui_click": true,
+    "dark_and_light": true,
+    "seconds": 0.953
+  },
+  "private_local_two_ligand_main_workflow_verified": true,
+  "private_structures_published": false
+}

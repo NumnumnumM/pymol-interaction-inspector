@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from tests.diagram_wait import wait_for_diagram
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -71,6 +72,8 @@ class ResponsiveLayoutTests(unittest.TestCase):
     def pump(self):
         for _ in range(16):
             self.app.processEvents()
+
+        wait_for_diagram(self.app,getattr(self.panel,"ligand_diagram",None))
 
     def assert_drawing_controls_do_not_overlap(self):
         graph = self.panel.ligand_diagram
