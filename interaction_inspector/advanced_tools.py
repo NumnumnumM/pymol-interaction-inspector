@@ -15,10 +15,16 @@ class AnalysisToolsMixin:
         project.addSeparator()
         self.project_report_action = project.addAction("导出离线交互报告…", self.export_report_dialog)
         tools = options.addMenu("分析工具")
-        self.cross_comparison_action = tools.addAction("同受体配体接触对比…", self.open_cross_comparison)
-        self.cross_comparison_action.setToolTip("比较同一受体与不同配体；支持分别加载的复合物。请先分别完成分析并保留两个体系。")
-        self.ensemble_action = tools.addAction("多构象接触出现率…", self.open_ensemble)
+        self.analysis_tools_menu = tools
+        tools.setToolTipsVisible(True)
+        self.comparison_action = tools.addAction("配体接触对比…", self.open_fingerprint)
+        self.comparison_action.setToolTip("比较不同配体或复合物的已分析结果：矩阵总览看分布，差异明细看体系 1 / 2 的接触、条数与距离。")
+        # Public action names continue to resolve to one menu item and window.
+        self.cross_comparison_action = self.fingerprint_action = self.comparison_action
+        self.ensemble_action = tools.addAction("多构象接触统计…", self.open_ensemble)
+        self.ensemble_action.setToolTip("同一体系的多个已载入 state：统计接触在有效构象中的出现比例。不同配体之间的比较请使用“配体接触对比”。")
         self.interface_area_action = tools.addAction("界面埋藏面积…", self.open_interface_area)
+        self.interface_area_action.setToolTip("计算受体 A 与配体／第二蛋白 B 界面的溶剂可及表面遮蔽量，以及每残基埋藏面积。")
         self._sync_extended_actions()
 
     def _sync_extended_actions(self):
@@ -30,7 +36,7 @@ class AnalysisToolsMixin:
         self.project_open_action.setEnabled(idle)
         self.project_save_action.setEnabled(idle and bool(entries) and diagram_ready)
         self.project_report_action.setEnabled(idle and bool(entries) and diagram_ready)
-        self.cross_comparison_action.setEnabled(idle and bool(entries))
+        self.comparison_action.setEnabled(idle and bool(entries))
         self.interface_area_action.setEnabled(idle and self.result is not None)
         # Opening this tool requires a completed, interpretable target pair.
         self.ensemble_action.setEnabled(idle and self.result is not None)
@@ -53,19 +59,27 @@ class AnalysisToolsMixin:
         return old
 
     def open_cross_comparison(self, _checked=False):
-        from .cross_comparison_dialog import CrossComparisonDialog
+        return self.open_fingerprint(_checked, view='details')
+
+    def open_fingerprint(self, _checked=False, *, view=None):
+        from .fingerprint_dialog import FingerprintDialog
         if self._busy:
             return
         if len(self._workspaces) < 2:
-            self._notice("请先分别分析两个配体：保留当前结果，点击‘新体系’，选择另一复合物的受体 A 与配体 B 并分析，再打开此工具。仅载入结构不会生成对比结果。")
+            self._notice("请先分别分析至少两个复合物并保留体系，再打开配体接触对比。矩阵总览与差异明细共用这些分析结果；仅载入结构不会生成对比数据。")
             return
         records = [entry["result"] for entry in self._workspaces.values()]
         def build():
-            dialog = CrossComparisonDialog(self, records=records, theme=self.theme)
+            # set_records below is the single source update on both first open
+            # and reuse; auto-generation must not run twice on construction.
+            dialog = FingerprintDialog(self, theme=self.theme)
             dialog.contact_requested.connect(self._cross_contact_requested)
             return dialog
-        dialog = self._show_tool("cross", build)
+        dialog = self._show_tool("fingerprint", build)
         dialog.set_records(records)
+        if view is not None:
+            dialog.set_view(view)
+        return dialog
 
     def _cross_contact_requested(self, payload):
         result = payload.get("result")
@@ -112,9 +126,11 @@ class AnalysisToolsMixin:
             prepared = bridge.prepare_analysis(payload["selection_a"], payload["selection_b"],
                 settings=payload["settings"], state=payload["state"], name="ia_ensemble_view",
                 water_selection=payload.get("water_selection"), overlap_mode=payload.get("overlap_mode", "auto"))
-            if prepared["source_guard"].digest != payload.get("source_signature"):
+            from .trajectory_reader import verify_prepared
+            unchanged, _reason = verify_prepared(prepared, payload.get("source_signature"))
+            if not unchanged:
                 raise ValueError("此构象的来源已变化，请重新统计后再定位。")
-            self._use_batch_result(dict(prepared=prepared, computed=deepcopy(record),
+            self._use_batch_result(dict(prepared=prepared, computed=deepcopy(dict(record)),
                                        contact_index=payload.get("contact_index")))
         except Exception as error:
             self._notice("未定位多构象记录 · "+str(error))

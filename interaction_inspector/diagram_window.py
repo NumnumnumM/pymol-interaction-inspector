@@ -6,6 +6,7 @@ import math
 from pymol.Qt import QtCore, QtGui, QtWidgets
 
 from .controls import DiagramBackButton, ActionButton
+from .diagram_edit_controls import DiagramEditControls
 
 
 _QT = QtCore.Qt
@@ -38,6 +39,7 @@ class EditDragViewMixin:
     """Route editing gestures before Qt item clicks or implicit hand dragging."""
     def mousePressEvent(self,event):
         if self.owner.drag_mouse_press(self,event):
+            if event.modifiers()&_QT.ControlModifier:self._edit_selection_press=True
             event.accept();return
         if self.owner.edit_drag_available() and event.button()==_QT.LeftButton:
             # Empty editing space pans. Contact numbers/lines must not silently
@@ -56,6 +58,8 @@ class EditDragViewMixin:
             elif hasattr(self,'mode'):self.mode='manual'
 
     def mouseReleaseEvent(self,event):
+        if getattr(self,'_edit_selection_press',False):
+            self._edit_selection_press=False;event.accept();return
         if self.owner.drag_mouse_release(self,event):
             event.accept();return
         super().mouseReleaseEvent(event)
@@ -68,6 +72,12 @@ class EditDragViewMixin:
             self.owner.drag_mouse_press(self,event)
             event.accept();return
         super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self,event):
+        if (event.key()==_QT.Key_Escape and self.owner.edit_drag_available()
+                and not self.owner.has_active_drag()):
+            self.owner.clear_fragment_selection();event.accept();return
+        super().keyPressEvent(event)
 
 
 class DiagramView(EditDragViewMixin,QtWidgets.QGraphicsView):
@@ -214,6 +224,9 @@ class DiagramWindow(QtWidgets.QDialog):
         self.fullscreen_button = QtWidgets.QPushButton("全屏")
         self.fullscreen_button.setToolTip("F11 全屏，Esc 返回窗口")
         self.fullscreen_button.clicked.connect(self.toggle_fullscreen)
+        self.export_button = QtWidgets.QPushButton('出图预览')
+        self.export_button.clicked.connect(owner.export_requested.emit)
+        header.addWidget(self.export_button)
         header.addWidget(self.fullscreen_button)
         layout.addLayout(header)
         self.region_legend = QtWidgets.QLabel()
@@ -256,6 +269,8 @@ class DiagramWindow(QtWidgets.QDialog):
         controls.addWidget(self.zoom_in)
         controls.addWidget(self.zoom_label)
         layout.addLayout(controls)
+        self.edit_controls=DiagramEditControls(owner,self)
+        layout.addWidget(self.edit_controls)
         layout.addWidget(self.diagram_view, 1)
         self.hint = QtWidgets.QLabel("滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回")
         self.hint.setObjectName("iiDiagramHint")
@@ -297,6 +312,7 @@ class DiagramWindow(QtWidgets.QDialog):
           QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
         """ % theme.values)
         self.overview_button.apply_theme(theme)
+        self.edit_controls.sync()
         # Native scroll-area containers may keep the Windows light palette
         # despite the dialog's QSS; style these local surfaces explicitly.
         scrollbar_style = """
@@ -338,6 +354,8 @@ class DiagramWindow(QtWidgets.QDialog):
         self.hint.setText('编辑布局 · 在边框内自由移动残基，重叠仅提示；Esc 取消当前拖动。'
                           if self.owner._editing_enabled and not detail else
                           '滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回')
+        self.edit_controls.sync()
+        self.export_button.setEnabled(self.owner.export_action.isEnabled())
         if changed:
             previous = self._cameras.get(token)
             if previous:

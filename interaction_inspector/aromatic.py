@@ -27,26 +27,36 @@ def _dot(a, b):
     return sum(x * y for x, y in zip(a, b))
 
 
+def _dot3(a, b):
+    # Keep built-in sum's exact ordering and version-specific float semantics;
+    # avoid constructing a zip iterator and generator for fixed 3-D geometry.
+    return sum((a[0]*b[0], a[1]*b[1], a[2]*b[2]))
+
+
 def _plane(ids, atoms):
     """Use the area-weighted polygon normal and check every atom's plane residual."""
     from .engine import _center
-    coords = [atoms[i]["coord"] for i in ids]
+    coordinate = getattr(atoms, 'coordinate', None)
+    coords = ([coordinate(i) for i in ids] if coordinate is not None
+              else [atoms[i]["coord"] for i in ids])
     center = _center(coords)
-    points = [tuple(x - c for x, c in zip(point, center)) for point in coords]
-    normal = [0.0, 0.0, 0.0]
+    cx, cy, cz = center
+    points = [(point[0]-cx, point[1]-cy, point[2]-cz) for point in coords]
+    nx = ny = nz = 0.0
     for start, end in zip(points, points[1:] + points[:1]):
         if not 1.0 <= dist(start, end) <= 1.95:
             return None
         x, y, z = start
         u, v, w = end
-        normal[0] += y*w - z*v
-        normal[1] += z*u - x*w
-        normal[2] += x*v - y*u
-    magnitude = sqrt(_dot(normal, normal))
+        nx += y*w - z*v
+        ny += z*u - x*w
+        nz += x*v - y*u
+    normal = (nx, ny, nz)
+    magnitude = sqrt(_dot3(normal, normal))
     if magnitude < 1.0:
         return None
     unit = tuple(x / magnitude for x in normal)
-    if max(abs(_dot(unit, xyz)) for xyz in points) > 0.20:
+    if max(abs(_dot3(unit, xyz)) for xyz in points) > 0.20:
         return None
     return Ring(tuple(ids), center, unit)
 
@@ -96,8 +106,9 @@ def _aromatic_bonds(ring, graph, atoms, ring_edges):
     return electrons == 6
 
 
-def _rings(atoms, graph, selected, warnings):
-    from .engine import _AA, _check_cancel, _label, _reskey
+def _ring_specs(atoms, graph, selected):
+    """Discover chemical ring membership without retaining any frame geometry."""
+    from .engine import _AA, _check_cancel, _reskey
     members = defaultdict(list)
     wanted = {_reskey(atoms[i]) for i in selected}
     for n, (i, atom) in enumerate(atoms.items()):
@@ -106,12 +117,12 @@ def _rings(atoms, graph, selected, warnings):
         key = _reskey(atom)
         if key in wanted and atom["elem"] in _RING_ELEMENTS:
             members[key].append(i)
-    identified = []
+    specifications = []
     for key, ids in sorted(members.items()):
         _check_cancel()
         resn = key[-1]
         messages = set()
-        cycles = []
+        cycles, single_bonded = [], []
         if resn in _TEMPLATES:
             by_name = {atoms[i]["name"]: i for i in ids}
             for names in _TEMPLATES[resn]:
@@ -127,9 +138,9 @@ def _rings(atoms, graph, selected, warnings):
                 if _aromatic_bonds(cycle, graph, atoms, ring_edges):
                     cycles.append(cycle)
                 elif (selected.intersection(cycle)
-                      and all(graph[i][j] == 1 for i, j in zip(cycle, cycle[1:] + cycle[:1]))
-                      and _plane(cycle, atoms)):
-                    messages.add("平面五/六元环只有单键记录，未判为芳香环。如需核对，可载入带键级的配体。")
+                      and all(graph[i][j] == 1 for i, j in zip(cycle, cycle[1:] + cycle[:1]))):
+                    single_bonded.append(cycle)
+        complete = []
         for cycle in cycles:
             _check_cancel()
             if not selected.intersection(cycle):
@@ -137,17 +148,40 @@ def _rings(atoms, graph, selected, warnings):
             if not selected.issuperset(cycle):
                 messages.add("选区只包含芳香环的一部分，已跳过该环。")
                 continue
+            complete.append(cycle)
+        if complete or single_bonded or messages:
+            specifications.append((key, tuple(complete), tuple(single_bonded), tuple(messages)))
+    return tuple(specifications)
+
+
+def _rings(atoms, graph, selected, warnings, specs=None):
+    from .engine import _check_cancel, _label
+    identified = []
+    if specs is None:
+        specs = _ring_specs(atoms, graph, selected)
+    for key, cycles, single_bonded, fixed_messages in specs:
+        _check_cancel()
+        messages = set(fixed_messages)
+        # Even a topology-only single-bond warning depends on this frame's
+        # planarity, so neither this decision nor the normal is cached.
+        for cycle in single_bonded:
+            _check_cancel()
+            if _plane(cycle, atoms):
+                messages.add("平面五/六元环只有单键记录，未判为芳香环。如需核对，可载入带键级的配体。")
+        for cycle in cycles:
+            _check_cancel()
             ring = _plane(cycle, atoms)
             if ring:
                 identified.append(ring)
             else:
                 messages.add("芳香环键长或平面几何异常，未分析该环。")
-        warnings.extend(_label(key) + "：" + msg for msg in sorted(messages))
+        if messages:
+            warnings.extend(_label(key) + "：" + msg for msg in sorted(messages))
     return identified
 
 
 def _projection(delta, normal, length):
-    height = abs(_dot(delta, normal))
+    height = abs(_dot3(delta, normal))
     return height, sqrt(max(0.0, length*length - height*height))
 
 
@@ -160,7 +194,7 @@ def _stacking(rings_a, rings_b, atoms, p, excluded):
         first, second = rings_a[i], rings_b[j]
         if distance < 2.5 or any(excluded(u, v) for u in first.ids for v in second.ids):
             continue
-        angle = degrees(acos(min(1.0, abs(_dot(first.normal, second.normal)))))
+        angle = degrees(acos(min(1.0, abs(_dot3(first.normal, second.normal)))))
         if angle <= p["ring_angle"]:
             subtype = "parallel"
         elif 90 - angle <= p["ring_angle"]:
@@ -207,12 +241,22 @@ def _cation_pi(rings, groups, side, atoms, p, excluded):
     return rows
 
 
-def aromatic_interactions(atoms, graph, a, b, ga, gb, p, excluded, warnings):
+def _pi_members(specs, groups, atoms):
+    """Coordinate-independent eligibility of complete rings as neutral pi faces."""
+    positive_atoms = {i for ids, sign, _, _ in groups if sign > 0 for i in ids}
+    return frozenset(cycle for _, cycles, _, _ in specs for cycle in cycles
+                     if not positive_atoms.intersection(cycle)
+                     and sum(atoms[i]['formal_charge'] for i in cycle) <= 0)
+
+
+def aromatic_interactions(atoms, graph, a, b, ga, gb, p, excluded, warnings, *, ring_specs=None,
+                          pi_members=None):
     """Analyze rings and complete positive charge groups belonging to opposite selections."""
     from .engine import _check_cancel
     _check_cancel()
-    rings_a = _rings(atoms, graph, a, warnings)
-    rings_b = _rings(atoms, graph, b, warnings)
+    specs_a, specs_b = ring_specs if ring_specs is not None else (None, None)
+    rings_a = _rings(atoms, graph, a, warnings, specs_a)
+    rings_b = _rings(atoms, graph, b, warnings, specs_b)
     rows = _stacking(rings_a, rings_b, atoms, p, excluded)
     # A positively charged aromatic ring cannot supply the neutral π face
     # in this classification (e.g. protonated imidazolium vs lysine).
@@ -220,6 +264,12 @@ def aromatic_interactions(atoms, graph, a, b, ga, gb, p, excluded, warnings):
         positive_atoms = {i for ids, sign, _, _ in groups if sign > 0 for i in ids}
         return [ring for ring in rings if not positive_atoms.intersection(ring.ids)
                 and sum(atoms[i]["formal_charge"] for i in ring.ids) <= 0]
-    rows.extend(_cation_pi(pi_faces(rings_a, ga), gb, "B", atoms, p, excluded))
-    rows.extend(_cation_pi(pi_faces(rings_b, gb), ga, "A", atoms, p, excluded))
+    if any(group[1] > 0 for group in gb):
+        faces_a = ([ring for ring in rings_a if ring.ids in pi_members[0]]
+                   if pi_members is not None else pi_faces(rings_a, ga))
+        rows.extend(_cation_pi(faces_a, gb, "B", atoms, p, excluded))
+    if any(group[1] > 0 for group in ga):
+        faces_b = ([ring for ring in rings_b if ring.ids in pi_members[1]]
+                   if pi_members is not None else pi_faces(rings_b, gb))
+        rows.extend(_cation_pi(faces_b, ga, "A", atoms, p, excluded))
     return rows

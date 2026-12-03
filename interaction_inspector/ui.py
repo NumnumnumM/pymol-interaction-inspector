@@ -316,6 +316,8 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.atom_filter_dialog = None
         self.batch_dialog = None
         self.scene_export_dialog = None
+        self.diagram_export_dialog = None
+        self._diagram_export_pending = None
         self.about_dialog = None
         self.selection_scope = None
         self._selection_indices = None
@@ -334,6 +336,9 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self._source_stale = False
         self._stale_reason = ""
         self._analysis_started = 0
+        self._analysis_start_timer = QtCore.QTimer(self)
+        self._analysis_start_timer.setSingleShot(True)
+        self._analysis_start_timer.timeout.connect(lambda: self._prepare_and_start())
         self._analysis_message = ""
         owner = weakref.ref(self)
         def cleanup_destroyed(*_):
@@ -611,6 +616,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.ligand_diagram.set_async_layout(True)
         self.ligand_diagram.set_stable_layout(True)
         self.ligand_diagram.layout_finished.connect(lambda *_: self._sync_extended_actions())
+        self.ligand_diagram.layout_finished.connect(self._complete_diagram_export)
         self.tabs.addTab(self.ligand_diagram, "配体结构图")
         self.tabs.tabBar().hide()
         self.views_menu = options.addMenu("结果视图")
@@ -761,6 +767,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.summary.picked.connect(self._select_tree)
         self.interaction_map.picked.connect(self._select_map)
         self.ligand_diagram.picked.connect(self._select_ligand_diagram)
+        self.ligand_diagram.export_requested.connect(self.export_ligand_diagram)
         self.ligand_diagram.overview_requested.connect(self._ligand_overview)
         self.summary.reconciled.connect(self._tree_reconciled)
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -783,6 +790,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.export_menu = QtWidgets.QMenu(self.save)
         self.detailed_export_menu = QtWidgets.QMenu("完整 CSV（含分析参数）", self.export_menu)
         self.save.setMenu(self.export_menu)
+        self._build_export_actions()
         footer.addWidget(self.save)
         layout.addWidget(self.footer_widget)
         self.footer_widget.hide()
@@ -1203,7 +1211,8 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
                 or (self.scope_dialog is not None and self.scope_dialog.isVisible())
                 or (self.review_dialog is not None and self.review_dialog.isVisible())
                 or (self.batch_dialog is not None and self.batch_dialog.isVisible())
-                or (self.scene_export_dialog is not None and self.scene_export_dialog.isVisible())):
+                or (self.scene_export_dialog is not None and self.scene_export_dialog.isVisible())
+                or (self.diagram_export_dialog is not None and self.diagram_export_dialog.isVisible())):
             self.refresh_theme()
             if self.result is not None:
                 bridge.refresh_overview_labels(self.result)
@@ -1278,45 +1287,77 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         except (AttributeError, RuntimeError):
             pass
 
+    def _build_export_actions(self):
+        """Connect a stable menu once, before installing application filters."""
+        self._export_actions = {}
+        self._detailed_actions = {}
+        self._export_menu_state = None
+        self._export_menu_order = None
+        for scope in (True, False):
+            for extension in ("csv", "json"):
+                action = QtWidgets.QAction(self)
+                action.triggered.connect(lambda _checked, ext=extension, subset=scope: self.export(ext, subset))
+                self._export_actions[scope, extension] = action
+            action = QtWidgets.QAction(self)
+            action.triggered.connect(lambda _checked, subset=scope: self.export("csv", subset, csv_mode="detailed"))
+            self._detailed_actions[scope] = action
+        self._export_separators = [QtWidgets.QAction(self) for _ in range(4)]
+        for action in self._export_separators:
+            action.setSeparator(True)
+        self._export_map_action = QtWidgets.QAction("导出二维关系图 · PNG…（当前筛选）", self)
+        self._export_map_action.triggered.connect(self.export_map)
+        self._export_diagram_action = QtWidgets.QAction("配体结构图出图预览 · PNG / SVG…", self)
+        self._export_diagram_action.triggered.connect(self.export_ligand_diagram)
+        self._export_scene_action = QtWidgets.QAction("导出当前三维视图 · PNG…", self)
+        self._export_scene_action.triggered.connect(self.export_scene)
+
     def _update_export(self, filtered):
         n = len(self.visible_indices)
         total = len(self.result["interactions"])
+        state = (bool(filtered), n, total, self._source_stale)
+        if self._export_menu_state == state:
+            return
+        self._export_menu_state = state
         self.save.setText("导出")
         self.save.setToolTip(("当前导出为结构变化前的旧快照。\n" if self._source_stale else "") +
                             "导出当前筛选 {} 条或全部 {} 条记录。CSV 使用简洁表格；JSON 和完整 CSV 保留全部数据。".format(n, total))
-        self.export_menu.clear()
+        if self._export_menu_order != bool(filtered) or not self.export_menu.actions():
+            # Actions belong to the Inspector, so removing/reordering them does
+            # not destroy their connections or retain an old result closure.
+            for action in self.export_menu.actions():
+                self.export_menu.removeAction(action)
+            for action in self.detailed_export_menu.actions():
+                self.detailed_export_menu.removeAction(action)
+            for position, scope in enumerate((bool(filtered), not bool(filtered))):
+                if position:
+                    self.export_menu.addAction(self._export_separators[0])
+                for extension in ("csv", "json"):
+                    self.export_menu.addAction(self._export_actions[scope, extension])
+                self.detailed_export_menu.addAction(self._detailed_actions[scope])
+            self.export_menu.addAction(self._export_separators[1])
+            self.export_menu.addMenu(self.detailed_export_menu)
+            self.export_menu.addAction(self._export_separators[2])
+            self.export_menu.addAction(self._export_map_action)
+            self.export_menu.addAction(self._export_diagram_action)
+            self.export_menu.addAction(self._export_separators[3])
+            self.export_menu.addAction(self._export_scene_action)
+            self._export_menu_order = bool(filtered)
         for scope in (filtered, not filtered):
-            if self.export_menu.actions():
-                self.export_menu.addSeparator()
             label = "导出当前筛选" if scope else "导出全部"
             if self._source_stale:
                 label += "（旧快照）"
             count = n if scope else total
             for extension in ("csv", "json"):
                 format_title = "CSV 简洁表格" if extension == "csv" else "JSON 完整数据"
-                action = self.export_menu.addAction("{} · {}…（{} 条）".format(label, format_title, count))
-                action.triggered.connect(lambda _checked, ext=extension, subset=scope: self.export(ext, subset))
-        self.export_menu.addSeparator()
-        detailed = self.detailed_export_menu
-        detailed.clear()
-        self.export_menu.addMenu(detailed)
+                self._export_actions[scope, extension].setText("{} · {}…（{} 条）".format(label, format_title, count))
         for scope in (filtered, not filtered):
             title = "当前筛选" if scope else "全部结果"
             if self._source_stale:
                 title += "（旧快照）"
-            action = detailed.addAction("{}…（{} 条）".format(title, n if scope else total))
-            action.triggered.connect(lambda _checked, subset=scope: self.export("csv", subset, csv_mode="detailed"))
-        self.export_menu.addSeparator()
-        action = self.export_menu.addAction("导出二维关系图 · PNG…（当前筛选）")
-        action.setEnabled(bool(self.visible_indices))
-        action.triggered.connect(self.export_map)
-        action = self.export_menu.addAction("导出配体结构图 · PNG / SVG…（当前筛选）")
-        action.setEnabled(bool(self.visible_indices))
-        action.triggered.connect(self.export_ligand_diagram)
-        self.export_menu.addSeparator()
-        action = self.export_menu.addAction("导出当前三维视图 · PNG…")
-        action.setEnabled(not self._source_stale)
-        action.triggered.connect(self.export_scene)
+            self._detailed_actions[scope].setText("{}…（{} 条）".format(title, n if scope else total))
+        self._export_map_action.setEnabled(bool(self.visible_indices))
+        self._export_diagram_action.setEnabled(bool(self.visible_indices))
+        self._export_scene_action.setEnabled(not self._source_stale)
 
     def _search_changed(self, _text):
         if self.result is not None:
@@ -1349,6 +1390,8 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             self.batch_dialog.set_theme(theme)
         if self.scene_export_dialog is not None and hasattr(self.scene_export_dialog, "set_theme"):
             self.scene_export_dialog.set_theme(theme)
+        if self.diagram_export_dialog is not None:
+            self.diagram_export_dialog.set_theme(theme)
         if self.about_dialog is not None:
             self.about_dialog.apply_theme(theme)
         self._theme_extended_tools()
@@ -1596,11 +1639,13 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
     def analyze(self):
         if self._busy:
             return
-        if not self.validate_selections():
+        a, b = (box.currentText().strip() for box in self.selectors)
+        if not a or not b:
+            self.validate_selections()
             if self.result:
                 self.change_targets.setChecked(True)
             return
-        a, b = (box.currentText().strip() for box in self.selectors)
+        self.debounce.stop()
         self._analysis_request = dict(selection_a=a, selection_b=b, settings=self._settings_values(),
                                       state=cmd.get_state(), line_width=self.line_width.value(),
                                       label_mode=self.label_mode.currentData(),
@@ -1615,7 +1660,9 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.progress_label.setText(("旧快照 · " if self._source_stale else "") + "读取结构…")
         self.progress_bar.setValue(0)
         self._update_elapsed()
-        QtCore.QTimer.singleShot(0, self._prepare_and_start)
+        # Allow one paint before reading PyMOL. prepare_analysis validates the
+        # freshly captured request, avoiding a second synchronous input scan.
+        self._analysis_start_timer.start(16)
 
     def _set_busy(self, busy):
         self._busy = busy
@@ -1650,8 +1697,17 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.elapsed_label.setText("{:.1f} 秒".format(max(0, monotonic() - self._analysis_started)))
 
     def _cancel_on_destroy(self):
+        try:
+            self._analysis_start_timer.stop()
+        except RuntimeError:
+            pass
         self._detach_focus_render()
         self._close_extended_tools()
+        if self.diagram_export_dialog is not None:
+            try:
+                self.diagram_export_dialog.close()
+            except RuntimeError:
+                pass
         if self.batch_dialog is not None:
             self.batch_dialog.cancel_and_release()
         # A host may delete the dock without sending Close. Restore only
@@ -1894,7 +1950,10 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
                         or any(not btn.isChecked() for btn in self.filters.values()))
         self.summary.set_rows(self.result, self.visible_indices, expand_single=filtered)
         self.interaction_map.set_rows(self.result, self.visible_indices)
-        self.ligand_diagram.set_rows(self.result, self.visible_indices)
+        expanded = self.ligand_diagram._expanded_dialog
+        self.ligand_diagram.set_rows(self.result, self.visible_indices,
+            defer=self.tabs.currentWidget() is not self.ligand_diagram
+            and not (expanded is not None and expanded.isVisible()))
         pair_count = self.summary.topLevelItemCount()
         if self.review_dialog is not None:
             self._fill_review_list()
@@ -2406,6 +2465,8 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             self._set_evidence([self.visible_indices[self.contacts.currentRow()]])
         elif page in (self.interaction_map, self.ligand_diagram):
             diagram = page
+            if page is self.ligand_diagram:
+                diagram.ensure_layout()
             if current in self.visible_indices:
                 diagram.select_source(current, as_pair=self._pair_selected)
                 ids = self._map_pair_indices(current) if self._pair_selected else [current]
@@ -2443,6 +2504,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self._sync_workspace_selector()
 
     def _reset_result_ui(self):
+        self._diagram_export_pending = None
         self.result = None
         self._source_guard = None
         self._source_stale = False
@@ -2492,7 +2554,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.view_navigation.set_current("pair")
         self.tabs.setCurrentWidget(self.summary)
         self.clean.setEnabled(False)
-        self.export_menu.clear()
+        self._export_menu_state = None
         self.save.setText("导出")
         self.save.setEnabled(False)
 
@@ -2513,29 +2575,41 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
     def export_ligand_diagram(self, _checked=False):
         if self.result is None or not self.visible_indices:
             return
+        if self.ligand_diagram.has_active_drag():
+            self._notice("请先完成当前拖动，再打开二维出图预览。")
+            return
         self.tabs.setCurrentWidget(self.ligand_diagram)
+        self.ligand_diagram.ensure_layout()
+        if self.ligand_diagram._layout_job_key is not None:
+            self._diagram_export_pending = (id(self.result), tuple(self.visible_indices))
+            self._notice("正在排布二维结构图，完成后打开出图预览。")
+            return
+        self._diagram_export_pending = None
         if hasattr(self.ligand_diagram, "has_diagram") and not self.ligand_diagram.has_diagram():
             self._notice("当前目标没有可绘制的小分子或多肽结构；请检查目标选区。")
             return
-        dialog = QtWidgets.QFileDialog(self, "导出配体结构图（当前筛选）")
-        dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
-        dialog.setNameFilters(["PNG 图片 (*.png)", "SVG 矢量图 (*.svg)"])
-        dialog.setDefaultSuffix("png")
-        dialog.selectFile(self.ligand_diagram.export_stem(stale=self._source_stale) + ".png")
-        if not dialog.exec_():
-            return
         try:
-            filename = Path(dialog.selectedFiles()[0])
-            if filename.suffix.lower() not in (".png", ".svg"):
-                raise ValueError("请选择 .png 或 .svg 文件。")
-            if self.ligand_diagram.export_image(str(filename)) is False:
-                raise ValueError("无法写入配体结构图。")
+            from .diagram_export import DiagramExportDialog
+            dialog = DiagramExportDialog(self.ligand_diagram, parent=self, theme=self.theme)
         except Exception as error:
-            QtWidgets.QMessageBox.warning(self, "导出失败", str(error))
+            self._notice("无法打开二维出图预览 · " + str(error))
             return
-        QtWidgets.QToolTip.showText(self.save.mapToGlobal(QtCore.QPoint(0, -8)),
-                                   "已导出配体结构图\n" + filename.name,
-                                   self.save, QtCore.QRect(), 3500)
+        if self.diagram_export_dialog is not None:
+            self.diagram_export_dialog.close()
+            self.diagram_export_dialog.deleteLater()
+        self.diagram_export_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _complete_diagram_export(self):
+        token = self._diagram_export_pending
+        if token is None:
+            return
+        self._diagram_export_pending = None
+        if (token == (id(self.result), tuple(self.visible_indices))
+                and self.tabs.currentWidget() is self.ligand_diagram):
+            self.export_ligand_diagram()
 
     def export_map(self, _checked=False):
         if self.result is None or not self.visible_indices:

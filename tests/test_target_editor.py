@@ -149,6 +149,8 @@ class TargetEditorTests(unittest.TestCase):
         with patch.object(self.owner, "_prepare_and_start") as deferred:
             self.owner.analyze()
             self.pump()
+            # Analysis yields a paint frame before reading the fresh request.
+            QtTest.QTest.qWait(25)
         self.assertTrue(deferred.called)
         self.assertEqual(tuple(self.owner._analysis_request[k] for k in ("selection_a", "selection_b")), expressions)
         self.assertTrue(self.owner._busy)

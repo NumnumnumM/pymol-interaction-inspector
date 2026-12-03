@@ -232,7 +232,8 @@ class NativeProjectTests(unittest.TestCase):
         self.owner.open_cross_comparison()
         self.owner.open_ensemble()
         self.owner.open_interface_area()
-        self.assertEqual(set(self.owner._tool_dialogs),{'cross','ensemble','area'})
+        self.assertEqual(set(self.owner._tool_dialogs),{'fingerprint','ensemble','area'})
+        self.assertEqual(self.owner._tool_dialogs['fingerprint'].result_views.currentIndex(),1)
         for dialog in self.owner._tool_dialogs.values():self.assertTrue(dialog.isVisible())
         self.assertEqual(self.original_atoms(),before)
 

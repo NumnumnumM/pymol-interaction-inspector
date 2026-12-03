@@ -434,7 +434,8 @@ class _FragmentGroup(QtWidgets.QGraphicsItemGroup):
         self.locked=bool(self.editor and self.occurrence in self.editor.locked)
         self.setData(0,"peptide_fragment_edit")
         self.setData(1,self.occurrence)
-        self.setZValue(6 if getattr(owner,'_selected_fragment',None)==self.occurrence else 4)
+        selected=self.occurrence in getattr(owner,'_selected_fragments',()) or getattr(owner,'_selected_fragment',None)==self.occurrence
+        self.setZValue(6 if selected else 4)
         self.setFlag(QtWidgets.QGraphicsItem.ItemIsMovable,editing and not self.locked)
         self.setFlag(QtWidgets.QGraphicsItem.ItemIsSelectable,editing)
         self.setFlag(QtWidgets.QGraphicsItem.ItemIsFocusable,editing)
@@ -471,7 +472,7 @@ class _FragmentGroup(QtWidgets.QGraphicsItemGroup):
         # scene.render (PNG/SVG/HTML) supplies no viewport widget. Selection
         # decorations belong only to live views, never the scientific figure.
         if widget is None or not getattr(self.owner,'_editing_enabled',False):return
-        if self._dragging or self.isSelected() or getattr(self.owner,'_selected_fragment',None)==self.occurrence:
+        if self._dragging or self.isSelected() or self.occurrence in getattr(self.owner,'_selected_fragments',()) or getattr(self.owner,'_selected_fragment',None)==self.occurrence:
             color=_color(self.owner,'#e6b65c' if self._overlap_preview else 'accent')
             fill=QtGui.QColor(color);fill.setAlpha(23)
             color.setAlpha(115);pen=QtGui.QPen(color,1.)

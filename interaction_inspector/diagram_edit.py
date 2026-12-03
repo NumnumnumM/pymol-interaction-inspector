@@ -232,9 +232,13 @@ def _reroute(plan):
     return plan
 
 
-def apply_positions(base, offsets):
+def apply_positions(base, offsets, straight=()):
     """Replay free manual offsets deterministically, constrained only to canvas."""
     plan = bind_occurrences(deepcopy(base))
+    if straight:
+        from .diagram_arrange import direct_contact
+        plan['contacts']=[direct_contact(c) if c['index'] in straight else c
+                          for c in plan.get('contacts',())]
     nodes = plan.get('fragments',())
     actual={}
     for node in nodes:
@@ -261,7 +265,7 @@ def apply_positions(base, offsets):
             for key in report:report[key]+=current[key]
         plan.setdefault('diagnostics',{}).update(manual_overlap=report,route_obstacles=report['lines'],
                 route_obstacles_after=report['lines'],label_bounds=[c['label_bounds'] for c in plan.get('contacts',())])
-    plan['edited']=bool(offsets)
+    plan['edited']=bool(offsets or straight)
     return plan
 
 
@@ -328,6 +332,7 @@ class DiagramEditor:
         self.base=bind_occurrences(deepcopy(base))
         self.offsets={}
         self.locked=set()
+        self.straight=set()
         self.undo_stack=[]
         self.redo_stack=[]
         self.plan=deepcopy(self.base)
@@ -335,7 +340,9 @@ class DiagramEditor:
             self.restore(state)
 
     def snapshot(self):
-        return dict(version=1,offsets={key:list(value) for key,value in self.offsets.items()},locked=sorted(self.locked))
+        state=dict(version=1,offsets={key:list(value) for key,value in self.offsets.items()},locked=sorted(self.locked))
+        if self.straight:state['straight_contacts']=sorted(self.straight)
+        return state
 
     def restore(self,state):
         if not isinstance(state,dict) or not isinstance(state.get('offsets',{}),dict) or not isinstance(state.get('locked',[]),(list,tuple,set)):
@@ -350,8 +357,14 @@ class DiagramEditor:
         nodes={occurrence(n):n for n in self.base.get('fragments',())}
         offsets={key:_constrain(_node_ink(nodes[key]),self.base['width'],self.base['height'],*value)
                  for key,value in offsets.items()}
-        plan=apply_positions(self.base,offsets)
+        straight=state.get('straight_contacts',[])
+        if not isinstance(straight,(list,tuple)) or any(not isinstance(i,int) or isinstance(i,bool) for i in straight):
+            raise ValueError('保存的局部连线路径无效。')
+        valid_indices={c['index'] for c in self.base.get('contacts',())}
+        straight=set(straight)&valid_indices
+        plan=apply_positions(self.base,offsets,straight)
         self.offsets,self.plan=offsets,plan
+        self.straight=straight
         self.locked={str(k) for k in state.get('locked',()) if str(k) in valid}
 
     def move(self,key,dx,dy):
@@ -365,18 +378,46 @@ class DiagramEditor:
         offsets=dict(self.offsets)
         old=offsets.get(key,(0.,0.))
         offsets[key]=(old[0]+dx,old[1]+dy)
-        plan=apply_positions(self.base,offsets)
+        plan=apply_positions(self.base,offsets,self.straight)
         self.undo_stack.append(self.snapshot())
         self.undo_stack=self.undo_stack[-40:]
         self.redo_stack=[]
         self.offsets,self.plan=offsets,plan
         return plan
 
+    def arrange(self,keys):
+        """One reversible local operation; all other manual positions stay put."""
+        from .diagram_arrange import arrange_local
+        report=arrange_local(self.plan,keys,self.locked)
+        if not report['deltas'] and not report['straight']:
+            return report
+        state=self.snapshot();offsets=dict(self.offsets)
+        for key,delta in report['deltas'].items():
+            offsets[key]=tuple(a+b for a,b in zip(offsets.get(key,(0.,0.)),delta))
+        straight=self.straight|report['straight']
+        plan=apply_positions(self.base,offsets,straight)
+        from .diagram_arrange import layout_cost
+        actual=layout_cost(plan)
+        if actual>report['before']+1.e-7:
+            return dict(report,deltas={},straight=set(),after=report['before'])
+        report['after']=actual
+        self.undo_stack=(self.undo_stack+[state])[-40:];self.redo_stack=[]
+        self.offsets,self.straight,self.plan=offsets,straight,plan
+        return report
+
     def toggle_lock(self,key):
         if key not in {occurrence(n) for n in self.base.get('fragments',())}:
             return
         self.undo_stack.append(self.snapshot()); self.redo_stack=[]
         self.locked.symmetric_difference_update({key})
+
+    def toggle_locks(self,keys):
+        valid={occurrence(n) for n in self.base.get('fragments',())}
+        keys=set(keys)&valid
+        if not keys:return
+        self.undo_stack=(self.undo_stack+[self.snapshot()])[-40:];self.redo_stack=[]
+        if keys<=self.locked:self.locked.difference_update(keys)
+        else:self.locked.update(keys)
 
     def undo(self):
         if self.undo_stack:
@@ -390,7 +431,7 @@ class DiagramEditor:
 
     def reset(self):
         self.undo_stack.append(self.snapshot()); self.redo_stack=[]
-        self.offsets={}; self.locked=set(); self.plan=deepcopy(self.base)
+        self.offsets={}; self.locked=set(); self.straight=set(); self.plan=deepcopy(self.base)
         return self.plan
 
 

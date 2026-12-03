@@ -1,0 +1,287 @@
+{
+  "version": "2.14.0",
+  "base_version": "2.13.4",
+  "date": "2026-12-03",
+  "license": "MIT",
+  "repository_url": "https://github.com/NumnumnumM/pymol-interaction-inspector",
+  "sha256": "817d61a6c1c36e6966cd0d04ec9dcf739b42b79069bd722a120104d6d57a0960",
+  "module_count": 79,
+  "archive_file_count": 80,
+  "changed_modules": [
+    "__init__.py",
+    "ensemble_dialog.py"
+  ],
+  "new_modules": [
+    "ensemble_chart_data.py",
+    "ensemble_charts.py"
+  ],
+  "chemical_engine_and_trajectory_modules_unchanged": true,
+  "native_full_discovery_tests": 790,
+  "native_final_targeted_tests": 34,
+  "native_unique_tests_covered": 794,
+  "portable_passed": 373,
+  "portable_skipped": 421,
+  "local_installation_verified": {
+    "version": "2.14.0",
+    "modules": 79,
+    "sha256": "817d61a6c1c36e6966cd0d04ec9dcf739b42b79069bd722a120104d6d57a0960",
+    "all_modules_imported": true,
+    "all_bytes_verified": true,
+    "license_verified": true,
+    "report_dialog_verified": true
+  },
+  "public_fixture_statistics_equal_to_baseline": true,
+  "standard_scale": {
+    "version": "v2140",
+    "scale": "1",
+    "public_fixture": "3PTB",
+    "frames": 4,
+    "synthetic_generated_states": true,
+    "user_trajectory": false,
+    "click_return_seconds": 0.0028448000084608793,
+    "analysis_seconds": 0.21955980011262,
+    "contact_groups": 8,
+    "statistics_sha256": "7e6d12c622394ab46884179e8ad52edbb9d0eb1e745007e4fec93db67387f1e0",
+    "statistics_frames": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "baseline_equal": true,
+    "explicit_time_axis": true,
+    "png_size": [
+      3438,
+      2344
+    ],
+    "png_bytes": 260933,
+    "svg_bytes": 43405,
+    "pdf_bytes": 33514,
+    "export_formats": [
+      "PNG 300 dpi",
+      "SVG",
+      "PDF"
+    ],
+    "figure_source_unchanged": true,
+    "tail_frame_replay": true,
+    "report_timeline_source_replay": true,
+    "layout_sizes": [
+      {
+        "requested": [
+          1200,
+          850
+        ],
+        "actual": [
+          1200,
+          850
+        ],
+        "tab_height": 676
+      },
+      {
+        "requested": [
+          720,
+          480
+        ],
+        "actual": [
+          720,
+          480
+        ],
+        "tab_height": 306
+      }
+    ],
+    "synthetic_10001_frame_render_seconds": 0.5494990001898259,
+    "synthetic_10001_presentation_changes": {
+      "top_n_20": {
+        "callback_seconds": 0.006735099945217371,
+        "total_with_paint_seconds": 0.3188020000234246
+      },
+      "background_dark": {
+        "callback_seconds": 0.0007886001840233803,
+        "total_with_paint_seconds": 0.18553890008479357
+      },
+      "time_axis": {
+        "callback_seconds": 0.008727299980819225,
+        "total_with_paint_seconds": 0.40184840001165867
+      },
+      "time_origin": {
+        "callback_seconds": 0.007366399979218841,
+        "total_with_paint_seconds": 0.4440767001360655
+      },
+      "disable_counts": {
+        "callback_seconds": 0.0005479000974446535,
+        "total_with_paint_seconds": 0.057665999978780746
+      }
+    },
+    "synthetic_chart_all_states_and_na_retained": true,
+    "qt_exceptions": [],
+    "source_coordinates_view_and_state_unchanged": true,
+    "source_guards_released": true
+  },
+  "high_dpi": {
+    "version": "v2140",
+    "scale": "1.5",
+    "public_fixture": "3PTB",
+    "frames": 4,
+    "synthetic_generated_states": true,
+    "user_trajectory": false,
+    "click_return_seconds": 0.003862600075080991,
+    "analysis_seconds": 0.23530839988961816,
+    "contact_groups": 8,
+    "statistics_sha256": "7e6d12c622394ab46884179e8ad52edbb9d0eb1e745007e4fec93db67387f1e0",
+    "statistics_frames": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "baseline_equal": true,
+    "explicit_time_axis": true,
+    "png_size": [
+      3438,
+      2344
+    ],
+    "png_bytes": 260933,
+    "svg_bytes": 43405,
+    "pdf_bytes": 33514,
+    "export_formats": [
+      "PNG 300 dpi",
+      "SVG",
+      "PDF"
+    ],
+    "figure_source_unchanged": true,
+    "tail_frame_replay": true,
+    "report_timeline_source_replay": true,
+    "layout_sizes": [
+      {
+        "requested": [
+          1200,
+          850
+        ],
+        "actual": [
+          1200,
+          850
+        ],
+        "tab_height": 676
+      },
+      {
+        "requested": [
+          720,
+          480
+        ],
+        "actual": [
+          720,
+          480
+        ],
+        "tab_height": 306
+      }
+    ],
+    "synthetic_10001_frame_render_seconds": 0.5736163998953998,
+    "synthetic_10001_presentation_changes": {
+      "top_n_20": {
+        "callback_seconds": 0.002745900070294738,
+        "total_with_paint_seconds": 0.3896797001361847
+      },
+      "background_dark": {
+        "callback_seconds": 0.0007279999554157257,
+        "total_with_paint_seconds": 0.2539313000161201
+      },
+      "time_axis": {
+        "callback_seconds": 0.008295000065118074,
+        "total_with_paint_seconds": 0.47567469999194145
+      },
+      "time_origin": {
+        "callback_seconds": 0.009934799978509545,
+        "total_with_paint_seconds": 0.5215473000425845
+      },
+      "disable_counts": {
+        "callback_seconds": 0.0006188999395817518,
+        "total_with_paint_seconds": 0.06987989996559918
+      }
+    },
+    "synthetic_chart_all_states_and_na_retained": true,
+    "qt_exceptions": [],
+    "source_coordinates_view_and_state_unchanged": true,
+    "source_guards_released": true
+  },
+  "runtime_sha256": {
+    "__init__.py": "e01078b0912618fdaa56c16acf9f31f7a4174f4c94083f3b2e6db93c50abde61",
+    "about.py": "8172a791322ff76fe09dbc3206808e0e8f7f4e128e86a26ec3880a9cc9f1ec02",
+    "advanced_tools.py": "decaa3499c2bafc86f0bc5ed809f768ffc8b9e843fac9e69b47ad032a4ebe9d4",
+    "analysis_job.py": "a8b69936fd7c7b733b085e6aa8e7d19d1b85eb12aedca6b38053b4b95b032867",
+    "analysis_report.py": "2659046bb505a5769df550d9cfb685a5cd8a59dfe3d0828981a379f0873e7783",
+    "aromatic.py": "2f5e4059f833c73bb7751a21d12e7ffa89e2f17f2cb483eb21c02f6929c313ee",
+    "batch_dialog.py": "7bfb57edbd73904eb71f625619a32a294af4e269aa922b04061486a6c4c09704",
+    "bond_geometry.py": "19def0253bb382b8614c50848bc929f4a88f301a83ef86f156806859666d06fe",
+    "bridge.py": "9f18af5edf19500a5223a98e67a3ea3b2041b8faf53a4493d595011c05226273",
+    "compact_cards.py": "1548275f83203d281f6adf69dd2fae426f47e2f280e5fc712a1cdfd397570597",
+    "comparison.py": "3d196ff447f838712715806eb226850043d6ff55ff76a5300643e8e205e5a5fd",
+    "comparison_details.py": "820b7d67c1cac2105f1167bcb10cefefd3bd733649ba569cb8f00b2ef04f7e3b",
+    "comparison_details_panel.py": "91d16c3ba7db496e093c8d677ea265ee65c795e0c5d98d938c690c643484cb95",
+    "comparison_evidence.py": "da96255b61d43f9056e715af5447dbb4a8e57e3593e8082a03eacee2902a707d",
+    "controls.py": "ca3b5ac1cc9de83f7df0b10506627317224784811653d43c6f3d7d42aa4e992c",
+    "coordinate_block.py": "24b8008e6e8f37cbb77d69b5798c29b18575f9d08a62f05cda029b3f6257ea21",
+    "cross_comparison.py": "916d9aebe124fa82db1df925a54f35c7418506a4edf89c30062a84b6fef73d8a",
+    "cross_comparison_dialog.py": "a6079b478c8c7730444c907f9296017c70bd72d2ca10e0f8b6fab4f1aa4654f2",
+    "diagnostics.py": "c443efe7c70426a84200e2644c45578c156b315f46b3ba4f696a2a6f545e99bb",
+    "diagram_arrange.py": "dcba14dbc43d239e25588a76f3ff3f0467502e568b1a01bf059a44553d1d9489",
+    "diagram_edit.py": "2d6a28249473ef7f93a30af55bd77093b559652236cd4b25c86d0b56090e13ab",
+    "diagram_edit_controls.py": "50a0ec2c9e66f364776cd53f272cb242c99cd1f98b028ab03845779a477ee082",
+    "diagram_export.py": "6aa130447eb3c3506683d74ecb9798914cd9f3e656077e53b2566e1a64625e5c",
+    "diagram_job.py": "dff40fa6879704592347360f2c0a2fe45f61ee2f62ebb16692afb26bccc06265",
+    "diagram_placement.py": "363b2d04d589c17a6c23c8c518f8d5c44aade2f08506b1b19c1fc27ea8ceab3d",
+    "diagram_regions.py": "4745bff2feb9757516a5b01813a60e06260963797db2088e57555ce429c329ab",
+    "diagram_routes.py": "c7287f248a554a0b0429f486c1af8f4d513c91d6dbcf4a462d89ade38ac8422f",
+    "diagram_titles.py": "5c63eaa7cb7ba831594e9ba443fb9e4e6ae91acb643ab5fcffd774a59f95c38a",
+    "diagram_window.py": "e4dcfe7ccceabd99718485b459929bc330d0ec0dd7abbd6a6a3aeddbacce2aeb",
+    "dock.py": "0549d77eddd685931c3f1fd2aec940c47f4e2c20e022f6305987bfb60020fa68",
+    "engine.py": "c0e7170fa38120b7c7b7e14399bb4519c37bac9efdc21d10907aeeaea79458da",
+    "ensemble.py": "243c29e24590016645980b5847211e768aa9c60e79ed15519e681a516fa16abd",
+    "ensemble_chart_data.py": "474cb0906d1cacfba9f142b904c0ac3eb3dd4b3a4f3a8e89d30d8c8d56050b8d",
+    "ensemble_charts.py": "2e66021b50011d20310f930cbda7af071935bc593f12e2520e3a8f866eeeff02",
+    "ensemble_dialog.py": "e2e84904e43e7be778de959204e430402a1b0a14bfb4ee4a50ff81de2d8bc54b",
+    "ensemble_job.py": "2250c29e6083be5f0c21736aac5fe61e7feffcaeb4cfa9433baa15a1058c7f56",
+    "ensemble_tables.py": "6ac62b8dfef1a9ee75be4581255e1fc0367f35690fb28288b99d00175878ae98",
+    "evidence.py": "9c7e00cdbf4a9765e7c6c9e28b61c33a7cda9f29ff93e9032b9dfc245db4ac61",
+    "export_names.py": "ec499e4a557a59e69f4508659ed764093a58edeef2498719ea0eb87dfafa43f5",
+    "fingerprint.py": "60161bbf05ff82748d99ecdf42b5a96163f5937e67b31d5ab5cb311ea816beb1",
+    "fingerprint_dialog.py": "52c5d15d85fd6c39acd4dcdddebe8008aaf453be01a29d82588a91fbfb714f1f",
+    "fingerprint_matrix.py": "b392a8d56096684cdb19c81afc2456ae30663d0a0797ef79ae7da3fd2539d059",
+    "fluent.py": "25dd97fcf0a14409fd21f52f2a6a69916079f2def81031d238420300ed48e271",
+    "focus_display.py": "4de9bf3795b3168be9cc443bcef3f22ff30e8c345654f9570b16f633b3e3dde6",
+    "interaction_map.py": "3767b6a7d2c68af45f478ad9a05bb1e421e84fcc48e4689183070ea91ea23560",
+    "interface_area.py": "f71798f8273536fa38363e8dd4d25df9ad789d39ca46ab8289dbc04fe5fc21f5",
+    "interface_area_dialog.py": "37c6c7e6b4d69dcd565e37f5ef061c3ba3f4d2f262d14c5b7865a428272e6260",
+    "label_text.py": "7bcd30a23504a77392bbf246363b881613bdb463994d1d87d49f9e469c1af370",
+    "ligand_diagram.py": "60f1228ef062dd226e64e450c5afe68192e96dd598d31c4488d7df998ff270e9",
+    "ligand_layout.py": "2b58c5f92b7f9f51de3ce3607b7ab80ca534e3f17f3971dc7f16578803701b2d",
+    "local_context.py": "d5a85737b450694d42e9a0dd253421b260eef2a823f26d943329896041b2ee9c",
+    "navigation.py": "70fd11a80d74a7b2083e8a9681c9074ac735ec6cc5fa00d4cfb693e89dd0a81a",
+    "pair_tree.py": "02aaca3e56dfc66d6fce414d7cd8c17fc9e5ae972dd10c83eecfe88490dfe7f5",
+    "peptide_drawing.py": "fcf3c5548df093a897ad5f6143c100042c81b5a76c1a3b281bbace7af420f3be",
+    "peptide_layout.py": "4540dff1a1e79e8e5118248c7457ec53c7f44d84f42919fe010c643a1aaf0937",
+    "peptide_model.py": "6efe4daa2b9c10b232436afcdfbceee750ad4a0e02df711be5c2290dd4d198e0",
+    "project_scene.py": "e6677c2dd76481c9e18c37a7b6503c704104417eff640d860aab5b51f0345a74",
+    "project_ui.py": "0695b7c15c234f73bda38f7aa78eae14d3d40b0e26aa837b0d3cdfaaa0608048",
+    "projects.py": "100fc1383cb413d1907c7ee6db99088751f56926aed05886b48be1f139a2c603",
+    "region_selection.py": "a3e4e4ef6475387dbe373e98d4b7930dbc7e39abf8e5015a28b94a9a9fe86d0e",
+    "report.py": "6edc83e7b514744c8f8ad9be198dc822d99975afb381df699020d4f230d67943",
+    "residue_mapping.py": "5b70ccb0b5a18fcab4be85a9f2fb7ae6f68a8ebc47edcf1cedfa6ec2723ba9d1",
+    "residue_scene.py": "b1e0facb5573b34dec6448b7f6684194067d84e031b98caf6b1aec39c2c63a80",
+    "scene_export.py": "3ace1fa0573669ac11ba0d986c27e64fb3d109d4b0703346ac0e3c35e801ccb8",
+    "science_io.py": "4debac61a73abc81eb7b2ee198f71e4065fc3829c3630262b344a2d38f567b04",
+    "science_job.py": "098b9ee5bb62207a86eb8c4db9e6b12109de4021ef7728e19ca5636850ebbb29",
+    "selection_filter.py": "4a005edb6cab16b91de62bab1bf12c74016c625bca2dd6985cc95761895f73a9",
+    "small_molecule.py": "596c607405d082300410fdae60f938a45b65ab6434fd86ad83b112e5617c0930",
+    "spatial.py": "55933d2830d818db51ea0d629541519c8b1e84bf215f0549a90fed941fe45d4d",
+    "structure_guard.py": "fd794edf262d799e7adb24395cc9bd62b2815eac1a69cf86565490993aef82e2",
+    "targets.py": "a77338405394a846c8ee0c47dc34bd7ac70b97e467626898656c682ce249e03f",
+    "theme.py": "b097d96c9b086b756543653a74e68c0103a8af9c3237cea03a0f461e6ef63412",
+    "trajectory_data.py": "f7895a05836298a98f66fa3729153b97abe1275ff5c7c424dc5f97b831a01d83",
+    "trajectory_engine.py": "9b4c532a327b7bee5a378a519b5b6c4016acde9dca8ee458951d21efa672490f",
+    "trajectory_reader.py": "49c1c71e258d277323968a4818616fec341a45474378d63c0daedc1a6df401c3",
+    "ui.py": "9ed9ca88f93902c45a1de7aca9aa5d0b62e31af32630a781ab93d4467ea5d397",
+    "water.py": "a316bf9ebe8556ebea230390fb1e354a38b64b67ea800b645949035ff3260d71",
+    "workspace_ui.py": "341780a85e0a3b2ac3e5f29f3686a61a4b9f12aef427153735bc75cb393ca9f5",
+    "workspaces.py": "fadf431c0e272e4b6b34e2cdd6fb2850a3e2d7daad0bb80056f7251b274cc08b"
+  }
+}

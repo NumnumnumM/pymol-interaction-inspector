@@ -5,6 +5,20 @@ import sys
 
 from pymol.Qt import QtCore, QtGui, QtWidgets
 
+
+# Application filters see every widget mutation, including thousands of action
+# and layout events while analysis results are published. Most need neither an
+# ownership walk nor a focus refresh.
+_MENU_EVENTS = frozenset((QtCore.QEvent.Polish, QtCore.QEvent.Show))
+_FOCUS_GEOMETRY_EVENTS = frozenset((
+    QtCore.QEvent.Move, QtCore.QEvent.Resize, QtCore.QEvent.Show, QtCore.QEvent.Hide,
+    QtCore.QEvent.ParentChange, QtCore.QEvent.WindowActivate, QtCore.QEvent.WindowDeactivate,
+))
+_INPUT_EVENTS = frozenset((QtCore.QEvent.KeyPress, QtCore.QEvent.MouseButtonPress, QtCore.QEvent.FocusIn))
+_OBSERVED_EVENTS = _MENU_EVENTS | _FOCUS_GEOMETRY_EVENTS | _INPUT_EVENTS
+_KEYBOARD_FOCUS_REASONS = frozenset((QtCore.Qt.TabFocusReason, QtCore.Qt.BacktabFocusReason,
+                                     QtCore.Qt.ShortcutFocusReason))
+
 def animations_enabled():
     """Read Windows' client-area animation preference each time a response starts."""
     if sys.platform == "win32":
@@ -81,11 +95,14 @@ class FluentController(QtCore.QObject):
 
     def _deactivate(self):
         self._active = False
-        QtWidgets.QApplication.instance().removeEventFilter(self)
+        application = QtWidgets.QApplication.instance()
+        if application is not None:
+            application.removeEventFilter(self)
         self._focus_timer.stop()
 
     def _focus_changed(self, _old, _new):
-        self._focus_timer.start(0)
+        if self._active and (self.keyboard_mode or self.focus_overlay is not None):
+            self._focus_timer.start(0)
 
     def belongs(self, widget):
         if not self._active:
@@ -111,21 +128,40 @@ class FluentController(QtCore.QObject):
             menu.setAttribute(QtCore.Qt.WA_StyledBackground, True)
             menu.setAutoFillBackground(True)
             menu.clearMask()
-            self._menus[menu] = True
+            self._menus[menu] = None
             menu.destroyed.connect(lambda: self._menus.pop(menu, None))
         theme = getattr(self.panel, "theme", None)
         if theme is not None:
-            menu.setPalette(theme.palette(menu.palette()))
+            token = tuple(sorted(theme.values.items()))
+            palette = menu.palette()
+            state = (token, palette.cacheKey())
+            if self._menus[menu] != state:
+                themed = theme.palette(palette)
+                if palette != themed:
+                    menu.setPalette(themed)
+                self._menus[menu] = (token, menu.palette().cacheKey())
 
     def eventFilter(self, watched, event):
-        if not self._active or not isinstance(watched, QtWidgets.QWidget) or isinstance(watched, _FocusRing):
+        if not self._active:
             return False
         kind = event.type()
+        if kind not in _OBSERVED_EVENTS:
+            return False
+        if not isinstance(watched, QtWidgets.QWidget) or isinstance(watched, _FocusRing):
+            return False
+        menu_event = isinstance(watched, QtWidgets.QMenu) and kind in _MENU_EVENTS
+        focus_visible = self.keyboard_mode or self.focus_overlay is not None
+        if not menu_event:
+            if kind in _FOCUS_GEOMETRY_EVENTS and not focus_visible:
+                return False
+            if kind == QtCore.QEvent.Polish:
+                return False
+            if kind == QtCore.QEvent.FocusIn and not focus_visible and event.reason() not in _KEYBOARD_FOCUS_REASONS:
+                return False
         if not self.belongs(watched):
             return False
-        if isinstance(watched, QtWidgets.QMenu):
-            if kind in (QtCore.QEvent.Polish, QtCore.QEvent.Show):
-                self._prepare_menu(watched)
+        if menu_event:
+            self._prepare_menu(watched)
         if kind == QtCore.QEvent.KeyPress:
             self.keyboard_mode = True
             self._focus_timer.start(0)
@@ -133,11 +169,10 @@ class FluentController(QtCore.QObject):
             self.keyboard_mode = False
             self._focus_timer.start(0)
         elif kind == QtCore.QEvent.FocusIn:
-            if event.reason() in (QtCore.Qt.TabFocusReason, QtCore.Qt.BacktabFocusReason, QtCore.Qt.ShortcutFocusReason):
+            if event.reason() in _KEYBOARD_FOCUS_REASONS:
                 self.keyboard_mode = True
             self._focus_timer.start(0)
-        elif kind in (QtCore.QEvent.Move, QtCore.QEvent.Resize, QtCore.QEvent.Show, QtCore.QEvent.Hide,
-                      QtCore.QEvent.ParentChange, QtCore.QEvent.WindowActivate, QtCore.QEvent.WindowDeactivate):
+        elif kind in _FOCUS_GEOMETRY_EVENTS and focus_visible:
             self._focus_timer.start(0)
         return False
 

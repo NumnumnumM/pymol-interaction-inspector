@@ -12,8 +12,9 @@ import json
 from math import isfinite
 from pathlib import Path
 from statistics import median
+from types import MappingProxyType
 from .science_io import atomic_text
-from .engine import _prepare, _selected_endpoints
+from .engine import AnalysisCancelled, _prepare, _selected_endpoints
 
 
 def residue_key(atom):
@@ -50,68 +51,194 @@ def topology_signature(structure, parameters=None):
     return hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode('utf-8')).hexdigest()
 
 
-def aggregate_ensemble(records):
-    """Aggregate complete compatible states; failed/incompatible states stay NA."""
-    frames, features, reference, params, rules = [], {}, None, None, None
-    seen = set()
-    for raw in records:
-        record = deepcopy(raw)
+_COMPACT_TOKEN = object()
+
+
+def _analysis_stamp(record):
+    data = (record.get('state'), record.get('parameters', {}), record.get('rules_version'))
+    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False,
+                                    allow_nan=False, separators=(',', ':')).encode('utf-8')).digest()
+
+
+class _CompactRecord(dict):
+    """An internally captured frame; serialized dictionaries cannot claim it.
+
+    The ordinary computed result is retained for later 3-D replay. Only the
+    identities actually used by its contacts are needed by the statistics;
+    retaining all atom dictionaries, coordinates and bonds for each frame is
+    unnecessary. Private metadata is immutable and survives legitimate copies.
+    """
+    __slots__ = ('_token', '_topology', '_residues', '_stamp', '_capture_error')
+
+    def __deepcopy__(self, memo):
+        copied = type(self)()
+        memo[id(self)] = copied
+        copied.update(deepcopy(dict(self), memo))
+        for field in self.__slots__:
+            setattr(copied, field, getattr(self, field))
+        return copied
+
+
+def compact_record(prepared, computed, name=None, *, topology_cache=None):
+    """Capture a plain-data computed frame without its full molecular snapshot.
+
+    This function makes no PyMOL calls and is safe in the calculation worker.
+    Topology and atom availability use exactly the legacy statistics check.
+    A bad capture is retained as an invalid frame at aggregation time rather
+    than becoming an apparent frame with zero contacts.
+    """
+    record = _CompactRecord({key: deepcopy(value) for key, value in computed.items()
+                             if key != 'chemical_structure'})
+    record.update(status='complete', state=int(prepared['state']),
+                  label=str(name if name is not None else 'state '+str(prepared['state'])),
+                  selection_a=prepared.get('selection_a', ''),
+                  selection_b=prepared.get('selection_b', ''),
+                  water_selection=prepared.get('water_selection'),
+                  rules_version=computed.get('rules_version', '1.1.0'))
+    if prepared.get('source_signature') is not None:
+        record['source_signature'] = prepared['source_signature']
+    record._token, record._topology = _COMPACT_TOKEN, None
+    record._residues = MappingProxyType({})
+    record._stamp, record._capture_error = None, ''
+    try:
+        structure = {key: prepared[key] for key in ('atoms', 'bonds', 'ids_a', 'ids_b')}
+        structure['nonzero_scopes'] = prepared.get('nonzero_scopes', ())
+        if topology_cache is None:
+            record._topology = topology_signature(structure, record.get('parameters'))
+        else:
+            # Only the worker's private, exact-metadata cache is accepted here;
+            # no serialized frame tag can bypass normal topology validation.
+            from .trajectory_engine import TrajectoryChemistryCache
+            if not isinstance(topology_cache, TrajectoryChemistryCache):
+                raise TypeError('无效的构象化学缓存。')
+            record._topology = topology_cache.topology_signature(prepared, record.get('parameters'))
+        atom_ids = {aid for row in record['interactions'] for side in ('a_ids', 'b_ids')
+                    for aid in row[side]}
+        from .trajectory_data import SealedAtoms
+        if type(prepared['atoms']) is SealedAtoms:
+            residues = prepared['atoms'].topology.residues
+            record._residues = MappingProxyType({aid: residues[aid] for aid in atom_ids})
+        else:
+            atoms = {atom['id']: atom for atom in prepared['atoms']}
+            record._residues = MappingProxyType({aid: residue_key(atoms[aid]) for aid in atom_ids})
+        record._stamp = _analysis_stamp(record)
+    except (ValueError, TypeError, KeyError) as error:
+        record._capture_error = str(error)
+    return record
+
+
+def _frame_input(record):
+    if (isinstance(record, _CompactRecord) and record._token is _COMPACT_TOKEN
+            and 'chemical_structure' not in record):
+        if record._capture_error:
+            raise ValueError(record._capture_error)
+        if _analysis_stamp(record) != record._stamp:
+            raise ValueError('精简构象的状态或分析元数据已被修改，请重新统计。')
+        return record._topology, record._residues
+    # Do not accept an external topology-signature field as proof that a
+    # structure was checked. Historical/imported full records are rechecked.
+    structure = record['chemical_structure']
+    signature = topology_signature(structure, record.get('parameters'))
+    return signature, {a['id']: residue_key(a) for a in structure['atoms']}
+
+
+def _frame_values(record, residues):
+    values = {}
+    for index, row in enumerate(record['interactions']):
+        if row['status'] not in ('candidate', 'matched'):
+            raise ValueError('接触证据状态无效。')
+        aa = {residues[aid] for aid in row['a_ids']}
+        bb = {residues[aid] for aid in row['b_ids']}
+        distance = float(row['distance'])
+        if not isfinite(distance) or distance < 0:
+            raise ValueError('接触距离无效。')
+        for a in aa:
+            for b in bb:
+                key = (a, b, row['type'], row['status'])
+                old = values.get(key)
+                if old is None or distance < old['distance']:
+                    values[key] = dict(distance=distance, index=index)
+    return values
+
+
+def aggregate_ensemble(records, *, progress=None, cancelled=None):
+    """Aggregate complete compatible states; failed/incompatible states stay NA.
+
+    Reads input without copying full source structures. A sparse occurrence
+    index is built once, so each feature no longer rescans every frame's
+    contact dictionary. Full output matrices and exact medians are retained.
+    """
+    frames, features, reference, params, rules = [], defaultdict(list), None, None, None
+    seen, denominator, last_progress, last_message = set(), 0, -1, None
+    total = len(records) if hasattr(records, '__len__') else None
+
+    def check_cancel():
+        if cancelled is not None and cancelled():
+            raise AnalysisCancelled('构象统计已取消。')
+
+    def report(percent, message):
+        nonlocal last_progress, last_message
+        check_cancel()
+        if progress is not None and (percent > last_progress or message != last_message):
+            last_progress, last_message = percent, message
+            progress(percent, message)
+
+    report(0, '汇总构象接触')
+    for position, record in enumerate(records):
+        check_cancel()
         state = int(record['state'])
         if state < 1 or state in seen:
             raise ValueError('构象编号须为互不重复的正整数。')
         seen.add(state)
-        frame = dict(state=state, status=record.get('status', 'error'), error=record.get('error', ''), values={})
+        frame = dict(state=state, status=record.get('status', 'error'),
+                     error=deepcopy(record.get('error', '')))
         if frame['status'] == 'complete':
             try:
-                structure = record['chemical_structure']
-                signature = topology_signature(structure,record.get('parameters'))
+                signature, residues = _frame_input(record)
                 if reference is not None and signature != reference:
                     raise ValueError('所选原子、残基或键连接发生变化；该构象不计入分母。')
                 if reference is not None and record.get('parameters', {}) != params:
                     raise ValueError('分析参数不同；该构象不计入分母。')
                 if reference is not None and record.get('rules_version') != rules:
                     raise ValueError('分析规则版本不同；该构象不计入分母。')
-                atoms = {a['id']: a for a in structure['atoms']}
-                for index, row in enumerate(record['interactions']):
-                    if row['status'] not in ('candidate', 'matched'):
-                        raise ValueError('接触证据状态无效。')
-                    aa = {residue_key(atoms[i]) for i in row['a_ids']}
-                    bb = {residue_key(atoms[i]) for i in row['b_ids']}
-                    distance = float(row['distance'])
-                    if not isfinite(distance) or distance < 0:
-                        raise ValueError('接触距离无效。')
-                    for a in aa:
-                        for b in bb:
-                            key = (a, b, row['type'], row['status'])
-                            old = frame['values'].get(key)
-                            if old is None or distance < old['distance']:
-                                frame['values'][key] = dict(distance=distance, index=index)
+                values = _frame_values(record, residues)
                 if reference is None:
-                    reference, params, rules = signature, record.get('parameters', {}), record.get('rules_version')
+                    reference, params, rules = signature, deepcopy(record.get('parameters', {})), record.get('rules_version')
+                denominator += 1
+                for key, value in values.items():
+                    features[key].append((position, state, value['distance'], value['index']))
             except (ValueError, TypeError, KeyError) as error:
-                frame.update(status='invalid', error=str(error), values={})
+                frame.update(status='invalid', error=str(error))
         frames.append(frame)
-    valid = [frame for frame in frames if frame['status'] == 'complete']
-    denominator = len(valid)
-    for frame in valid:
-        for key in frame['values']:
-            features[key] = None
+        if total and position % 64 == 0:
+            report(min(69, int(70*(position+1)/total)), '汇总构象接触')
+    report(70, '生成出现率与距离统计')
+    base_values = [0 if frame['status'] == 'complete' else None for frame in frames]
     rows = []
-    for key in sorted(features):
+    for number, key in enumerate(sorted(features)):
+        check_cancel()
         a, b, kind, status = key
-        observations = [(f['state'], f['values'][key]) for f in valid if key in f['values']]
-        distances = [v['distance'] for _, v in observations]
+        observations = features[key]
+        distances = [observation[2] for observation in observations]
+        state_values = base_values.copy()
+        occurrences = []
+        for frame_index, state, distance, index in observations:
+            if len(occurrences) % 256 == 0:
+                check_cancel()
+            state_values[frame_index] = 1
+            occurrences.append(dict(state=state, distance=distance, index=index))
         rows.append(dict(a_residue=list(a), b_residue=list(b), type=kind, status=status,
             frames_present=len(observations), valid_frames=denominator,
             frequency=len(observations)/denominator if denominator else None,
             minimum=min(distances), median=median(distances), maximum=max(distances),
             distance_definition='minimum reported distance per valid state for this pair/type/status',
-            state_values=[None if f['status'] != 'complete' else int(key in f['values']) for f in frames],
-            occurrences=[dict(state=s, **value) for s,value in observations]))
-    return dict(schema_version=1, states=[f['state'] for f in frames], total_frames=len(frames),
+            state_values=state_values, occurrences=occurrences))
+        report(70+int(30*(number+1)/max(1, len(features))), '生成出现率与距离统计')
+    report(100, '构象统计完成')
+    return dict(schema_version=1, states=[frame['state'] for frame in frames], total_frames=len(frames),
                 valid_frames=denominator, invalid_frames=len(frames)-denominator,
-                frames=[dict(state=f['state'], status=f['status'], error=f['error']) for f in frames],
-                rows=rows, parameters=params or {}, rules_version=rules, topology_signature=reference,
+                frames=frames, rows=rows, parameters=params or {}, rules_version=rules,
+                topology_signature=reference,
                 interpretation='出现率仅指有效构象中满足同一规则的比例；不是原子占有率、结合概率或亲和力。')
 
 

@@ -231,6 +231,13 @@ def _read_structure(selection_a, selection_b, state, water_selection=None, allow
         # user selected just a side-chain atom. Only the original targets count.
         residues = "(byres {})".format(targets)
         context = "({0} or (neighbor {0}) or {1})".format(residues, water_context)
+        context_name = cmd.get_unused_name("_ia_context")
+        stack.callback(cmd.delete, context_name)
+        # All queries use the same atom-domain context. Resolving byres and
+        # bonded neighbors once avoids reparsing it for every classification
+        # and per-object model read; state 0 retains discrete/static members.
+        cmd.select(context_name, context, enable=0, state=0)
+        context = "%" + context_name
         donors = set(cmd.index("{} and donors".format(context)))
         acceptors = set(cmd.index("{} and acceptors".format(context)))
         protein = set(cmd.index("{} and polymer.protein".format(context)))

@@ -193,6 +193,9 @@ class InspectorDragTests(unittest.TestCase):
         self.assertEqual(old_editor.snapshot(),old_state)
         self.assertEqual(len(owner._workspaces),2)
         self.release(graph,graph.view,end)
+        # A newly committed result starts on the summary page; its drawing
+        # and editor are created only when that page is explicitly opened.
+        owner.tabs.setCurrentWidget(graph);self.wait(owner)
         self.assertFalse(graph._editor.offsets)
         owner.switch_workspace(first['name']);self.wait(owner)
         self.assertIs(owner.result,first)

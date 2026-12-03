@@ -92,6 +92,10 @@ class RegionEditorTests(unittest.TestCase):
         with patch.object(self.owner, "_prepare_and_start") as deferred:
             self.owner.analyze()
             self.pump()
+            # The click deliberately yields one paint frame before reading.
+            ready = QtCore.QEventLoop()
+            QtCore.QTimer.singleShot(25, ready.quit)
+            ready.exec_()
         self.assertTrue(deferred.called)
         request = self.owner._analysis_request
         self.assertEqual(request["overlap_mode"], "auto")
@@ -210,6 +214,10 @@ class RegionEditorTests(unittest.TestCase):
         new_b_key = graph._ligand_key
         self.assertNotEqual(new_b_key, manual_a_key)
         self.assertTrue(graph._small_molecule_mode)
+        # Result submission returns to the summary. Open the new B diagram
+        # explicitly before checking the geometry it generates on demand.
+        self.owner.tabs.setCurrentWidget(graph)
+        self.pump()
         self.assertEqual({c["index"] for c in graph._peptide_plan["contacts"]},
                          set(range(len(second["interactions"]))))
 

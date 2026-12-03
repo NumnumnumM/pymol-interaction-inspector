@@ -11,6 +11,7 @@ class AnalysisCancelled(Exception):
 
 
 _CONTROL = ContextVar("interaction_inspector_analysis_control", default=None)
+_CHEMISTRY_CACHE = ContextVar("interaction_inspector_trajectory_chemistry", default=None)
 
 
 def _check_cancel():
@@ -228,31 +229,9 @@ def _selected_endpoints(selected, atoms, counts):
 
 
 def _nearby(first, second, cutoff, scan_progress=None):
-    """Yield endpoints and distances from two sequences of (id, xyz)."""
-    def cell(point):
-        return tuple(math.floor(x / cutoff) for x in point)
-
-    grid = defaultdict(list)
-    for n, (j, coords) in enumerate(second):
-        if n % 256 == 0:
-            _check_cancel()
-        grid[cell(coords)].append((j, coords))
-    scanned = 0
-    for n, (i, coords) in enumerate(first):
-        _check_cancel()
-        if scan_progress is not None:
-            scan_progress(n / max(1, len(first)))
-        x, y, z = cell(coords)
-        for dx, dy, dz in _OFFSETS:
-            for j, other in grid.get((x + dx, y + dy, z + dz), ()):
-                scanned += 1
-                if scanned % 256 == 0:
-                    _check_cancel()
-                distance = math.dist(coords, other)
-                if distance <= cutoff:
-                    yield i, j, distance
-    if scan_progress is not None:
-        scan_progress(1)
+    """Yield exact endpoint distances, scanning the smaller selection."""
+    from .spatial import nearby
+    yield from nearby(first, second, cutoff, scan_progress, _check_cancel)
 
 
 def _short_paths(i, graph):
@@ -547,15 +526,13 @@ def analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None, *, p
         _CONTROL.reset(token)
 
 
-def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
-    """Return interaction rows, residue summaries, warnings and reproducible cutoffs."""
-    _report(0, "准备原子与构象")
-    p = _parameters(settings)
-    a, b = set(ids_a), set(ids_b)
-    if not a or not b:
-        raise ValueError("A、B 两个选择都必须包含原子。")
-    if a & b:
-        raise ValueError("A、B 选择包含重叠原子，请使用互不重叠的选择。")
+def _chemical_plan(atoms, bonds, a, b, p, nonzero_scopes):
+    """Coordinate-independent chemistry, also used by the trajectory cache.
+
+    Atom normalization validates the first frame. Later cached frames still
+    validate every coordinate before substituting their fresh coordinates.
+    Geometry-derived aromatic warnings are deliberately absent from this plan.
+    """
     warnings = []
     filter_counts = {}
     atoms, graph = _prepare(atoms, bonds, a, b, warnings, p["occupancy_policy"], nonzero_scopes, filter_counts)
@@ -588,11 +565,56 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
         roles[i] = _roles(i, atoms, graph, histidines)
         if _hydrophobic(i, atoms, graph):
             hydrophobic.add(i)
-    exclusions = {}
+    from .aromatic import _ring_specs, _pi_members
+    group_warnings = set()
+    ga = _charge_groups(atoms, graph, a, residues, group_warnings)
+    gb = _charge_groups(atoms, graph, b, residues, group_warnings)
+    from .water import water_oxygens
+    ring_specs = (_ring_specs(atoms, graph, a), _ring_specs(atoms, graph, b))
+    return dict(atoms=atoms, graph=graph, a=a, b=b, warnings=warnings,
+                ordered_a=tuple(sorted(a)), ordered_b=tuple(sorted(b)),
+                objects={i: atom['object'] for i, atom in atoms.items()},
+                reskeys={i: _reskey(atom) for i, atom in atoms.items()},
+                water_ids=tuple(i for i, _ in water_oxygens(atoms)),
+                filter_counts=filter_counts, selected_residues=selected_residues,
+                uncharged=uncharged, roles=roles, hydrophobic=hydrophobic,
+                exclusions={}, group_warnings=sorted(group_warnings),
+                charge_a=[(tuple(ids), sign, note) for ids, sign, _, note in ga],
+                charge_b=[(tuple(ids), sign, note) for ids, sign, _, note in gb],
+                ring_specs=ring_specs,
+                pi_members=(_pi_members(ring_specs[0], ga, atoms),
+                            _pi_members(ring_specs[1], gb, atoms)))
+
+
+def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
+    """Return interaction rows, residue summaries, warnings and reproducible cutoffs."""
+    _report(0, "准备原子与构象")
+    p = _parameters(settings)
+    a, b = set(ids_a), set(ids_b)
+    if not a or not b:
+        raise ValueError("A、B 两个选择都必须包含原子。")
+    if a & b:
+        raise ValueError("A、B 选择包含重叠原子，请使用互不重叠的选择。")
+    cache = _CHEMISTRY_CACHE.get()
+    if cache is None:
+        plan = _chemical_plan(atoms, bonds, a, b, p, nonzero_scopes)
+        atoms = plan["atoms"]
+    else:
+        plan, atoms = cache.prepare(atoms, bonds, a, b, p, nonzero_scopes)
+    _report(15, "识别化学角色")
+    graph, a, b = plan["graph"], plan["a"], plan["b"]
+    warnings = list(plan["warnings"])
+    filter_counts = {side: dict(counts) for side, counts in plan["filter_counts"].items()}
+    selected_residues, uncharged = plan["selected_residues"], plan["uncharged"]
+    roles, hydrophobic, exclusions = plan["roles"], plan["hydrophobic"], plan["exclusions"]
+    objects, reskeys = plan['objects'], plan['reskeys']
+    coordinate = getattr(atoms, 'coordinate', None)
+    if coordinate is None:
+        coordinate = lambda aid: atoms[aid]['coord']
 
     def excluded(i, j):
         _check_cancel()
-        if atoms[i]["object"] != atoms[j]["object"]:
+        if objects[i] != objects[j]:
             return False
         if i not in exclusions:
             exclusions[i] = _short_paths(i, graph)
@@ -600,8 +622,13 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
 
     rows = []
     contacts = defaultdict(list)
-    first = [(i, atoms[i]["coord"]) for i in sorted(a)]
-    second = [(j, atoms[j]["coord"]) for j in sorted(b)]
+    points = getattr(atoms, 'points', None)
+    if points is None:
+        first = [(i, coordinate(i)) for i in plan['ordered_a']]
+        second = [(j, coordinate(j)) for j in plan['ordered_b']]
+    else:
+        first = points(plan['ordered_a'], plan.get('indices_a'))
+        second = points(plan['ordered_b'], plan.get('indices_b'))
     cutoff = max(p["hbond_distance"], p["hydrophobic_distance"])
     very_close = 0
     _report(25, "计算氢键与疏水接触")
@@ -612,7 +639,7 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
         if distance < 1.5:
             very_close += 1
         if i in hydrophobic and j in hydrophobic and distance <= p["hydrophobic_distance"]:
-            contacts[(_reskey(atoms[i]), _reskey(atoms[j]))].append([i, j, distance])
+            contacts[(reskeys[i], reskeys[j])].append([i, j, distance])
         if distance <= p["hbond_distance"]:
             rows.extend(_hbonds(i, j, distance, roles, atoms, p["hbond_angle"]))
     if very_close:
@@ -624,10 +651,11 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
         rows.append(_row("hydrophobic", "matched", [i], [j], atoms, distance,
                          "显示最近原子对；所有命中原子对保存在明细中。", pairs))
     _report(62, "计算盐桥")
-    group_warnings = set()
-    ga = _charge_groups(atoms, graph, a, residues, group_warnings)
-    gb = _charge_groups(atoms, graph, b, residues, group_warnings)
-    warnings.extend(sorted(group_warnings))
+    def positioned_groups(groups):
+        return [(list(ids), sign, _center([coordinate(i) for i in ids]), note)
+                for ids, sign, note in groups]
+    ga, gb = positioned_groups(plan["charge_a"]), positioned_groups(plan["charge_b"])
+    warnings.extend(plan["group_warnings"])
     gpoints_a = [(k, g[2]) for k, g in enumerate(ga)]
     gpoints_b = [(k, g[2]) for k, g in enumerate(gb)]
     for ka, kb, distance in _nearby(gpoints_a, gpoints_b, p["salt_distance"]):
@@ -642,10 +670,11 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
         row.update(a_charge_sign=sa, b_charge_sign=sb)
         rows.append(row)
     from .aromatic import aromatic_interactions
-    from .water import water_interactions, water_oxygens
-    waters = water_oxygens(atoms)
+    from .water import water_interactions
+    waters = [(aid, coordinate(aid)) for aid in plan['water_ids']]
     _report(74, "计算芳香环相互作用")
-    rows.extend(aromatic_interactions(atoms, graph, a, b, ga, gb, p, excluded, warnings))
+    rows.extend(aromatic_interactions(atoms, graph, a, b, ga, gb, p, excluded, warnings,
+                                      ring_specs=plan["ring_specs"], pi_members=plan['pi_members']))
     _report(88, "计算单水桥")
     rows.extend(water_interactions(atoms, graph, a, b, roles, p, excluded, warnings, waters=waters))
     _report(98, "汇总接触与证据")

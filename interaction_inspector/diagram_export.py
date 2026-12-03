@@ -1,0 +1,510 @@
+"""Frozen, detached chemical-figure rendering and a native export workbench.
+
+Only detached drawing plans are consumed: no source coordinates, live scene,
+selection, gesture or host settings are changed while previewing or exporting.
+"""
+from copy import deepcopy
+from dataclasses import dataclass, replace
+from importlib import import_module
+import math
+from pathlib import Path
+
+from pymol.Qt import QtCore, QtGui, QtWidgets
+
+from .bridge import COLORS
+from .controls import TargetComboBox, ChevronSpinBox, ChevronDoubleSpinBox, install_control_style
+from .fluent import install_fluent
+from .peptide_drawing import (render_peptide_scene, _AtomItem, _BondItem, _LabelItem,
+                              _FragmentGroup, PeptideContactItem, PeptideContactLabel, _NAMES)
+from .theme import PluginTheme, PANEL_STYLE, _legible
+
+QT = QtCore.Qt
+
+
+@dataclass(frozen=True)
+class DiagramSnapshot:
+    plan: dict
+    background: str = '#333333'
+    source: str = ''
+    caption: str = ''
+    disclaimer: str = ''
+    warning: str = ''
+    stale: bool = False
+    font_family: str = 'Microsoft YaHei UI'
+
+    @property
+    def indices(self):
+        return tuple(int(c['index']) for c in self.plan.get('contacts', ()))
+
+
+def capture_diagram(graph):
+    """Capture committed geometry; never cancel an in-progress gesture."""
+    if getattr(graph, 'has_active_drag', lambda: False)():
+        raise ValueError('请先松开鼠标完成排版，再打开出图预览。')
+    result = getattr(graph, 'result', None)
+    plan = getattr(graph, '_peptide_plan', None)
+    if (not result or not plan or not getattr(graph, 'atom_items', None)
+            or getattr(graph, '_layout_job_key', None) is not None
+            or getattr(graph, '_rendered_result', None) is not result
+            or tuple(getattr(graph, '_rendered_indices', ())) != tuple(graph.visible_indices)):
+        raise ValueError('当前结构图尚未生成；请等待排布完成后打开出图预览。')
+    objects = result.get('target_objects') or {}
+    source = ' / '.join(dict.fromkeys(str(v) for side in ('A', 'B') for v in objects.get(side, ())))
+    graph.ensurePolished()
+    family=graph.font().family()
+    if family.lower() in ('simsun','宋体','ms shell dlg 2','serif','times new roman'):
+        family='Microsoft YaHei UI'
+    return DiagramSnapshot(deepcopy(plan), graph.theme.values['base'],
+        source or str(result.get('name', '当前体系')), graph.count_label.text(),
+        graph.disclaimer.text(), str(getattr(graph, '_peptide_warning', '') or ''),
+        result.get('source_validation', {}).get('status') == 'changed', family)
+
+
+@dataclass(frozen=True)
+class ExportOptions:
+    width: int = 1800
+    height: int = 0  # zero keeps the complete figure's natural aspect ratio
+    dpi: int = 300
+    background: str = 'white'
+    font_scale: float = 1.
+    line_scale: float = 1.
+    crop: bool = True
+    margin: float = 18.
+
+    def validated(self):
+        width, height, dpi = int(self.width), int(self.height), int(self.dpi)
+        if not 200 <= width <= 16000 or not 0 <= height <= 16000 or not 72 <= dpi <= 1200:
+            raise ValueError('图片宽度应为 200–16000 像素；分辨率应为 72–1200 DPI。')
+        if self.background not in ('white', 'transparent', 'current'):
+            raise ValueError('请选择白色、透明或当前界面背景。')
+        if not all(math.isfinite(float(x)) for x in (self.font_scale, self.line_scale, self.margin)):
+            raise ValueError('出图字号、线宽和留白必须是有限数值。')
+        if not .5 <= self.font_scale <= 2 or not .4 <= self.line_scale <= 3 or not 0 <= self.margin <= 100:
+            raise ValueError('字号比例应为 50–200%；线宽比例应为 40–300%。')
+        return replace(self, width=width, height=height, dpi=dpi)
+
+
+class _SceneOwner(QtWidgets.QWidget):
+    def __init__(self, snapshot, options):
+        super().__init__()
+        base = snapshot.background if options.background == 'current' else '#ffffff'
+        self.theme = PluginTheme(base)
+        font=QtGui.QFont(snapshot.font_family)
+        font.setStyleHint(QtGui.QFont.SansSerif)
+        font.setStyleStrategy(QtGui.QFont.PreferAntialias)
+        self.setFont(font)
+        self.scene = QtWidgets.QGraphicsScene(self)
+        self._selected_index = self._selected_pair = None
+        self._editing_enabled = False
+
+    def kind_color(self, kind):
+        color = QtGui.QColor.fromRgbF(*COLORS.get(kind, (.5, .5, .5)))
+        return QtGui.QColor(_legible(color.name(), (self.theme.values['base'],)))
+
+
+class _PenProxy:
+    """Preserve the canonical Python paint methods while changing pen widths."""
+    def __init__(self, painter, options, base):
+        self.painter, self.options, self.base = painter, options, QtGui.QColor(base)
+
+    def __getattr__(self, key):
+        return getattr(self.painter, key)
+
+    def setPen(self, value):
+        if isinstance(value, QtGui.QPen):
+            value = QtGui.QPen(value)
+            value.setWidthF(value.widthF() * self.options.line_scale)
+            if self.options.background == 'transparent' and value.color() == self.base:
+                value = QT.NoPen
+        self.painter.setPen(value)
+
+    def setBrush(self, value):
+        if self.options.background == 'transparent':
+            color = value.color() if isinstance(value, QtGui.QBrush) else value if isinstance(value, QtGui.QColor) else None
+            if color == self.base:
+                value = QT.NoBrush
+        self.painter.setBrush(value)
+
+    def fillRect(self, rect, color):
+        if self.options.background == 'transparent' and QtGui.QColor(color) == self.base:
+            return
+        self.painter.fillRect(rect, color)
+
+
+class _FigureItem(QtWidgets.QGraphicsItem):
+    """Noninteractive leaf; text is scaled around its original chemical anchor."""
+    def __init__(self, source, options, owner):
+        super().__init__()
+        self.source, self.options, self.owner = source, options, owner
+        self.setAcceptedMouseButtons(QT.NoButton)
+        transform = source.sceneTransform()
+        self.setTransform(QtGui.QTransform(transform.m11(), transform.m12(), transform.m21(), transform.m22(), 0, 0))
+        self.setPos(source.scenePos())
+        if isinstance(source, (_AtomItem, _LabelItem, PeptideContactLabel)):
+            self.setScale(options.font_scale)
+        self.setOpacity(source.effectiveOpacity())
+        self.mask = None
+
+    def boundingRect(self):
+        return self.source.boundingRect().adjusted(-3*self.options.line_scale, -3*self.options.line_scale,
+                                                    3*self.options.line_scale, 3*self.options.line_scale)
+
+    def paint(self, painter, option, widget=None):
+        source = self.source
+        painter.save()
+        if self.mask is not None:
+            painter.setClipPath(self.mask, QT.IntersectClip)
+        proxy = _PenProxy(painter, self.options, self.owner.theme.values['base'])
+        if isinstance(source, (_AtomItem, _LabelItem, _BondItem, PeptideContactLabel)):
+            source.paint(proxy, option, None)
+        elif isinstance(source, QtWidgets.QGraphicsPathItem):
+            proxy.setPen(source.pen()); proxy.setBrush(source.brush()); painter.drawPath(source.path())
+        elif isinstance(source, QtWidgets.QGraphicsLineItem):
+            proxy.setPen(source.pen()); painter.drawLine(source.line())
+        elif isinstance(source, QtWidgets.QGraphicsEllipseItem):
+            proxy.setPen(source.pen()); proxy.setBrush(source.brush()); painter.drawEllipse(source.rect())
+        painter.restore()
+
+
+class DiagramRenderer:
+    """The same detached scene and composition paint preview, PNG and SVG."""
+    def __init__(self, snapshot, options=None):
+        self.snapshot = snapshot
+        self.options = (ExportOptions(**options) if isinstance(options, dict) else options or ExportOptions()).validated()
+        self.owner = _SceneOwner(snapshot, self.options)
+        render_peptide_scene(self.owner, deepcopy(snapshot.plan))
+        self.scene = QtWidgets.QGraphicsScene(self.owner)
+        self.items = []
+        for source in self.owner.scene.items(QT.AscendingOrder):
+            if isinstance(source, _FragmentGroup):
+                continue
+            item = _FigureItem(source, self.options, self.owner)
+            item.setZValue(len(self.items)); self.scene.addItem(item); self.items.append(item)
+        self.bounds = self.scene.itemsBoundingRect()
+        if not self.bounds.isValid() or self.bounds.isEmpty():
+            raise ValueError('没有可导出的结构图。')
+        if not self.options.crop:
+            self.bounds = self.bounds.united(QtCore.QRectF(0, 0, snapshot.plan['width'], snapshot.plan['height']))
+        self.bounds = self.bounds.adjusted(-self.options.margin, -self.options.margin,
+                                           self.options.margin, self.options.margin)
+        self._clip_transparent_bonds()
+        self._composition()
+
+    def _clip_transparent_bonds(self):
+        if self.options.background != 'transparent':
+            return
+        masks = QtGui.QPainterPath(); masks.setFillRule(QT.WindingFill)
+        for item in self.items:
+            source = item.source
+            local = QtGui.QPainterPath()
+            if isinstance(source, _AtomItem) and source.label:
+                local.addRect(source.main)
+                if source.atom.get('formal_charge'):
+                    local.addRect(source.charge_rect)
+            elif isinstance(source, _LabelItem) and source.background:
+                local.addRect(source.bounds)
+            elif isinstance(source, PeptideContactLabel):
+                if source.mode == 'number':
+                    local.addEllipse(QtCore.QPointF(), source.radius, source.radius)
+                elif source.mode == 'detail':
+                    local.addRect(source.bounds)
+            masks.addPath(item.mapToScene(local))
+        visible = QtGui.QPainterPath(); visible.addRect(self.bounds.adjusted(-100, -100, 100, 100))
+        visible = visible.subtracted(masks)
+        for item in self.items:
+            if isinstance(item.source, (_BondItem, QtWidgets.QGraphicsPathItem, QtWidgets.QGraphicsLineItem)):
+                item.mask = item.mapFromScene(visible)
+
+    def _font(self, size):
+        font = QtGui.QFont(self.owner.font()); font.setPixelSize(max(6, round(size*self.options.font_scale)))
+        return font
+
+    def _composition(self):
+        width = max(420., self.bounds.width())
+        self.figure_width = width
+        self.header_lines = ['配体相互作用图' + (' · 旧快照' if self.snapshot.stale else ''),
+                             self.snapshot.source, self.snapshot.caption]
+        if self.snapshot.warning:
+            self.header_lines.append(self.snapshot.warning)
+        if self.snapshot.disclaimer:
+            self.header_lines.append(self.snapshot.disclaimer)
+        self.header_lines.append('长虚线：符合判据　点线：候选；二维排版不代表三维距离。')
+        self.header_rects = []
+        y = 14.
+        for index, text in enumerate(self.header_lines):
+            font = self._font(15 if index == 0 else 11)
+            metric = QtGui.QFontMetricsF(font)
+            height = metric.boundingRect(QtCore.QRectF(0, 0, width-32, 10000), QT.TextWordWrap, text).height()+5
+            self.header_rects.append((text, QtCore.QRectF(16, y, width-32, height), font, index))
+            y += height
+        regions = self.snapshot.plan.get('region_labels') if self.snapshot.plan.get('diagram_regions') else None
+        self.region_entries = []
+        if regions:
+            for side in ('A', 'B'):
+                self.region_entries.append((side, str(regions.get(side, side)), y))
+                y += QtGui.QFontMetricsF(self._font(12)).height()+4
+        self.diagram_top = y+10
+        self.legend_entries = []
+        x, y = 16., self.diagram_top+self.bounds.height()+12
+        metric = QtGui.QFontMetricsF(self._font(12))
+        for kind in COLORS:
+            if not any(c['row']['type'] == kind for c in self.snapshot.plan.get('contacts', ())):
+                continue
+            name = _NAMES.get(kind, kind); needed = metric.horizontalAdvance(name)+44
+            if x+needed > width-16:
+                x=16.; y+=metric.height()+10
+            self.legend_entries.append((kind, name, x, y)); x+=needed
+        self.figure_height = y+metric.height()+20
+        pixel_height = self.options.height or round(self.options.width*self.figure_height/width)
+        self.pixel_size = QtCore.QSize(self.options.width, max(1, pixel_height))
+        if self.pixel_size.width()*self.pixel_size.height()>32000000 or self.pixel_size.height()>16000:
+            raise ValueError('图片超过尺寸上限；请减小宽度或缩小筛选范围。')
+
+    def paint(self, painter, target):
+        painter.save()
+        painter.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.TextAntialiasing)
+        scale = min(target.width()/self.figure_width, target.height()/self.figure_height)
+        painter.translate(target.x()+(target.width()-self.figure_width*scale)/2,
+                          target.y()+(target.height()-self.figure_height*scale)/2)
+        painter.scale(scale, scale)
+        values = self.owner.theme.values
+        if self.options.background != 'transparent':
+            painter.fillRect(QtCore.QRectF(0, 0, self.figure_width, self.figure_height), QtGui.QColor(values['base']))
+        for text, rect, font, index in self.header_rects:
+            painter.setFont(font); painter.setPen(QtGui.QColor(values['text' if index==0 else 'muted']))
+            painter.drawText(rect, QT.AlignLeft | QT.AlignTop | QT.TextWordWrap, text)
+        for side, text, y in self.region_entries:
+            color = QtGui.QColor(values['side_'+side.lower()])
+            painter.setPen(color); painter.setFont(self._font(12))
+            painter.drawText(QtCore.QRectF(16, y, self.figure_width-32, 32), QT.AlignLeft | QT.AlignTop, text)
+        self.scene.render(painter, QtCore.QRectF((self.figure_width-self.bounds.width())/2,
+                            self.diagram_top, self.bounds.width(), self.bounds.height()), self.bounds)
+        for kind, name, x, y in self.legend_entries:
+            painter.setPen(QtGui.QPen(self.owner.kind_color(kind), 1.8*self.options.line_scale))
+            painter.drawLine(QtCore.QPointF(x, y+8), QtCore.QPointF(x+17, y+8))
+            painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
+            painter.drawText(QtCore.QPointF(x+24, y+13), name)
+        painter.restore()
+
+    def image(self, maximum=None):
+        size = self.pixel_size
+        if maximum:
+            size = size.scaled(QtCore.QSize(*maximum), QT.KeepAspectRatio)
+        image = QtGui.QImage(size, QtGui.QImage.Format_ARGB32_Premultiplied)
+        if image.isNull():
+            raise ValueError('无法创建出图画布，请减小尺寸。')
+        image.fill(QT.transparent if self.options.background == 'transparent' else QtGui.QColor(self.owner.theme.values['base']))
+        image.setDotsPerMeterX(round(self.options.dpi/0.0254)); image.setDotsPerMeterY(round(self.options.dpi/0.0254))
+        image.setText('Contact source indices', ','.join(map(str, self.snapshot.indices)))
+        image.setText('Source', self.snapshot.source); image.setText('Diagram scope', self.snapshot.caption)
+        image.setText('Description', self.snapshot.disclaimer)
+        painter=QtGui.QPainter(image)
+        try:
+            self.paint(painter, QtCore.QRectF(image.rect()))
+        finally:
+            painter.end()
+        return image
+
+    def preview(self, maximum=(1000, 780)):
+        return self.image(maximum)
+
+    def export(self, path):
+        suffix = Path(str(path)).suffix.lower()
+        buffer = QtCore.QBuffer(); buffer.open(QtCore.QIODevice.WriteOnly)
+        if suffix == '.png':
+            if not self.image().save(buffer, 'PNG'):
+                raise ValueError('无法编码 PNG 图片。')
+        elif suffix == '.svg':
+            QtSvg = import_module(QtCore.__name__.split('.')[0]+'.QtSvg')
+            device = QtSvg.QSvgGenerator(); device.setOutputDevice(buffer)
+            device.setSize(self.pixel_size); device.setResolution(self.options.dpi)
+            device.setViewBox(QtCore.QRect(0, 0, self.pixel_size.width(), self.pixel_size.height()))
+            device.setTitle('配体相互作用图 · '+self.snapshot.source)
+            device.setDescription(self.snapshot.caption+'; source indices: '+','.join(map(str,self.snapshot.indices))+'; '+self.snapshot.disclaimer)
+            painter=QtGui.QPainter(device)
+            if not painter.isActive():
+                raise ValueError('无法创建 SVG 图片。')
+            try:
+                self.paint(painter, QtCore.QRectF(0,0,self.pixel_size.width(),self.pixel_size.height()))
+            finally:
+                painter.end()
+        else:
+            raise ValueError('二维出图支持 PNG 或 SVG 格式。')
+        data=buffer.data(); buffer.close()
+        output=QtCore.QSaveFile(str(path))
+        if not output.open(QtCore.QIODevice.WriteOnly):
+            raise ValueError('无法保存图片：'+output.errorString())
+        if output.write(data)!=data.size():
+            output.cancelWriting(); raise ValueError('图片写入不完整。')
+        if not output.commit():
+            raise ValueError('无法保存图片：'+output.errorString())
+        return True
+
+
+class _Preview(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__(); self.image=None; self.setMinimumSize(300,240)
+        self.zoom=1.; self.pan=QtCore.QPointF(); self._last=None
+        self.setCursor(QT.OpenHandCursor)
+
+    def fit(self):
+        self.zoom=1.; self.pan=QtCore.QPointF(); self.update()
+
+    def wheelEvent(self,event):
+        old=self.zoom
+        self.zoom=max(.5,min(8.,old*(1.2 if event.angleDelta().y()>0 else 1/1.2)))
+        anchor=QtCore.QPointF(event.pos())-QtCore.QPointF(self.width()/2,self.height()/2)
+        self.pan=anchor+(self.pan-anchor)*(self.zoom/old)
+        self.update();event.accept()
+
+    def mousePressEvent(self,event):
+        if event.button()==QT.LeftButton:
+            self._last=event.pos();self.setCursor(QT.ClosedHandCursor);event.accept()
+
+    def mouseMoveEvent(self,event):
+        if self._last is not None:
+            self.pan+=QtCore.QPointF(event.pos()-self._last);self._last=event.pos();self.update();event.accept()
+
+    def mouseReleaseEvent(self,event):
+        self._last=None;self.setCursor(QT.OpenHandCursor);event.accept()
+
+    def paintEvent(self, event):
+        painter=QtGui.QPainter(self)
+        painter.fillRect(self.rect(), QtGui.QColor('#dedede'))
+        tile=14
+        for y in range(0,self.height(),tile):
+            for x in range(0,self.width(),tile):
+                if (x//tile+y//tile)%2:
+                    painter.fillRect(x,y,tile,tile,QtGui.QColor('#f4f4f4'))
+        if self.image is not None:
+            size=self.image.size().scaled(self.size()-QtCore.QSize(20,20),QT.KeepAspectRatio)
+            width,height=size.width()*self.zoom,size.height()*self.zoom
+            target=QtCore.QRectF((self.width()-width)/2+self.pan.x(),(self.height()-height)/2+self.pan.y(),width,height)
+            painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+            painter.drawImage(target,self.image)
+
+
+class DiagramExportDialog(QtWidgets.QDialog):
+    """Modeless workbench for the frozen figure captured on opening."""
+    def __init__(self, graph, parent=None, theme=None):
+        super().__init__(parent)
+        self.snapshot=capture_diagram(graph)
+        self.setObjectName('iiSettings'); self.setWindowTitle('二维图出图预览')
+        self.setModal(False); self.resize(1100,820); self.setMinimumSize(800,600)
+        self._renderer=None; self._updating=False
+        self._stem=graph.export_stem() if hasattr(graph,'export_stem') else 'interaction-diagram'
+        outer=QtWidgets.QVBoxLayout(self)
+        self.source_label=QtWidgets.QLabel('打开时的图形快照 · '+self.snapshot.source+'\n'+self.snapshot.caption)
+        self.source_label.setWordWrap(True); outer.addWidget(self.source_label)
+        note=QtWidgets.QLabel('预览与导出使用同一套渲染。切换主界面不会更换本窗口快照；重新打开出图窗口可获取新图。')
+        note.setWordWrap(True); outer.addWidget(note)
+        body=QtWidgets.QHBoxLayout(); outer.addLayout(body,1)
+        controls=QtWidgets.QWidget(); controls.setMaximumWidth(280); form=QtWidgets.QFormLayout(controls)
+        form.setContentsMargins(0,0,12,0)
+        self.preset=TargetComboBox(); self.preset.addItems(['自定义','单栏 · 88 mm','双栏 · 180 mm'])
+        form.addRow('尺寸预设',self.preset)
+        self.units=TargetComboBox(); self.units.addItems(['像素','毫米']); form.addRow('尺寸单位',self.units)
+        self.width_spin=ChevronDoubleSpinBox(); self.width_spin.setRange(1,16000); self.width_spin.setDecimals(0); self.width_spin.setValue(1800)
+        self.height_spin=ChevronDoubleSpinBox(); self.height_spin.setRange(1,16000); self.height_spin.setDecimals(0); self.height_spin.setValue(1200)
+        form.addRow('宽度',self.width_spin); form.addRow('高度',self.height_spin)
+        self.auto_height=QtWidgets.QCheckBox('高度随完整图形自动适配'); self.auto_height.setChecked(True)
+        form.addRow(self.auto_height); self.height_spin.setEnabled(False)
+        self.dpi=ChevronSpinBox(); self.dpi.setRange(72,1200); self.dpi.setValue(300); self.dpi.setSuffix(' DPI')
+        form.addRow('分辨率',self.dpi)
+        self.background=TargetComboBox(); self.background.addItems(['白色','透明','当前界面背景（打开时）'])
+        form.addRow('图片背景',self.background)
+        self.font_scale=ChevronSpinBox(); self.font_scale.setRange(50,200); self.font_scale.setValue(100); self.font_scale.setSuffix(' %')
+        form.addRow('图中文字比例',self.font_scale)
+        self.line_scale=ChevronSpinBox(); self.line_scale.setRange(40,300); self.line_scale.setValue(100); self.line_scale.setSuffix(' %')
+        form.addRow('图形线宽比例',self.line_scale)
+        self.crop=QtWidgets.QCheckBox('裁剪画布外围空白'); self.crop.setChecked(True); form.addRow(self.crop)
+        tip=QtWidgets.QLabel('文字比例作用于原子、残基、接触编号和索引；增大后可在预览中检查遮挡。')
+        tip.setWordWrap(True); form.addRow(tip)
+        body.addWidget(controls)
+        preview_panel=QtWidgets.QWidget();preview_layout=QtWidgets.QVBoxLayout(preview_panel);preview_layout.setContentsMargins(0,0,0,0)
+        preview_bar=QtWidgets.QHBoxLayout();preview_bar.addWidget(QtWidgets.QLabel('滚轮放大预览 · 拖动平移'),1)
+        fit_preview=QtWidgets.QPushButton('适应预览');preview_bar.addWidget(fit_preview);preview_layout.addLayout(preview_bar)
+        self.preview_widget=_Preview();fit_preview.clicked.connect(self.preview_widget.fit)
+        preview_layout.addWidget(self.preview_widget,1);body.addWidget(preview_panel,1)
+        bottom=QtWidgets.QHBoxLayout(); self.message=QtWidgets.QLabel(); self.message.setWordWrap(True)
+        bottom.addWidget(self.message,1)
+        self.export_button=QtWidgets.QPushButton('导出图片…'); self.export_button.setObjectName('iiExport')
+        self.export_button.clicked.connect(self.save_dialog); bottom.addWidget(self.export_button)
+        close=QtWidgets.QPushButton('关闭'); close.clicked.connect(self.close); bottom.addWidget(close); outer.addLayout(bottom)
+        self.timer=QtCore.QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.refresh_preview)
+        self.preset.currentIndexChanged.connect(self._preset_changed)
+        self.units.currentIndexChanged.connect(self._units_changed)
+        for spin in (self.width_spin,self.height_spin,self.dpi,self.font_scale,self.line_scale):
+            spin.valueChanged.connect(self.schedule_preview)
+        for control in (self.background,):control.currentIndexChanged.connect(self.schedule_preview)
+        self.crop.toggled.connect(self.schedule_preview)
+        self.auto_height.toggled.connect(lambda checked:(self.height_spin.setEnabled(not checked),self.schedule_preview()))
+        self.set_theme(theme or graph.theme)
+        self._control_style=install_control_style(self); self._fluent=install_fluent(self)
+        self.refresh_preview()
+
+    def set_theme(self, theme):
+        self.setPalette(theme.palette(self.palette()))
+        values=theme.values
+        self.setStyleSheet(PANEL_STYLE.substitute(values)+
+            'QSpinBox {background:'+values['surface']+';color:'+values['text']+';border:1px solid '+values['border']+';border-radius:2px;padding:6px 8px;}'
+            'QCheckBox {color:'+values['text']+';background:transparent;}'
+            'QDoubleSpinBox:disabled {color:'+values['disabled_ink']+';}')
+        self.theme=theme
+
+    def _preset_changed(self,index):
+        if not index:return
+        self._updating=True
+        self.units.setCurrentIndex(1); self.width_spin.setDecimals(1); self.height_spin.setDecimals(1)
+        self.width_spin.setValue(88 if index==1 else 180); self.auto_height.setChecked(True)
+        self._updating=False; self.schedule_preview()
+
+    def _units_changed(self,index):
+        if self._updating:return
+        self._updating=True; factor=self.dpi.value()/25.4
+        for spin in (self.width_spin,self.height_spin):
+            value=spin.value()/factor if index else spin.value()*factor
+            spin.setDecimals(1 if index else 0); spin.setValue(value)
+        self._updating=False; self.schedule_preview()
+
+    def options(self):
+        factor=self.dpi.value()/25.4 if self.units.currentIndex() else 1
+        return ExportOptions(round(self.width_spin.value()*factor),0 if self.auto_height.isChecked() else round(self.height_spin.value()*factor),
+            self.dpi.value(),('white','transparent','current')[self.background.currentIndex()],
+            self.font_scale.value()/100,self.line_scale.value()/100,self.crop.isChecked()).validated()
+
+    def schedule_preview(self,*_):
+        if not self._updating:self.timer.start(140)
+
+    def refresh_preview(self):
+        self.timer.stop()
+        try:
+            renderer=DiagramRenderer(self.snapshot,self.options())
+            current_font=QtGui.QFont(renderer.owner.font())
+            renderer.owner.setParent(self);renderer.owner.setFont(current_font)
+            image=renderer.preview()
+        except Exception as error:
+            self._renderer=None; self.export_button.setEnabled(False); self.message.setText(str(error)); return
+        old=self._renderer; self._renderer=renderer
+        if old is not None:old.owner.deleteLater()
+        self.preview_widget.image=image; self.preview_widget.update(); self.export_button.setEnabled(True)
+        size=renderer.pixel_size
+        self.message.setText('{} × {} px · {:.1f} × {:.1f} mm · {} 条接触'.format(size.width(),size.height(),
+            size.width()*25.4/self.dpi.value(),size.height()*25.4/self.dpi.value(),len(self.snapshot.indices)))
+
+    def export(self,path):
+        # Pending control edits are rendered synchronously before saving.
+        self.refresh_preview()
+        if self._renderer is None:raise ValueError(self.message.text())
+        return self._renderer.export(path)
+
+    def save_dialog(self):
+        path,selected=QtWidgets.QFileDialog.getSaveFileName(self,'导出二维图',self._stem+'.png','PNG 图片 (*.png);;SVG 矢量图 (*.svg)')
+        if not path:return
+        if not Path(path).suffix:path+='.svg' if 'svg' in selected.lower() else '.png'
+        try:
+            self.export(path); self.message.setText('已导出 · '+Path(path).name)
+        except Exception as error:self.message.setText('导出失败 · '+str(error))
+
+    def closeEvent(self,event):
+        self.timer.stop(); super().closeEvent(event)
