@@ -1,0 +1,45 @@
+{
+  "version": "2.14.1",
+  "base_version": "2.14.0",
+  "date": "2026-12-04",
+  "license": "MIT",
+  "sha256": "3f330c2b82b1506a942354ba7b840df71d599898293795c2162e59142866f43f",
+  "module_count": 79,
+  "archive_file_count": 80,
+  "changed_modules": [
+    "__init__.py",
+    "ensemble_charts.py",
+    "ensemble_dialog.py"
+  ],
+  "chemical_and_trajectory_and_chart_data_bytes_unchanged": true,
+  "related_native_tests": 80,
+  "theme_tests": 7,
+  "existing_report_and_controls_tests": 27,
+  "existing_pipeline_and_data_tests": 46,
+  "public_fixture": "3PTB",
+  "public_fixture_generated_states": 4,
+  "statistics_equal_to_v2134_and_v2140": true,
+  "default_preview": "host",
+  "optional_presets": [
+    "dark",
+    "light"
+  ],
+  "global_application_palette_unchanged": true,
+  "legacy_left_white_exact_trigger_identified": false,
+  "stale_owned_widget_palette_repair_verified": true,
+  "scales_verified": [
+    1,
+    1.5
+  ],
+  "png_svg_pdf_export_verified": true,
+  "local_installation": {
+    "version": "2.14.1",
+    "module_count": 79,
+    "archive_file_count": 80,
+    "sha256": "3f330c2b82b1506a942354ba7b840df71d599898293795c2162e59142866f43f",
+    "local_installation_verified": true,
+    "all_modules_imported": true,
+    "host_theme_verified": true,
+    "installed_zip_and_source_bytes_identical": true
+  }
+}

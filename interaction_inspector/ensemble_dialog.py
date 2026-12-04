@@ -219,13 +219,16 @@ class EnsembleDialog(QtWidgets.QDialog):
         chart_layout.setContentsMargins(0,12,0,0)
         chart_layout.setSpacing(18)
         self.chart_options_scroll = QtWidgets.QScrollArea()
+        self.chart_options_scroll.setObjectName('iiReportOptionsScroll')
+        self.chart_options_scroll.viewport().setObjectName('iiReportOptionsViewport')
         self.chart_options_scroll.setWidgetResizable(True)
         self.chart_options_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.chart_options_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.chart_options_scroll.setMinimumWidth(160)
         self.chart_options_scroll.setMaximumWidth(195)
-        options_widget = QtWidgets.QWidget()
+        options_widget = self.chart_options = QtWidgets.QWidget()
         options_widget.setObjectName('iiReportOptions')
+        options_widget.setAttribute(QtCore.Qt.WA_StyledBackground,True)
         options_layout = QtWidgets.QVBoxLayout(options_widget)
         options_layout.setContentsMargins(0,0,12,0)
         options_layout.setSpacing(8)
@@ -253,14 +256,16 @@ class EnsembleDialog(QtWidgets.QDialog):
         options_layout.addWidget(self.minimum_frequency)
         section('画布背景')
         self.chart_background = TargetComboBox()
-        self.chart_background.addItem('白底 · 汇报','light')
+        self.chart_background.addItem('跟随 PyMOL','host')
         self.chart_background.addItem('深灰 · 演示','dark')
+        self.chart_background.addItem('白底 · 汇报','light')
         options_layout.addWidget(self.chart_background)
         self.chart_background.setToolTip('仅调整图表画布和导出背景；插件界面继续使用 PyMOL 侧栏背景。')
         self.time_axis_check = QtWidgets.QCheckBox('使用时间轴 / ns')
         self.time_axis_check.setToolTip('仅用于按时间顺序排列的轨迹；请填写原始相邻帧的实际间隔，不能由帧数推断总时长。')
         options_layout.addWidget(self.time_axis_check)
         self.time_options = QtWidgets.QWidget()
+        self.time_options.setObjectName('iiReportTimeOptions')
         time_layout = QtWidgets.QVBoxLayout(self.time_options)
         time_layout.setContentsMargins(0,0,0,0)
         time_layout.setSpacing(5)
@@ -290,6 +295,8 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.chart_options_scroll.setWidget(options_widget)
         chart_layout.addWidget(self.chart_options_scroll)
         self.report_scroll = QtWidgets.QScrollArea()
+        self.report_scroll.setObjectName('iiReportPreviewScroll')
+        self.report_scroll.viewport().setObjectName('iiReportPreviewViewport')
         self.report_scroll.setWidgetResizable(True)
         self.report_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.report_canvas = EnsembleReportCanvas()
@@ -340,11 +347,24 @@ class EnsembleDialog(QtWidgets.QDialog):
             'QSpinBox {background:'+values['surface']+';color:'+values['text']+';border:1px solid '+values['border']+';padding:4px 6px;}' +
             'QHeaderView {background:'+values['raised']+';} QTableWidget {gridline-color:'+values['border']+';}' +
             'QWidget#iiReportOptions {background:'+values['base']+';border-right:1px solid '+values['border']+';}' +
+            'QWidget#iiReportOptionsViewport,QWidget#iiReportPreviewViewport,QWidget#iiReportTimeOptions {background:'+values['base']+';color:'+values['text']+';}' +
             'QScrollArea {background:'+values['base']+';border:0;}' +
             'QCheckBox {color:'+values['text']+';spacing:7px;background:transparent;}' +
             'QPushButton:checked {background:'+values['selected']+';color:'+values['select_ink']+';}')
         self.chart_export_button.setIcon(line_icon('export',values['button_ink']))
         self.chart_export_button.setProperty('monochromeIcon',True)
+        # PyMOL can style its sidebar dark while QApplication keeps a light
+        # native palette. QScrollArea makes its content autofill using that
+        # palette, so pin the owned surfaces and their text explicitly.
+        for area in (self.chart_options_scroll,self.report_scroll):
+            area.setPalette(theme.palette(area.palette()))
+            viewport = area.viewport()
+            viewport.setPalette(theme.palette(viewport.palette()))
+            viewport.setBackgroundRole(QtGui.QPalette.Window)
+            viewport.setAutoFillBackground(True)
+        for widget in [self.chart_options,*self.chart_options.findChildren(QtWidgets.QWidget)]:
+            widget.setPalette(theme.palette(widget.palette()))
+        self.report_canvas.set_theme(theme)
         # Windows paints the empty part of a header through its viewport,
         # whose palette can retain the host's original light background.
         for table in (self.contacts,self.heatmap,self.frames):
@@ -620,7 +640,7 @@ class EnsembleDialog(QtWidgets.QDialog):
             (self.chart_count_check,'counts'), (self.chart_ranking_check,'ranking'),
             (self.chart_timeline_check,'timeline')) if control.isChecked())
         self.report_canvas.set_options(panels=panels,
-            background=self.chart_background.currentData() or 'light',dpi=300)
+            background=self.chart_background.currentData() or 'host',dpi=300)
         if self.statistics is None:
             self.chart_export_button.setEnabled(False)
             return

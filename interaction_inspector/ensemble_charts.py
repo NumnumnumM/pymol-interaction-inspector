@@ -95,6 +95,7 @@ class EnsembleReportCanvas(QtWidgets.QWidget):
         self.model = None
         self.panels = PANELS
         self.background = 'light'
+        self._host_colors = None
         self.dpi = 300
         self._cache = {}
         self._hit_rows = []
@@ -173,8 +174,8 @@ class EnsembleReportCanvas(QtWidgets.QWidget):
 
     def set_options(self, panels=PANELS, background='light', dpi=300):
         panels = tuple(name for name in PANELS if name in panels)
-        if background not in ('light', 'dark'):
-            raise ValueError('画布背景须为 light 或 dark。')
+        if background not in ('light', 'dark', 'host'):
+            raise ValueError('画布背景须为 host、light 或 dark。')
         if not isinstance(dpi, (int, float)) or not isfinite(dpi) or not 72 <= dpi <= 600:
             raise ValueError('图表分辨率须在 72–600 dpi 之间。')
         if (self.panels, self.background, self.dpi) == (panels, background, int(dpi)):
@@ -189,11 +190,30 @@ class EnsembleReportCanvas(QtWidgets.QWidget):
         return row.get('state_values', row.get('row', {}).get('state_values', ()))
 
     def _palette(self):
+        if self.background == 'host':
+            if self._host_colors is not None:
+                return self._host_colors
+            palette = self.palette()
+            base,text = palette.window().color(),palette.windowText().color()
+            return dict(base=base.name(),text=text.name(),muted=text.name(),
+                        grid=palette.mid().color().name(),absent=palette.alternateBase().color().name(),
+                        na=text.name(),colors=DARK_COLORS if text.lightness()>base.lightness() else LIGHT_COLORS)
         if self.background == 'dark':
             return dict(base='#333333', text='#f2f2f2', muted='#bfc3c6',
                         grid='#595959', absent='#414141', na='#9c9c9c', colors=DARK_COLORS)
         return dict(base='#ffffff', text='#252c32', muted='#626b73',
                     grid='#dfe4e8', absent='#eef1f3', na='#90989f', colors=LIGHT_COLORS)
+
+    def set_theme(self, theme):
+        """Follow only the owning PyMOL panel; never change QApplication."""
+        values = theme.values
+        dark = QtGui.QColor(values['text']).lightness() > QtGui.QColor(values['base']).lightness()
+        self._host_colors = dict(base=values['base'],text=values['text'],muted=values['muted'],
+            grid=values['border'],absent=values['surface'],na=values['muted'],
+            colors=DARK_COLORS if dark else LIGHT_COLORS)
+        self.setPalette(theme.palette(self.palette()))
+        if self.background == 'host':
+            self.update()
 
     @staticmethod
     def _text(painter, rect, text, color, font=None, flags=QT.AlignLeft | QT.AlignVCenter):
