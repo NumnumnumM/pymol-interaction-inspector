@@ -314,7 +314,6 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self._refreshing_results = False
         self.review_dialog = None
         self.atom_filter_dialog = None
-        self.batch_dialog = None
         self.scene_export_dialog = None
         self.diagram_export_dialog = None
         self._diagram_export_pending = None
@@ -393,7 +392,6 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.change_targets.setCheckable(True)
         self.change_targets.toggled.connect(self._edit_targets)
         options.addAction(self.advanced)
-        self.batch_action = options.addAction("批量分析与配体对比…", self.open_batch_comparison)
         self._setup_extended_actions(options)
         self.atom_details = options.addAction("A/B 原子过滤明细…", self.show_atom_details)
         self.atom_details.setEnabled(False)
@@ -861,38 +859,6 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         body.addStretch(2)
         return state
 
-    def open_batch_comparison(self):
-        if self._busy:
-            return
-        from .batch_dialog import BatchComparisonDialog
-        from .engine import _parameters
-        try:
-            settings = _parameters(self._settings_values())
-            if self.batch_dialog is None:
-                self.batch_dialog = BatchComparisonDialog(
-                    parent=self, settings=settings, state=cmd.get_state(),
-                    water_selection=self.water_selection.text().strip() or None)
-                self.batch_dialog.result_requested.connect(self._use_batch_result)
-                self.batch_dialog.set_receptor(self.selectors[0].currentText().strip())
-            elif not self.batch_dialog._busy:
-                # Reopening the modeless window refreshes the next batch's
-                # inputs. Previously completed records retain their settings.
-                self.batch_dialog.settings = settings
-                self.batch_dialog.water_selection = self.water_selection.text().strip() or None
-            if not self.batch_dialog._busy:
-                self.batch_dialog.settings_label.setText(
-                    "下一批次使用主窗口当前参数 · 占有率策略 {}；已有结果保留原参数".format(settings["occupancy_policy"]))
-                self.batch_dialog.settings_label.setToolTip(
-                    "\n".join("{} = {}".format(key, value) for key, value in settings.items()) +
-                    "\n水选择：" + (self.batch_dialog.water_selection or "自动按目标对象读取"))
-        except Exception as error:
-            QtWidgets.QMessageBox.warning(self, "无法打开批量分析", str(error))
-            return
-        self.batch_dialog.set_theme(self.theme)
-        self.batch_dialog.show()
-        self.batch_dialog.raise_()
-        self.batch_dialog.activateWindow()
-
     def _use_batch_result(self, payload):
         prepared = payload.get("prepared")
         if self._busy:
@@ -900,7 +866,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             self._notice("当前分析尚未完成，请完成后再查看对比接触。")
             return
         try:
-            # Batch chemistry stays fixed, while the receiving main panel
+            # Cached chemistry stays fixed, while the receiving main panel
             # supplies its current line and label presentation preferences.
             prepared["radius"] = self.line_width.value()
             prepared["label_mode"] = self.label_mode.currentData()
@@ -1210,7 +1176,6 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         if (self._overview is not None or self.isVisible() or self.settings_dialog.isVisible()
                 or (self.scope_dialog is not None and self.scope_dialog.isVisible())
                 or (self.review_dialog is not None and self.review_dialog.isVisible())
-                or (self.batch_dialog is not None and self.batch_dialog.isVisible())
                 or (self.scene_export_dialog is not None and self.scene_export_dialog.isVisible())
                 or (self.diagram_export_dialog is not None and self.diagram_export_dialog.isVisible())):
             self.refresh_theme()
@@ -1386,8 +1351,6 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.summary.set_theme(theme)
         self.interaction_map.set_theme(theme)
         self.ligand_diagram.set_theme(theme)
-        if self.batch_dialog is not None:
-            self.batch_dialog.set_theme(theme)
         if self.scene_export_dialog is not None and hasattr(self.scene_export_dialog, "set_theme"):
             self.scene_export_dialog.set_theme(theme)
         if self.diagram_export_dialog is not None:
@@ -1672,7 +1635,6 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.target_editor.setEnabled(not busy)
         self.advanced.setEnabled(not busy)
         self.change_targets.setEnabled(not busy)
-        self.batch_action.setEnabled(not busy)
         self._sync_extended_actions()
         self.clean.setEnabled(self.result is not None and not busy)
         self.run_button.setText("分析中…" if busy else ("重新分析" if self.result is not None else "分析"))
@@ -1708,8 +1670,6 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
                 self.diagram_export_dialog.close()
             except RuntimeError:
                 pass
-        if self.batch_dialog is not None:
-            self.batch_dialog.cancel_and_release()
         # A host may delete the dock without sending Close. Restore only
         # the temporary focus lease here; no calls on destroyed Qt controls.
         origin, self._overview = self._overview, None

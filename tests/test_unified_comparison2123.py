@@ -113,6 +113,8 @@ class UnifiedMenuTests(unittest.TestCase):
         if self.native():
             return
         owner = self.owner
+        self.assertNotIn('批量分析与配体对比…', [a.text() for a in owner.options_menu.actions()])
+        self.assertFalse(hasattr(owner, 'open_batch_comparison'))
         actions = [action for action in owner.analysis_tools_menu.actions() if not action.isSeparator()]
         self.assertEqual([a.text() for a in actions],
                          ['配体接触对比…', '多构象接触统计…', '界面埋藏面积…'])

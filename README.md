@@ -2,12 +2,12 @@
 
 在 PyMOL 中分析蛋白–小分子、多肽或蛋白之间的相互作用，结合二维化学结构与三维定位查看接触细节。
 
-**v2.14.1** · [下载安装包](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.14.1.zip) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
+**v2.15.2** · [下载安装包](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.15.2.zip) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
 
 ## 界面预览
 
 <p align="center">
-  <a href="docs/images/ensemble-report-2.14.1.png"><img src="docs/images/ensemble-report-2.14.1.png" alt="v2.14.1 多构象汇报画板：主题统一、接触数量变化、出现率排行和接触分布" width="820"></a>
+  <a href="docs/images/ensemble-report-2.15.2.png"><img src="docs/images/ensemble-report-2.15.2.png" alt="v2.15.2 多构象汇报画板：接触数量变化、出现率排行和接触分布" width="820"></a>
 </p>
 
 选择受体 A 和配体／第二蛋白 B，即可分析氢键、疏水接触、盐桥、π–π 堆积、阳离子–π 和水桥。支持同链区域自动排除、接触筛选、单条详情与三维定位。
@@ -51,7 +51,7 @@
 
 ## 安装
 
-1. 下载 [interaction_inspector-2.14.1.zip](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.14.1.zip)，无需解压。
+1. 下载 [interaction_inspector-2.15.2.zip](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.15.2.zip)，无需解压。
 2. 在 PyMOL 中选择 `Plugin → Plugin Manager → Install New Plugin`，安装该 ZIP。
 3. 重启 PyMOL，从插件菜单打开 **Interaction Inspector（相互作用分析）**。
 
