@@ -63,6 +63,27 @@ def peptide_candidate(structure, side="B"):
 
 
 class PeptideModelTests(unittest.TestCase):
+    def test_metadata_candidates_keep_identity_and_build_detached_chemistry(self):
+        structure, rows = fixture()
+        for atom in structure['atoms']:
+            atom['extra'] = {'values': [1, 2]}
+        before = deepcopy((structure, rows))
+        full = peptide_candidates(structure)
+        metadata = peptide_candidates(structure, include_atoms=False)
+        self.assertEqual(metadata, [{k: v for k, v in candidate.items() if k != 'atoms'}
+                                    for candidate in full])
+        for candidate, light in zip(full, metadata):
+            expected = build_peptide_model(structure, rows, candidate)
+            actual = build_peptide_model(structure, rows, light)
+            expected['candidate'].pop('atoms')
+            self.assertEqual(actual, expected)
+            fragment = next(iter(actual['fragments'].values()))
+            fragment['atoms'][0]['coord'][0] += 100
+            fragment['atoms'][0]['extra']['values'].append(3)
+            self.assertEqual((structure, rows), before)
+        metadata[0]['residue_keys'].clear()
+        self.assertEqual((structure, rows), before)
+
     def test_candidates_keep_target_and_complete_residue_identity(self):
         structure, _rows = fixture()
         # Only endpoint O atoms selected: full residue chemistry remains.

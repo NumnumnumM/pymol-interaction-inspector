@@ -195,11 +195,14 @@ class CompactCards(QtWidgets.QWidget):
         self.on_type(kind, visible)
 
     def _mark_excluded(self, kind, visible):
+        excluded = not visible
         for button in (self.filters[kind], self.menu_filters[kind]):
+            if button.property("excluded") == excluded and button.font().strikeOut() == excluded:
+                continue
             button.ensurePolished()
-            button.setProperty("excluded", not visible)
+            button.setProperty("excluded", excluded)
             font = button.font()
-            font.setStrikeOut(not visible)
+            font.setStrikeOut(excluded)
             button.setFont(font)
             button.style().unpolish(button)
             button.style().polish(button)

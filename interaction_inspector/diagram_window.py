@@ -12,6 +12,63 @@ from .diagram_edit_controls import DiagramEditControls
 _QT = QtCore.Qt
 
 
+class DiagramProgress(QtWidgets.QWidget):
+    """View-only activity and real layout stages, shared by both diagram views."""
+    def __init__(self, owner, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+        self.setObjectName('iiDiagramProgress')
+        self.setAttribute(_QT.WA_StyledBackground, True)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 3, 0, 5)
+        layout.setSpacing(4)
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(8)
+        self.stage_label = QtWidgets.QLabel()
+        self.stage_label.setTextFormat(_QT.PlainText)
+        self.stage_label.setWordWrap(True)
+        self.stage_label.setObjectName('iiDiagramProgressStage')
+        row.addWidget(self.stage_label, 1)
+        self.elapsed_label = QtWidgets.QLabel()
+        self.elapsed_label.setTextFormat(_QT.PlainText)
+        self.elapsed_label.setObjectName('iiDiagramProgressElapsed')
+        self.cancel_button = ActionButton('取消')
+        self.cancel_button.setAccessibleName('取消生成配体图')
+        self.cancel_button.clicked.connect(owner.cancel_layout)
+        row.addWidget(self.elapsed_label)
+        row.addWidget(self.cancel_button)
+        layout.addLayout(row)
+        self.bar = QtWidgets.QProgressBar()
+        self.bar.setAccessibleName('配体图生成进度')
+        self.bar.setAccessibleDescription('动画表示正在生成，阶段与耗时显示在上方。')
+        self.bar.setRange(0, 0)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(4)
+        layout.addWidget(self.bar)
+        owner.progress_changed.connect(self.sync)
+        self.sync()
+
+    def apply_theme(self, theme):
+        values = theme.values
+        for widget in (self,self.stage_label,self.elapsed_label,self.bar,self.cancel_button):
+            widget.setPalette(theme.palette(widget.palette()))
+        self.setStyleSheet('''
+          QWidget#iiDiagramProgress {background:%(base)s; border:0;}
+          QLabel#iiDiagramProgressStage {color:%(text)s; background:transparent; font-size:12px;}
+          QLabel#iiDiagramProgressElapsed {color:%(muted)s; background:transparent; font-size:12px;}
+          QProgressBar {border:0; border-radius:0; background:%(border)s;}
+          QProgressBar::chunk {background:%(accent)s; border:0; border-radius:0;}
+          QPushButton {background:transparent; color:%(muted)s; border:0; padding:2px 6px; min-height:20px; font-size:12px;}
+          QPushButton:hover {background:%(hover)s; color:%(text)s;}
+        ''' % values)
+
+    def sync(self):
+        state = self.owner.layout_progress_state()
+        self.stage_label.setText('正在生成配体图 · '+state['stage'])
+        self.elapsed_label.setText('已用 {:.1f} 秒'.format(state['elapsed']))
+        self.setVisible(state['active'])
+
+
 def draw_edit_canvas(view,painter,exposed,owner):
     """View-only paper boundary: never becomes part of scene/export geometry."""
     if (not getattr(owner,'_editing_enabled',False) or not owner.has_diagram()
@@ -271,6 +328,8 @@ class DiagramWindow(QtWidgets.QDialog):
         layout.addLayout(controls)
         self.edit_controls=DiagramEditControls(owner,self)
         layout.addWidget(self.edit_controls)
+        self.progress_widget = DiagramProgress(owner,self)
+        layout.addWidget(self.progress_widget)
         layout.addWidget(self.diagram_view, 1)
         self.hint = QtWidgets.QLabel("滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回")
         self.hint.setObjectName("iiDiagramHint")
@@ -279,7 +338,15 @@ class DiagramWindow(QtWidgets.QDialog):
         self.diagram_view.scale_changed.connect(self._show_scale)
         self.fullscreen_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("F11"), self)
         self.fullscreen_shortcut.activated.connect(self.toggle_fullscreen)
+        owner.progress_changed.connect(self._sync_progress)
         self.apply_theme()
+
+    def _sync_progress(self):
+        self.context_label.setText(self.owner.count_label.text())
+        state = self.owner.layout_progress_state()
+        self.export_button.setEnabled(self.owner.export_action.isEnabled() and not state['active'])
+        if state['status'] in ('cancelled','failed'):
+            self.hint.setText(self.owner.hint.text())
 
     def _show_scale(self, scale):
         percent = round(scale*100)
@@ -312,6 +379,7 @@ class DiagramWindow(QtWidgets.QDialog):
           QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
         """ % theme.values)
         self.overview_button.apply_theme(theme)
+        self.progress_widget.apply_theme(theme)
         self.edit_controls.sync()
         # Native scroll-area containers may keep the Windows light palette
         # despite the dialog's QSS; style these local surfaces explicitly.
@@ -351,7 +419,8 @@ class DiagramWindow(QtWidgets.QDialog):
         self.overview_button.setVisible(detail)
         self.overview_button.setEnabled(detail)
         self.back_shortcut.setEnabled(detail)
-        self.hint.setText('编辑布局 · 在边框内自由移动残基，重叠仅提示；Esc 取消当前拖动。'
+        self.hint.setText(self.owner.hint.text() if self.owner.layout_progress_state()['status'] in ('cancelled','failed') else
+                          '编辑布局 · 在边框内自由移动残基，重叠仅提示；Esc 取消当前拖动。'
                           if self.owner._editing_enabled and not detail else
                           '滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回')
         self.edit_controls.sync()

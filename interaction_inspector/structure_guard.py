@@ -10,6 +10,7 @@ from contextlib import contextmanager
 import hashlib
 from itertools import count
 import json
+from operator import itemgetter
 import threading
 
 from pymol import cmd
@@ -68,15 +69,26 @@ def _fingerprint(structure):
     # Sorting removes API iteration-order differences without rounding away an
     # actual coordinate or charge change. Label/representation settings are
     # deliberately absent from these detached atom dictionaries.
-    normalized_bonds = sorted((min(first, second), max(first, second), order)
+    normalized_bonds = sorted((second if second < first else first,
+                               second if second > first else first, order)
                               for first, second, order in bonds)
     matrices = [(obj, state, tuple(cmd.get_object_matrix(obj, state=state) or ()))
                 for obj, state in sorted(object_states.items())]
-    fields = sorted({field for atom in atoms for field in atom})
-    ordered_atoms = sorted(atoms, key=lambda atom: atom["id"])
+    fields = sorted(set().union(*atoms))
+    ordered_atoms = sorted(atoms, key=itemgetter("id"))
+    # Native snapshots have the same exact-dict schema on every atom. The
+    # union plus equal lengths proves all fields are present, so extracting
+    # them in C preserves the original JSON arrays without per-field get().
+    # Foreign/heterogeneous mappings keep their get()/missing-field behavior.
+    if len(fields) > 1 and all(type(atom) is dict and len(atom) == len(fields)
+                               for atom in ordered_atoms):
+        values = itemgetter(*fields)
+        atom_rows = [values(atom) for atom in ordered_atoms]
+    else:
+        atom_rows = [[atom.get(field) for field in fields] for atom in ordered_atoms]
     payload = {
         "atom_fields": fields,
-        "atoms": [[atom.get(field) for field in fields] for atom in ordered_atoms],
+        "atoms": atom_rows,
         "bonds": normalized_bonds,
         "a": sorted(ids_a), "b": sorted(ids_b),
         "object_states": sorted(object_states.items()),

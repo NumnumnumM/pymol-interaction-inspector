@@ -9,11 +9,12 @@ import math
 
 from .diagram_routes import (pair_metrics, route_metrics, _self_crossings,
                              visual_route_cost, path_bends, simplify_contact_routes)
-from .diagram_routes import CROSSING_COST
+from .diagram_routes import CROSSING_COST, _layout_checkpoint
 
 
 def port_objective(paths):
     """Real chemical attachment ports, scored by intersections then length."""
+    _layout_checkpoint()
     crossings = sum(pair_metrics(a, b)[0]
                     for i, a in enumerate(paths) for b in paths[i+1:])
     return crossings, sum(math.dist(a, b) for a, b in paths)
@@ -41,6 +42,7 @@ def search_assignments(initial, neighbours, score, limit=80, rounds=2, keep=4):
     for _ in range(rounds):
         previous = current
         for candidate in neighbours(current):
+            _layout_checkpoint()
             if candidate not in values:
                 if len(values) >= limit:
                     break
@@ -380,6 +382,7 @@ def choose_routed_assignment(initial, candidates, build, max_extra=3):
     attempts = 1
     tried = {initial}
     for candidate in candidates:
+        _layout_checkpoint()
         if candidate == initial:
             continue
         if evaluated >= max_extra+1:

@@ -92,6 +92,9 @@ class PairTree(QtWidgets.QTreeWidget):
         self._disclosure_child = None
         self._mouse_down = False
         self._theme = None
+        self._swatch_color = None
+        self._kind_swatch = None
+        self._kind_foreground = None
         self._layout_width = None
         self._longest_value = ""
         self.currentItemChanged.connect(self._current_changed)
@@ -124,16 +127,22 @@ class PairTree(QtWidgets.QTreeWidget):
     def _color(self, item):
         kind = item.data(1, _ROLE)
         if kind and self._theme:
-            item.setForeground(1, QtGui.QBrush(QtGui.QColor(self._theme.values["muted"])))
-            swatch = QtGui.QPixmap(7, 7)
-            swatch.fill(QtCore.Qt.transparent)
-            painter = QtGui.QPainter(swatch)
-            painter.setRenderHint(QtGui.QPainter.Antialiasing)
-            painter.setPen(QtCore.Qt.NoPen)
-            painter.setBrush(QtGui.QColor(self._theme.values["muted"]))
-            painter.drawEllipse(QtCore.QRectF(1, 1, 5, 5))
-            painter.end()
-            item.setIcon(1, QtGui.QIcon(swatch))
+            color = self._theme.values["muted"]
+            if self._swatch_color != color:
+                foreground = QtGui.QBrush(QtGui.QColor(color))
+                swatch = QtGui.QPixmap(7, 7)
+                swatch.fill(QtCore.Qt.transparent)
+                painter = QtGui.QPainter(swatch)
+                painter.setRenderHint(QtGui.QPainter.Antialiasing)
+                painter.setPen(QtCore.Qt.NoPen)
+                painter.setBrush(foreground)
+                painter.drawEllipse(QtCore.QRectF(1, 1, 5, 5))
+                painter.end()
+                self._swatch_color = color
+                self._kind_swatch = QtGui.QIcon(swatch)
+                self._kind_foreground = foreground
+            item.setForeground(1, self._kind_foreground)
+            item.setIcon(1, self._kind_swatch)
 
     def _target(self, item):
         if item is None:

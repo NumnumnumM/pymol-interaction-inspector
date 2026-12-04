@@ -7,12 +7,13 @@ All coordinates in a returned plan are drawing pixels; text points are baselines
 """
 
 from collections import defaultdict
+from functools import lru_cache
 import bisect
 import heapq
 import math
 import re
 
-from .diagram_routes import optimize_contact_routes, pair_metrics, obstacle_counts
+from .diagram_routes import optimize_contact_routes, pair_metrics, obstacle_counts, _layout_checkpoint
 from .diagram_regions import REGION_PREFIXES
 from .diagram_titles import place_outward_titles, OutwardTitleSpaceError
 from .diagram_placement import (port_objective, swapped_orders, search_assignments,
@@ -198,6 +199,7 @@ def _route(start, end, avoid, width, height):
                     points.append(p)
         distances, previous, done, queue = {0: 0.}, {}, set(), [(0., 0)]
         while queue:
+            _layout_checkpoint()
             distance, current = heapq.heappop(queue)
             if current in done:
                 continue
@@ -425,6 +427,31 @@ def _open_short_contact_gaps(nodes, pairs, core, width, height):
     return len(changed)
 
 
+def _make_ellipse_arcs(rx, ry):
+    arcs, lengths, previous = [0.], [0.], (0., -ry)
+    for i in range(1, 1441):
+        a = i*math.tau/1440
+        point = (rx*math.sin(a), -ry*math.cos(a))
+        arcs.append(a)
+        lengths.append(lengths[-1]+math.dist(point, previous))
+        previous = point
+    return tuple(arcs), tuple(lengths)
+
+
+@lru_cache(maxsize=16, typed=True)
+def _cached_ellipse_arcs(rx, ry):
+    # Radii alone determine this table. It contains no source/model data and
+    # every entry is immutable; callers cannot modify a later layout's curve.
+    return _make_ellipse_arcs(rx, ry)
+
+
+def _ellipse_arcs(rx, ry):
+    if (type(rx) is float and type(ry) is float and rx > 0. and ry > 0.
+            and math.isfinite(rx) and math.isfinite(ry)):
+        return _cached_ellipse_arcs(rx, ry)
+    return _make_ellipse_arcs(rx, ry)
+
+
 def _peptide_geometry(model, width, height, placement=None):
     fragments, rows = model["fragments"], model["rows"]
     by_site = defaultdict(list)
@@ -454,13 +481,7 @@ def _peptide_geometry(model, width, height, placement=None):
     inner_width = 128. if width >= 900 else 120. if width >= 740 else 112.
     outer_rx, outer_ry = width/2-outer_width/2-12, height/2-80
     inner_rx, inner_ry = width*.25, height*(.254 if narrow else .28)
-    arcs, lengths, previous = [0.], [0.], (0., -outer_ry)
-    for i in range(1, 1441):
-        a = i*math.tau/1440
-        point = (outer_rx*math.sin(a), -outer_ry*math.cos(a))
-        arcs.append(a)
-        lengths.append(lengths[-1]+math.dist(point, previous))
-        previous = point
+    arcs, lengths = _ellipse_arcs(outer_rx, outer_ry)
     def angle_at(fraction):
         target = (fraction % 1)*lengths[-1]
         hi = min(len(lengths)-1, max(1, bisect.bisect_left(lengths, target)))
@@ -517,6 +538,14 @@ def _peptide_orders(model):
 
 def _peptide_assignments(model, width, height):
     initial = _peptide_orders(model)
+    scores = {}
+
+    @lru_cache(maxsize=8192)
+    def crossings(first, second):
+        # Assignment trials leave many chemical port pairs unchanged. Keep
+        # their ordered exact-float geometry only for this one model/search.
+        return pair_metrics(first, second)[0]
+
     def neighbours(state):
         sites, target_items = state
         # Interleave site and receptor exchanges, rather than spending the
@@ -540,11 +569,24 @@ def _peptide_assignments(model, width, height):
                     yield sites, tuple(trial)
             active = remaining
     def score(state):
+        _layout_checkpoint()
+        if state in scores:
+            return scores[state]
         _nodes, ligands, receptors, *_ = _peptide_geometry(model, width, height, state)
         paths = [_endpoints(row, ligands[row["ligandFragment"]],
                             receptors[(row["ligandFragment"], row["receptorFragment"])])
                  for row in model["rows"]]
-        return port_objective(paths)
+        native_paths = all(type(path) is tuple and len(path) == 2 and
+                           all(type(point) is tuple and len(point) == 2 and
+                               all(type(v) is float and math.isfinite(v) for v in point)
+                               for point in path) for path in paths)
+        if native_paths:
+            value = (sum(crossings(a, b) for i, a in enumerate(paths) for b in paths[i+1:]),
+                     sum(math.dist(a, b) for a, b in paths))
+            scores[state] = value
+        else:
+            value = port_objective(paths)
+        return value
     # Several independent receptor fans can each require an exchange. A
     # global one-swap shortlist cannot reach that combined assignment, so
     # establish a coordinate-descent seed before the broader site search.
@@ -787,6 +829,7 @@ def layout_peptide(model, width=1000, detail_index=None):
     inner_count = len({row["ligandFragment"] for row in rows})
     last = None
     for attempt in range(7):
+        _layout_checkpoint()
         if height+attempt*160. > 24000:
             raise ValueError("完整接触图超过画布上限；请增大图宽或缩小目标范围，未省略任何接触。")
         try:

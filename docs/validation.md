@@ -1,6 +1,6 @@
 # 验证说明
 
-当前版本的测试范围和发行包校验记录见 [v2.15.2 验证](validation-2.15.2.md) 与 [发行校验](release-2.15.2.json)。
+当前版本的测试范围和发行包校验记录见 [v2.16.2 验证](validation-2.16.2.md) 与 [发行校验](release-2.16.2.json)。
 
 在仓库根目录运行 `python -m unittest discover -s tests`。普通 Python 可运行纯 Python 回归；需要 PyMOL／Qt 的测试会明确跳过。使用 PyMOL 自带的 Python 可运行原生界面和三维导出回归。
 

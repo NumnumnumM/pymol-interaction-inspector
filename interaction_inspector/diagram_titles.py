@@ -9,6 +9,8 @@ The default remains outward for callers that do not supply a facing policy.
 
 import math
 
+from .diagram_routes import _layout_checkpoint
+
 
 class OutwardTitleSpaceError(ValueError):
     pass
@@ -265,6 +267,7 @@ def _clear_candidates(node, all_nodes, core, center, width, height, extended=Fal
         options = candidate_cache[cache_key]
     clear = []
     for candidate in options:
+        _layout_checkpoint()
         box = candidate[1]
         gap_key = ("gap", tuple(node["bounds"]), box)
         if candidate_cache is None:
@@ -353,6 +356,7 @@ def _pack(candidates):
     budget = [1600]
 
     def visit(pending, chosen):
+        _layout_checkpoint()
         budget[0] -= 1
         if budget[0] < 0:
             return None
@@ -386,6 +390,7 @@ def _try_conflict_move(nodes, candidates, core, center, width, height, move,
     # This is only a fallback after caption-only packing fails.  Small moves
     # of the most constrained bodies are tried first, with a strict work cap.
     for _distance, i, dx, dy in trials[:96]:
+        _layout_checkpoint()
         node = nodes[i]
         point = node["center"][0]+dx, node["center"][1]+dy
         if math.dist(point, origins[i]) > 64.+1.e-6:

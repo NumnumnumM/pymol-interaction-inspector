@@ -55,13 +55,17 @@ def _group_residues(atoms):
     return dict(grouped)
 
 
-def peptide_candidates(structure):
+def peptide_candidates(structure, *, include_atoms=True):
     """Selected multi-residue protein chains, complete within the snapshot.
 
     Target B candidates precede target A candidates. Identity includes object,
     segment, chain and target side: chains called ``A`` in distinct complexes
     cannot accidentally share a contour. Unselected context residues are not
     added to a partially selected target.
+
+    The selector only needs chain identity and residue order. It can omit atom
+    copies until a drawing is requested; model construction reads chemistry
+    from its independently detached structure, never from candidate atoms.
     """
     if not isinstance(structure, dict):
         return []
@@ -83,11 +87,13 @@ def peptide_candidates(structure):
             segment = " · 片段 " + segi if segi and segi != chain else ""
             label = "{} · {}链{} · {} 残基 · 目标 {}".format(
                 obj, (chain + " ") if chain else "未命名", segment, len(keys), side)
-            result.append({"key": "peptide:{}:{}".format(side, repr(identity)),
-                           "label": label, "kind": "peptide", "side": side,
-                           "object": obj, "segi": segi, "chain": chain,
-                           "residue_keys": keys,
-                           "atoms": [deepcopy(a) for key in keys for a in grouped[key]]})
+            candidate = {"key": "peptide:{}:{}".format(side, repr(identity)),
+                         "label": label, "kind": "peptide", "side": side,
+                         "object": obj, "segi": segi, "chain": chain,
+                         "residue_keys": keys}
+            if include_atoms:
+                candidate["atoms"] = [deepcopy(a) for key in keys for a in grouped[key]]
+            result.append(candidate)
     return result
 
 
@@ -266,7 +272,10 @@ def build_peptide_model(structure, rows, candidate, visible_indices=None):
     """
     if not isinstance(structure, dict) or candidate.get("side") not in ("A", "B"):
         raise ValueError("多肽结构快照或目标身份无效。")
-    source = [deepcopy(a) for a in _atoms(structure) if _heavy(a)]
+    # Only the ID is normalized in this temporary index. Retained fragments
+    # and external atom references are detached below; copying every nested
+    # coordinate in the unretained protein context would do that work twice.
+    source = [dict(a) for a in _atoms(structure) if _heavy(a)]
     for atom in source:
         atom["id"] = str(atom["id"])
     by_id = {a["id"]: a for a in source}

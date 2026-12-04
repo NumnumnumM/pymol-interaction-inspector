@@ -11,6 +11,7 @@ from html import escape
 from importlib import import_module
 import math
 from pathlib import Path
+from time import monotonic
 
 from pymol.Qt import QtCore, QtGui, QtWidgets
 
@@ -25,9 +26,10 @@ from .small_molecule import build_small_molecule_model, layout_small_molecule
 from .diagram_regions import annotate_region_model, annotate_region_plan
 from .theme import _legible
 from .controls import TargetComboBox, DiagramBackButton, ActionButton
-from .diagram_window import DiagramWindow, EditDragViewMixin
-from .diagram_edit import DiagramEditor, FragmentDragPreview, bind_occurrences, visible_plan
-from .diagram_job import LayoutJob
+from .diagram_window import DiagramWindow, DiagramProgress, EditDragViewMixin
+from .diagram_edit import (DiagramEditor, FragmentDragPreview, bind_occurrences,
+                          visible_plan, layout_snapshot)
+from .diagram_job import LayoutJob, report_layout_stage
 from .diagram_edit_controls import DiagramEditControls
 
 
@@ -313,6 +315,7 @@ class LigandDiagram(QtWidgets.QWidget):
     layout_finished = QtCore.Signal()
     drag_finished = QtCore.Signal()
     export_requested = QtCore.Signal()
+    progress_changed = QtCore.Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -354,7 +357,15 @@ class LigandDiagram(QtWidgets.QWidget):
         self._layout_job_key = None
         self._layout_deferred = False
         self._layout_pending = False
-        self._layout_job = LayoutJob(self)
+        self._progress_started = None
+        self._progress_stage = ''
+        self._progress_status = 'idle'
+        self._progress_elapsed = 0.
+        self._progress_key = None
+        self._progress_timer = QtCore.QTimer(self)
+        self._progress_timer.setInterval(500)
+        self._progress_timer.timeout.connect(self.progress_changed.emit)
+        self._layout_job = LayoutJob(self,defer_start=True)
         self._arrange_job = LayoutJob(self)
         self._arrange_job_key = None
         self._arrange_job.finished.connect(self._arrange_ready)
@@ -362,6 +373,7 @@ class LigandDiagram(QtWidgets.QWidget):
         self._layout_job.finished.connect(self._layout_ready)
         self._layout_job.failed.connect(self._layout_failed)
         self._layout_job.busy_changed.connect(self._layout_busy_changed)
+        self._layout_job.progress.connect(self._layout_progress)
         self._selected_pair = self._selected_index = None
         self._selected_members, self._as_pair = [], False
         self.pair_indices, self.pair_edges, self.node_items, self.atom_items = {}, {}, {}, {}
@@ -455,6 +467,8 @@ class LigandDiagram(QtWidgets.QWidget):
         self.count_label = QtWidgets.QLabel("尚无配体结构")
         self.count_label.setWordWrap(True)
         layout.addWidget(self.count_label)
+        self.progress_widget = DiagramProgress(self,self)
+        layout.addWidget(self.progress_widget)
         self.scene = QtWidgets.QGraphicsScene(self)
         self.view = _DiagramView(self)
         self.view.setMinimumHeight(112)
@@ -471,6 +485,47 @@ class LigandDiagram(QtWidgets.QWidget):
         self.disclaimer.setWordWrap(True)
         layout.addWidget(self.disclaimer)
         self.setMinimumWidth(0)
+
+    def layout_progress_state(self):
+        elapsed = (monotonic()-self._progress_started if self._progress_started is not None
+                   else self._progress_elapsed)
+        return dict(active=self._progress_started is not None,stage=self._progress_stage,
+                    elapsed=max(0.,elapsed),status=self._progress_status)
+
+    def _begin_layout_progress(self,key):
+        if self._peptide_plan is None:
+            # Initial/failed empty-state text is not evidence about this new
+            # job. Keep the loading canvas neutral while the stage bar runs.
+            self._clear_drawing()
+            self.scene.setSceneRect(0,0,1000,600)
+        self._progress_key = key
+        self._progress_started = monotonic()
+        self._progress_stage = '准备生成任务'
+        self._progress_status = 'running'
+        self._progress_elapsed = 0.
+        self.export_action.setEnabled(False)
+        self._progress_timer.start()
+        self.progress_changed.emit()
+
+    def _set_layout_stage(self,stage):
+        if self._progress_started is not None:
+            self._progress_stage = str(stage)
+            self.progress_changed.emit()
+
+    def _end_layout_progress(self,status='idle'):
+        if self._progress_started is None and self._progress_status == status:
+            return
+        if self._progress_started is not None:
+            self._progress_elapsed = max(0.,monotonic()-self._progress_started)
+        self._progress_started = None
+        self._progress_key = None
+        self._progress_status = status
+        self._progress_timer.stop()
+        self.progress_changed.emit()
+
+    def _layout_progress(self,key,stage):
+        if key == self._layout_job_key and key == self._progress_key:
+            self._set_layout_stage(stage)
 
     def kind_color(self, kind):
         color = QtGui.QColor.fromRgbF(*COLORS.get(kind, (.5, .5, .5)))
@@ -492,6 +547,7 @@ class LigandDiagram(QtWidgets.QWidget):
           QWidget#iiLigandDiagram QGraphicsView {background:%(base)s; border:0;}
         """ % theme.values)
         self.overview_button.apply_theme(theme)
+        self.progress_widget.apply_theme(theme)
         self.layout_menu.setPalette(theme.palette(self.layout_menu.palette()))
         self.layout_menu.setAttribute(_QT.WA_TranslucentBackground,False)
         self.layout_menu.setAutoFillBackground(True)
@@ -536,7 +592,7 @@ class LigandDiagram(QtWidgets.QWidget):
                 region = single_region_candidate(self._structure)
                 if region:
                     self._candidates.insert(0, region)
-            self._candidates.extend(peptide_candidates(self._structure) if self._structure else [])
+            self._candidates.extend(peptide_candidates(self._structure, include_atoms=False) if self._structure else [])
             self._layout_cache.clear()
             self._peptide_models.clear()
             self._peptide_layouts.clear()
@@ -628,13 +684,13 @@ class LigandDiagram(QtWidgets.QWidget):
         self.fragment_groups = {}
         self._peptide_plan = self._small_molecule_plan = None
 
-    def _empty(self, message):
+    def _empty(self, message, *, keep_window=False):
         self._clear_drawing()
         self._sync_navigation()
         self.count_label.setText("尚无配体结构")
         self.legend.clear()
         self.hint.clear()
-        if self._expanded_dialog is not None:
+        if self._expanded_dialog is not None and not keep_window:
             self._expanded_dialog.close()
         font = QtGui.QFont(self.font())
         font.setPixelSize(13)
@@ -730,28 +786,60 @@ class LigandDiagram(QtWidgets.QWidget):
             self._layout_job_key = None
             self._finish_plan(self._peptide_models[cache_key],self._peptide_layouts[plan_key],cache_key,center)
             return
-        structure,rows,candidate_copy,roles = deepcopy((self._structure,self.result.get("interactions",[]),
-            candidate,self.result.get("chemical_structure") or self._structure))
+        asynchronous = self._async_layout and self._peptide_detail_index is None
+        if asynchronous and job_key == self._layout_job_key:
+            return
+        if asynchronous:
+            self._begin_layout_progress(job_key)
+        try:
+            structure,rows,candidate_copy,roles = layout_snapshot(self._structure,self.result.get("interactions",[]),
+                candidate,self.result.get("chemical_structure") or self._structure)
+        except Exception as error:
+            self.count_label.setText('配体图生成失败')
+            self.hint.setText('生成失败 · '+str(error))
+            self._end_layout_progress('failed')
+            raise
         peptide,detail = self._peptide_mode,self._peptide_detail_index
+        context = json.dumps([cache_key[0],list(cache_key[1])],ensure_ascii=False,separators=(",",":"))
+        editor_state = deepcopy(self._saved_editor_states.get(context))
+        prepare_editor = detail is None and context not in self._editors
+        visible_indices,stable = tuple(self.visible_indices),self._stable_layout
         def compute():
+            report_layout_stage('准备化学结构')
             build = build_peptide_model if peptide else build_small_molecule_model
             model = annotate_region_model(build(structure,rows,candidate_copy,visible_indices=indices),roles)
+            report_layout_stage('优化残基与连线布局')
             layout = layout_peptide if peptide else layout_small_molecule
-            return model,bind_occurrences(annotate_region_plan(layout(model,width=1000,detail_index=detail),model))
-        if self._async_layout and detail is None:
+            plan = bind_occurrences(annotate_region_plan(layout(model,width=1000,detail_index=detail),model))
+            report_layout_stage('准备图形')
+            prepared = None
+            if prepare_editor:
+                warning = ''
+                try:
+                    editor = DiagramEditor(plan,editor_state)
+                except ValueError:
+                    editor = DiagramEditor(plan)
+                    warning = "已保存的排布不再适合当前结构，已恢复自动排布。"
+                prepared = dict(context=context,state=editor_state,editor=editor,
+                    indices=visible_indices,stable=stable,warning=warning,
+                    display=visible_plan(editor.plan,visible_indices,stable))
+            return model,plan,prepared
+        if asynchronous:
             if job_key != self._layout_job_key:
                 self._layout_job_key=job_key
                 self._layout_job.request(job_key,compute)
             self._set_scene_interactive(False)
-            self.count_label.setText("正在后台排布 · 保留上一张图")
+            self.count_label.setText("正在更新配体图 · 保留上一张图" if self._peptide_plan else "正在生成配体图")
             self.hint.setText("排布完成后自动更新；可在“布局”菜单取消。")
+            self._sync_layout_actions()
+            self.progress_changed.emit()
             return
         self._layout_job.cancel()
         self._layout_job_key=None
         try:
-            model,plan=compute()
+            model,plan,prepared=compute()
             self._peptide_models[cache_key],self._peptide_layouts[plan_key]=model,plan
-            self._finish_plan(model,plan,cache_key,center)
+            self._finish_plan(model,plan,cache_key,center,prepared)
         except (ValueError,TypeError,KeyError) as error:
             self._empty("化学结构图无法生成：\n"+str(error))
 
@@ -759,13 +847,26 @@ class LigandDiagram(QtWidgets.QWidget):
         if key != self._layout_job_key or key[0] != id(self.result):
             return
         self._layout_job_key=None
-        model,plan=value
+        model,plan=value[:2]
+        prepared=value[2] if len(value)>2 else None
         plan_key=key[1]; cache_key=plan_key[:2]
         if plan_key[0] != self._ligand_key or plan_key[2] != self._peptide_detail_index:
+            self._end_layout_progress()
             return
         self._peptide_models[cache_key],self._peptide_layouts[plan_key]=model,plan
         center=self.view.mapToScene(self.view.viewport().rect().center())
-        self._finish_plan(model,plan,cache_key,center)
+        self._set_layout_stage('绘制配体图')
+        try:
+            self._finish_plan(model,plan,cache_key,center,prepared)
+        except Exception as error:
+            self._end_layout_progress('failed')
+            self._empty("化学结构图无法绘制：\n"+str(error),keep_window=True)
+            self.count_label.setText('配体图生成失败')
+            self.hint.setText('生成失败 · '+str(error))
+            self._layout_pending = bool(self.result and self._candidates)
+            self._end_layout_progress('failed')
+            self._sync_layout_actions()
+            self._sync_expanded_context()
 
     def _layout_failed(self,key,error):
         if key != self._layout_job_key:
@@ -775,20 +876,32 @@ class LigandDiagram(QtWidgets.QWidget):
             self._set_scene_interactive(True)
             self.hint.setText("排布未完成，保留上一张图："+error)
         else:
-            self._empty("化学结构图无法生成：\n"+error)
+            self._empty("化学结构图无法生成：\n"+error,keep_window=True)
+            self.hint.setText('生成失败 · '+error)
+        self.count_label.setText('配体图生成失败 · 可重新排布')
+        self._layout_pending = bool(self.result and self._candidates)
+        self._end_layout_progress('failed')
+        self._sync_layout_actions()
+        self._sync_expanded_context()
 
     def _layout_busy_changed(self,busy):
         self.cancel_layout_action.setEnabled(bool(busy))
+        if not busy and self._progress_started is not None:
+            self._end_layout_progress()
 
     def cancel_layout(self):
         self.cancel_local_arrangement()
         self._layout_job.cancel()
         self._layout_job_key=None
         self._set_scene_interactive(self._rendered_result is self.result)
-        self.count_label.setText('已取消排布 · 保留上一张图')
-        self.hint.setText("已取消排布；上一张图保留，未修改分析数据。")
+        self._layout_pending = bool(self.result and self._candidates)
+        self.count_label.setText('已取消排布 · 保留上一张图' if self._peptide_plan else '已取消生成配体图')
+        self.hint.setText('可切换回“配体图”重试，或在“布局”菜单选择重新排布；分析数据已保留。')
+        self._end_layout_progress('cancelled')
+        self._sync_layout_actions()
+        self._sync_expanded_context()
 
-    def _finish_plan(self,model,base,cache_key,center):
+    def _finish_plan(self,model,base,cache_key,center,prepared=None):
         self._layout_pending = False
         detail=self._peptide_detail_index is not None
         restore_warning=''
@@ -801,15 +914,28 @@ class LigandDiagram(QtWidgets.QWidget):
             context=json.dumps([cache_key[0],list(cache_key[1])],ensure_ascii=False,separators=(",",":"))
             if context not in self._editors:
                 try:
-                    self._editors[context]=DiagramEditor(base,self._saved_editor_states.get(context))
-                except ValueError:
-                    self._editors[context]=DiagramEditor(base)
-                    restore_warning="已保存的排布不再适合当前结构，已恢复自动排布。"
+                    same_state = bool(prepared is not None and prepared['context']==context
+                                      and prepared['state']==self._saved_editor_states.get(context))
+                except (ValueError,TypeError):
+                    same_state = False
+                if same_state:
+                    self._editors[context]=prepared['editor']
+                    restore_warning=prepared['warning']
+                else:
+                    try:
+                        self._editors[context]=DiagramEditor(base,self._saved_editor_states.get(context))
+                    except ValueError:
+                        self._editors[context]=DiagramEditor(base)
+                        restore_warning="已保存的排布不再适合当前结构，已恢复自动排布。"
             self._editor,self._editor_context=self._editors[context],context
             if len(self._editors)>12:
                 old=next(key for key in self._editors if key!=context)
                 self._saved_editor_states[old]=self._editors.pop(old).snapshot()
-            plan=visible_plan(self._editor.plan,self.visible_indices,self._stable_layout)
+            if (prepared is not None and self._editor is prepared['editor']
+                    and prepared['indices']==tuple(self.visible_indices) and prepared['stable']==self._stable_layout):
+                plan=prepared['display']
+            else:
+                plan=visible_plan(self._editor.plan,self.visible_indices,self._stable_layout)
         else:
             plan=deepcopy(base)
         self._clear_drawing()
@@ -863,6 +989,7 @@ class LigandDiagram(QtWidgets.QWidget):
             state=self._pending_restore_camera
             self._pending_restore_camera=None
             self._restore_camera(state)
+        self._end_layout_progress('complete')
         self.layout_finished.emit()
 
     def _sync_layout_actions(self):
@@ -1384,7 +1511,7 @@ class LigandDiagram(QtWidgets.QWidget):
 
     def enlarge_diagram(self):
         self.ensure_layout()
-        if not self.has_diagram() or not self.theme:
+        if not self.theme or not (self.has_diagram() or self.layout_progress_state()['active']):
             return
         if self._expanded_dialog is None:
             self._expanded_dialog = DiagramWindow(self)

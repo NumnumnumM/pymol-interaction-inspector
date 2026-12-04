@@ -1,0 +1,687 @@
+{
+  "version": "2.16.0",
+  "base_version": "2.15.2",
+  "date": "2026-12-04",
+  "license": "MIT",
+  "repository_url": "https://github.com/NumnumnumM/pymol-interaction-inspector",
+  "sha256": "0422b13ec2814741365ba6d926dd69520e9d4c47549f00ae70b0ff64033205fb",
+  "module_count": 78,
+  "archive_file_count": 79,
+  "changed_modules": [
+    "__init__.py",
+    "bridge.py",
+    "compact_cards.py",
+    "ligand_diagram.py",
+    "pair_tree.py",
+    "peptide_model.py",
+    "small_molecule.py",
+    "structure_guard.py"
+  ],
+  "native_tests": 810,
+  "portable_tests": 374,
+  "portable_skipped": 436,
+  "scientific_engine_and_layout_algorithms_bytes_unchanged": true,
+  "independent_correctness_review_passed": true,
+  "public_fixture_only": true,
+  "performance": {
+    "serial_processes": true,
+    "repeats": 3,
+    "clock": "perf_counter",
+    "timed_measurements_profiled": false,
+    "public_fixtures_only": true,
+    "summary": {
+      "3PTB": {
+        "contacts": 9,
+        "semantic_digest": "44edf2b1665a633659be29cdc068bf6e7d6a7b8954583a677ba14907bbc9510c",
+        "ui_digest": "bf929bdd8dc20d845a27d5b44130b427ed439b9ea97f55123a7282449fdeb193",
+        "all_semantics_and_ui_equal": true,
+        "source_atoms_unchanged": true,
+        "guards_released": true,
+        "measurements": {
+          "click_to_done": {
+            "v2152": {
+              "median_s": 0.32342360005714,
+              "values_s": [
+                0.3173237999435514,
+                0.32595229987055063,
+                0.32342360005714
+              ]
+            },
+            "v2160": {
+              "median_s": 0.2801230000331998,
+              "values_s": [
+                0.2801230000331998,
+                0.2700350000523031,
+                0.3139367001131177
+              ]
+            },
+            "speedup": 1.154577096556899,
+            "reduction_percent": 13.388200495044329
+          },
+          "heartbeat_max": {
+            "v2152": {
+              "median_s": 0.1380125000141561,
+              "values_s": [
+                0.1380125000141561,
+                0.14660019986331463,
+                0.13778330013155937
+              ]
+            },
+            "v2160": {
+              "median_s": 0.10062230005860329,
+              "values_s": [
+                0.09423699998296797,
+                0.10062230005860329,
+                0.12453649984672666
+              ]
+            },
+            "speedup": 1.3715895972739287,
+            "reduction_percent": 27.091893815210696
+          },
+          "rebuild_same_rows": {
+            "v2152": {
+              "median_s": 0.00273800001014024,
+              "values_s": [
+                0.002727349870838225,
+                0.0027683000080287457,
+                0.00273800001014024
+              ]
+            },
+            "v2160": {
+              "median_s": 0.0008672999683767557,
+              "values_s": [
+                0.0008474999340251088,
+                0.0009021000005304813,
+                0.0008672999683767557
+              ]
+            },
+            "speedup": 3.156923913262327,
+            "reduction_percent": 68.32359513642469
+          },
+          "refresh_display": {
+            "v2152": {
+              "median_s": 8.300004992634058e-05,
+              "values_s": [
+                8.420005906373262e-05,
+                8.200015872716904e-05,
+                8.300004992634058e-05
+              ]
+            },
+            "v2160": {
+              "median_s": 8.380005601793528e-05,
+              "values_s": [
+                8.300004992634058e-05,
+                8.380005601793528e-05,
+                8.470006287097931e-05
+              ]
+            },
+            "speedup": 0.9904533943101007,
+            "reduction_percent": -0.9638621811729888
+          },
+          "remember_workspace": {
+            "v2152": {
+              "median_s": 3.400002606213093e-05,
+              "values_s": [
+                3.400002606213093e-05,
+                3.409991040825844e-05,
+                3.390014171600342e-05
+              ]
+            },
+            "v2160": {
+              "median_s": 3.42000275850296e-05,
+              "values_s": [
+                3.360002301633358e-05,
+                3.42000275850296e-05,
+                3.4649972803890705e-05
+              ]
+            },
+            "speedup": 0.9941520069712979,
+            "reduction_percent": -0.5882393223263872
+          },
+          "check_structure": {
+            "v2152": {
+              "median_s": 0.01873780007008463,
+              "values_s": [
+                0.01869940001051873,
+                0.01873780007008463,
+                0.019987249979749322
+              ]
+            },
+            "v2160": {
+              "median_s": 0.016738250036723912,
+              "values_s": [
+                0.016556400107219815,
+                0.017421450116671622,
+                0.016738250036723912
+              ]
+            },
+            "speedup": 1.1194599213761107,
+            "reduction_percent": 10.67121020547685
+          },
+          "search_change": {
+            "v2152": {
+              "median_s": 0.003603599965572357,
+              "values_s": [
+                0.003603599965572357,
+                0.00414229987654835,
+                0.0034062500344589353
+              ]
+            },
+            "v2160": {
+              "median_s": 0.0015139001188799739,
+              "values_s": [
+                0.0016073499573394656,
+                0.0015139001188799739,
+                0.0014370999997481704
+              ]
+            },
+            "speedup": 2.380341952967414,
+            "reduction_percent": 57.989229288952934
+          },
+          "type_toggle": {
+            "v2152": {
+              "median_s": 0.004287349991500378,
+              "values_s": [
+                0.004287349991500378,
+                0.005419100052677095,
+                0.004213550011627376
+              ]
+            },
+            "v2160": {
+              "median_s": 0.002461500116623938,
+              "values_s": [
+                0.0024120000889524817,
+                0.0024883499136194587,
+                0.002461500116623938
+              ]
+            },
+            "speedup": 1.741763066572866,
+            "reduction_percent": 42.58690982765965
+          },
+          "workspace_switch": {
+            "v2152": {
+              "median_s": 0.0812809499911964,
+              "values_s": [
+                0.07846440002322197,
+                0.09128754993434995,
+                0.0812809499911964
+              ]
+            },
+            "v2160": {
+              "median_s": 0.053982999990694225,
+              "values_s": [
+                0.05287799995858222,
+                0.05461054993793368,
+                0.053982999990694225
+              ]
+            },
+            "speedup": 1.5056767872331638,
+            "reduction_percent": 33.584683746263835
+          }
+        }
+      },
+      "4HHB": {
+        "contacts": 32,
+        "semantic_digest": "b2d23971865457842b8940f391011d5e15ba1853a949a94c44a4391de6f455e9",
+        "ui_digest": "612fa7914eb3f1f584f94b849cb4a9c269748138f0eb45349318ec3495071e48",
+        "all_semantics_and_ui_equal": true,
+        "source_atoms_unchanged": true,
+        "guards_released": true,
+        "measurements": {
+          "click_to_done": {
+            "v2152": {
+              "median_s": 0.40630190004594624,
+              "values_s": [
+                0.4018637000117451,
+                0.42337729991413653,
+                0.40630190004594624
+              ]
+            },
+            "v2160": {
+              "median_s": 0.34625790012069046,
+              "values_s": [
+                0.32729790010489523,
+                0.34625790012069046,
+                0.3578351999167353
+              ]
+            },
+            "speedup": 1.173408317627777,
+            "reduction_percent": 14.778173549881446
+          },
+          "heartbeat_max": {
+            "v2152": {
+              "median_s": 0.18689349992200732,
+              "values_s": [
+                0.17940119979903102,
+                0.19555799989029765,
+                0.18689349992200732
+              ]
+            },
+            "v2160": {
+              "median_s": 0.11654979991726577,
+              "values_s": [
+                0.10635649994947016,
+                0.11654979991726577,
+                0.1330411999952048
+              ]
+            },
+            "speedup": 1.6035505857125094,
+            "reduction_percent": 37.638387656123264
+          },
+          "rebuild_same_rows": {
+            "v2152": {
+              "median_s": 0.004980799974873662,
+              "values_s": [
+                0.004766100086271763,
+                0.004980799974873662,
+                0.004986349958926439
+              ]
+            },
+            "v2160": {
+              "median_s": 0.0024800500832498074,
+              "values_s": [
+                0.002508700010366738,
+                0.0024562000762671232,
+                0.0024800500832498074
+              ]
+            },
+            "speedup": 2.0083465283680573,
+            "reduction_percent": 50.20779602150729
+          },
+          "refresh_display": {
+            "v2152": {
+              "median_s": 8.519995026290417e-05,
+              "values_s": [
+                8.430005982518196e-05,
+                8.519995026290417e-05,
+                8.659996092319489e-05
+              ]
+            },
+            "v2160": {
+              "median_s": 8.624990005046129e-05,
+              "values_s": [
+                8.624990005046129e-05,
+                8.805003017187119e-05,
+                8.580007124692202e-05
+              ]
+            },
+            "speedup": 0.9878266550228714,
+            "reduction_percent": -1.2323361508043866
+          },
+          "remember_workspace": {
+            "v2152": {
+              "median_s": 3.6400044336915016e-05,
+              "values_s": [
+                3.579980693757534e-05,
+                3.6400044336915016e-05,
+                3.6400044336915016e-05
+              ]
+            },
+            "v2160": {
+              "median_s": 3.679981455206871e-05,
+              "values_s": [
+                3.679981455206871e-05,
+                3.744999412447214e-05,
+                3.6199926398694515e-05
+              ]
+            },
+            "speedup": 0.989136624191732,
+            "reduction_percent": -1.0982684841080486
+          },
+          "check_structure": {
+            "v2152": {
+              "median_s": 0.026893000002019107,
+              "values_s": [
+                0.023829699959605932,
+                0.026893000002019107,
+                0.028119149967096746
+              ]
+            },
+            "v2160": {
+              "median_s": 0.02628499991260469,
+              "values_s": [
+                0.025803649914450943,
+                0.02628499991260469,
+                0.02934985002502799
+              ]
+            },
+            "speedup": 1.0231310668227493,
+            "reduction_percent": 2.260811695864238
+          },
+          "search_change": {
+            "v2152": {
+              "median_s": 0.006220050039701164,
+              "values_s": [
+                0.006140650017186999,
+                0.007113500032573938,
+                0.006220050039701164
+              ]
+            },
+            "v2160": {
+              "median_s": 0.004055349971167743,
+              "values_s": [
+                0.003745450056158006,
+                0.004055349971167743,
+                0.004240049980580807
+              ]
+            },
+            "speedup": 1.5337887195738356,
+            "reduction_percent": 34.80197192493039
+          },
+          "type_toggle": {
+            "v2152": {
+              "median_s": 0.007890999899245799,
+              "values_s": [
+                0.0077300999546423554,
+                0.007890999899245799,
+                0.007972900057211518
+              ]
+            },
+            "v2160": {
+              "median_s": 0.005676049971953034,
+              "values_s": [
+                0.005676049971953034,
+                0.005539649864658713,
+                0.005767500028014183
+              ]
+            },
+            "speedup": 1.3902273479334144,
+            "reduction_percent": 28.069318914887624
+          },
+          "workspace_switch": {
+            "v2152": {
+              "median_s": 0.15792230004444718,
+              "values_s": [
+                0.15792230004444718,
+                0.14186034991871566,
+                0.16734069993253797
+              ]
+            },
+            "v2160": {
+              "median_s": 0.10778344993013889,
+              "values_s": [
+                0.10944389994256198,
+                0.10198699997272342,
+                0.10778344993013889
+              ]
+            },
+            "speedup": 1.4651813441377723,
+            "reduction_percent": 31.74906273540642
+          }
+        }
+      }
+    }
+  },
+  "diagram_plans": {
+    "3PTB": {
+      "plan_sha256": "6f4bed4282f9d5692cbafec3ff9025abf7ec00381f261683d4868f24e37900ea",
+      "matches_previous": true
+    },
+    "4HHB": {
+      "plan_sha256": "17085d477eaf290e9382758b681d264533509d03a4e160b9a3c07e67824fdf6a",
+      "matches_previous": true
+    }
+  },
+  "selector_component": {
+    "before": {
+      "source": "v2152",
+      "fixture": "4HHB",
+      "samples": [
+        0.03897830005735159,
+        0.03918830002658069,
+        0.03870440018363297,
+        0.03966569993644953,
+        0.03932300000451505,
+        0.038902000058442354,
+        0.03854199987836182
+      ],
+      "median": 0.03897830005735159,
+      "candidate_atom_copies": 2192,
+      "identity_sha256": "43dd188054455f98af62b00f11e7941c14eddd2bc9b45944271b41e7501c0af1"
+    },
+    "after": {
+      "source": "v2160",
+      "fixture": "4HHB",
+      "samples": [
+        0.014270700048655272,
+        0.01503850007429719,
+        0.014347299933433533,
+        0.014131100149825215,
+        0.014321699971333146,
+        0.013968600193038583,
+        0.01449729991145432
+      ],
+      "median": 0.014321699971333146,
+      "candidate_atom_copies": 0,
+      "identity_sha256": "43dd188054455f98af62b00f11e7941c14eddd2bc9b45944271b41e7501c0af1"
+    }
+  },
+  "standard_scale": {
+    "version": "v2160",
+    "scale": "1",
+    "public_fixture": "3PTB",
+    "generated_test_states": 4,
+    "user_trajectory": false,
+    "statistics_sha256": "7e6d12c622394ab46884179e8ad52edbb9d0eb1e745007e4fec93db67387f1e0",
+    "valid_frames": 4,
+    "contact_groups": 8,
+    "analysis_seconds": 0.28258499992080033,
+    "statistics_equal_to_v2134": true,
+    "tabs": [
+      "汇报画板",
+      "接触统计",
+      "残基 × 构象",
+      "构象状态"
+    ],
+    "trajectory_3d_removed": true,
+    "chart_exports": [
+      {
+        "format": "png",
+        "bytes": 251596
+      },
+      {
+        "format": "svg",
+        "bytes": 42968
+      },
+      {
+        "format": "pdf",
+        "bytes": 34050
+      }
+    ],
+    "chart_and_data_preserved": true,
+    "layouts": [
+      {
+        "width": 1240,
+        "height": 860
+      },
+      {
+        "width": 720,
+        "height": 480
+      }
+    ],
+    "menu": {
+      "top_level": [
+        "更改分析目标…",
+        "分析与显示设置…",
+        "项目",
+        "分析工具",
+        "A/B 原子过滤明细…",
+        "放大审阅当前接触…",
+        "结果视图",
+        "结构提示",
+        "清除本次",
+        "清除所有体系记录",
+        "关于 Interaction Inspector…"
+      ],
+      "analysis_tools": [
+        "配体接触对比…",
+        "多构象接触统计…",
+        "界面埋藏面积…"
+      ],
+      "legacy_batch_entry_removed": true,
+      "unified_comparison_preserved": true
+    },
+    "source_and_view_unchanged": true,
+    "source_guards_released": true,
+    "qt_exceptions": []
+  },
+  "high_dpi": {
+    "version": "v2160",
+    "scale": "1.5",
+    "public_fixture": "3PTB",
+    "generated_test_states": 4,
+    "user_trajectory": false,
+    "statistics_sha256": "7e6d12c622394ab46884179e8ad52edbb9d0eb1e745007e4fec93db67387f1e0",
+    "valid_frames": 4,
+    "contact_groups": 8,
+    "analysis_seconds": 0.2901324999984354,
+    "statistics_equal_to_v2134": true,
+    "tabs": [
+      "汇报画板",
+      "接触统计",
+      "残基 × 构象",
+      "构象状态"
+    ],
+    "trajectory_3d_removed": true,
+    "chart_exports": [
+      {
+        "format": "png",
+        "bytes": 251596
+      },
+      {
+        "format": "svg",
+        "bytes": 42968
+      },
+      {
+        "format": "pdf",
+        "bytes": 34050
+      }
+    ],
+    "chart_and_data_preserved": true,
+    "layouts": [
+      {
+        "width": 1240,
+        "height": 860
+      },
+      {
+        "width": 720,
+        "height": 480
+      }
+    ],
+    "menu": {
+      "top_level": [
+        "更改分析目标…",
+        "分析与显示设置…",
+        "项目",
+        "分析工具",
+        "A/B 原子过滤明细…",
+        "放大审阅当前接触…",
+        "结果视图",
+        "结构提示",
+        "清除本次",
+        "清除所有体系记录",
+        "关于 Interaction Inspector…"
+      ],
+      "analysis_tools": [
+        "配体接触对比…",
+        "多构象接触统计…",
+        "界面埋藏面积…"
+      ],
+      "legacy_batch_entry_removed": true,
+      "unified_comparison_preserved": true
+    },
+    "source_and_view_unchanged": true,
+    "source_guards_released": true,
+    "qt_exceptions": []
+  },
+  "local_installation": {
+    "version": "2.16.0",
+    "module_count": 78,
+    "archive_file_count": 79,
+    "sha256": "0422b13ec2814741365ba6d926dd69520e9d4c47549f00ae70b0ff64033205fb",
+    "local_installation_verified": true,
+    "all_modules_imported": true,
+    "trajectory_tab_removed": true,
+    "installed_zip_and_source_bytes_identical": true
+  },
+  "runtime_sha256": {
+    "__init__.py": "7d948f7f34eebfcd056ad1ca43adc9a43c934a3bf9b876a20e568017ff4268fd",
+    "about.py": "8172a791322ff76fe09dbc3206808e0e8f7f4e128e86a26ec3880a9cc9f1ec02",
+    "advanced_tools.py": "decaa3499c2bafc86f0bc5ed809f768ffc8b9e843fac9e69b47ad032a4ebe9d4",
+    "analysis_job.py": "a8b69936fd7c7b733b085e6aa8e7d19d1b85eb12aedca6b38053b4b95b032867",
+    "analysis_report.py": "2659046bb505a5769df550d9cfb685a5cd8a59dfe3d0828981a379f0873e7783",
+    "aromatic.py": "2f5e4059f833c73bb7751a21d12e7ffa89e2f17f2cb483eb21c02f6929c313ee",
+    "bond_geometry.py": "19def0253bb382b8614c50848bc929f4a88f301a83ef86f156806859666d06fe",
+    "bridge.py": "3839ed9db68ec88c861b80b01af6e64254c5f8a06a100c3819102c37dc7acff8",
+    "compact_cards.py": "0e2a3f741b438d16f85edf141e27f255f5581fab52765d5ccb4bc3ee476ed4c6",
+    "comparison.py": "3d196ff447f838712715806eb226850043d6ff55ff76a5300643e8e205e5a5fd",
+    "comparison_details.py": "820b7d67c1cac2105f1167bcb10cefefd3bd733649ba569cb8f00b2ef04f7e3b",
+    "comparison_details_panel.py": "91d16c3ba7db496e093c8d677ea265ee65c795e0c5d98d938c690c643484cb95",
+    "comparison_evidence.py": "da96255b61d43f9056e715af5447dbb4a8e57e3593e8082a03eacee2902a707d",
+    "controls.py": "ca3b5ac1cc9de83f7df0b10506627317224784811653d43c6f3d7d42aa4e992c",
+    "coordinate_block.py": "24b8008e6e8f37cbb77d69b5798c29b18575f9d08a62f05cda029b3f6257ea21",
+    "cross_comparison.py": "916d9aebe124fa82db1df925a54f35c7418506a4edf89c30062a84b6fef73d8a",
+    "cross_comparison_dialog.py": "a6079b478c8c7730444c907f9296017c70bd72d2ca10e0f8b6fab4f1aa4654f2",
+    "diagnostics.py": "c443efe7c70426a84200e2644c45578c156b315f46b3ba4f696a2a6f545e99bb",
+    "diagram_arrange.py": "dcba14dbc43d239e25588a76f3ff3f0467502e568b1a01bf059a44553d1d9489",
+    "diagram_edit.py": "2d6a28249473ef7f93a30af55bd77093b559652236cd4b25c86d0b56090e13ab",
+    "diagram_edit_controls.py": "50a0ec2c9e66f364776cd53f272cb242c99cd1f98b028ab03845779a477ee082",
+    "diagram_export.py": "6aa130447eb3c3506683d74ecb9798914cd9f3e656077e53b2566e1a64625e5c",
+    "diagram_job.py": "dff40fa6879704592347360f2c0a2fe45f61ee2f62ebb16692afb26bccc06265",
+    "diagram_placement.py": "363b2d04d589c17a6c23c8c518f8d5c44aade2f08506b1b19c1fc27ea8ceab3d",
+    "diagram_regions.py": "4745bff2feb9757516a5b01813a60e06260963797db2088e57555ce429c329ab",
+    "diagram_routes.py": "c7287f248a554a0b0429f486c1af8f4d513c91d6dbcf4a462d89ade38ac8422f",
+    "diagram_titles.py": "5c63eaa7cb7ba831594e9ba443fb9e4e6ae91acb643ab5fcffd774a59f95c38a",
+    "diagram_window.py": "e4dcfe7ccceabd99718485b459929bc330d0ec0dd7abbd6a6a3aeddbacce2aeb",
+    "dock.py": "0549d77eddd685931c3f1fd2aec940c47f4e2c20e022f6305987bfb60020fa68",
+    "engine.py": "c0e7170fa38120b7c7b7e14399bb4519c37bac9efdc21d10907aeeaea79458da",
+    "ensemble.py": "243c29e24590016645980b5847211e768aa9c60e79ed15519e681a516fa16abd",
+    "ensemble_chart_data.py": "474cb0906d1cacfba9f142b904c0ac3eb3dd4b3a4f3a8e89d30d8c8d56050b8d",
+    "ensemble_charts.py": "363ac6aa36f9cf3931655a3ce1bb16e17d8a18b780f5a7341479eafc7571ef36",
+    "ensemble_dialog.py": "d0521208ff78c2712b48080fabeb06578d65c5c52640fab56580566f977fb19f",
+    "ensemble_job.py": "2250c29e6083be5f0c21736aac5fe61e7feffcaeb4cfa9433baa15a1058c7f56",
+    "ensemble_tables.py": "6ac62b8dfef1a9ee75be4581255e1fc0367f35690fb28288b99d00175878ae98",
+    "evidence.py": "9c7e00cdbf4a9765e7c6c9e28b61c33a7cda9f29ff93e9032b9dfc245db4ac61",
+    "export_names.py": "ec499e4a557a59e69f4508659ed764093a58edeef2498719ea0eb87dfafa43f5",
+    "fingerprint.py": "60161bbf05ff82748d99ecdf42b5a96163f5937e67b31d5ab5cb311ea816beb1",
+    "fingerprint_dialog.py": "52c5d15d85fd6c39acd4dcdddebe8008aaf453be01a29d82588a91fbfb714f1f",
+    "fingerprint_matrix.py": "b392a8d56096684cdb19c81afc2456ae30663d0a0797ef79ae7da3fd2539d059",
+    "fluent.py": "25dd97fcf0a14409fd21f52f2a6a69916079f2def81031d238420300ed48e271",
+    "focus_display.py": "4de9bf3795b3168be9cc443bcef3f22ff30e8c345654f9570b16f633b3e3dde6",
+    "interaction_map.py": "3767b6a7d2c68af45f478ad9a05bb1e421e84fcc48e4689183070ea91ea23560",
+    "interface_area.py": "f71798f8273536fa38363e8dd4d25df9ad789d39ca46ab8289dbc04fe5fc21f5",
+    "interface_area_dialog.py": "37c6c7e6b4d69dcd565e37f5ef061c3ba3f4d2f262d14c5b7865a428272e6260",
+    "label_text.py": "7bcd30a23504a77392bbf246363b881613bdb463994d1d87d49f9e469c1af370",
+    "ligand_diagram.py": "b06b899f6b17273d9ee348c9134e6a10eb9a5a97e5f22eac7d664743c75a086e",
+    "ligand_layout.py": "2b58c5f92b7f9f51de3ce3607b7ab80ca534e3f17f3971dc7f16578803701b2d",
+    "local_context.py": "d5a85737b450694d42e9a0dd253421b260eef2a823f26d943329896041b2ee9c",
+    "navigation.py": "70fd11a80d74a7b2083e8a9681c9074ac735ec6cc5fa00d4cfb693e89dd0a81a",
+    "pair_tree.py": "4239d1b7fc79dd66019529e25733527ec6d087574ab194a694ce8aba5d98932e",
+    "peptide_drawing.py": "fcf3c5548df093a897ad5f6143c100042c81b5a76c1a3b281bbace7af420f3be",
+    "peptide_layout.py": "4540dff1a1e79e8e5118248c7457ec53c7f44d84f42919fe010c643a1aaf0937",
+    "peptide_model.py": "eaabb22f110fcb96c662ade2bab818b0dcbb2b4a045d365ef0eb61015e13430e",
+    "project_scene.py": "e6677c2dd76481c9e18c37a7b6503c704104417eff640d860aab5b51f0345a74",
+    "project_ui.py": "0695b7c15c234f73bda38f7aa78eae14d3d40b0e26aa837b0d3cdfaaa0608048",
+    "projects.py": "100fc1383cb413d1907c7ee6db99088751f56926aed05886b48be1f139a2c603",
+    "region_selection.py": "a3e4e4ef6475387dbe373e98d4b7930dbc7e39abf8e5015a28b94a9a9fe86d0e",
+    "report.py": "6edc83e7b514744c8f8ad9be198dc822d99975afb381df699020d4f230d67943",
+    "residue_mapping.py": "5b70ccb0b5a18fcab4be85a9f2fb7ae6f68a8ebc47edcf1cedfa6ec2723ba9d1",
+    "residue_scene.py": "b1e0facb5573b34dec6448b7f6684194067d84e031b98caf6b1aec39c2c63a80",
+    "scene_export.py": "3ace1fa0573669ac11ba0d986c27e64fb3d109d4b0703346ac0e3c35e801ccb8",
+    "science_io.py": "4debac61a73abc81eb7b2ee198f71e4065fc3829c3630262b344a2d38f567b04",
+    "science_job.py": "098b9ee5bb62207a86eb8c4db9e6b12109de4021ef7728e19ca5636850ebbb29",
+    "selection_filter.py": "4a005edb6cab16b91de62bab1bf12c74016c625bca2dd6985cc95761895f73a9",
+    "small_molecule.py": "7ca271901f775d48e0fecdbfce6f15de97ed996a948608622fc496302f0ff1cc",
+    "spatial.py": "55933d2830d818db51ea0d629541519c8b1e84bf215f0549a90fed941fe45d4d",
+    "structure_guard.py": "f0094f6b4ba5d270cd0a8f8fbaac80880c7551b546b2e22b826c0fb0d0a2d154",
+    "targets.py": "a77338405394a846c8ee0c47dc34bd7ac70b97e467626898656c682ce249e03f",
+    "theme.py": "b097d96c9b086b756543653a74e68c0103a8af9c3237cea03a0f461e6ef63412",
+    "trajectory_data.py": "f7895a05836298a98f66fa3729153b97abe1275ff5c7c424dc5f97b831a01d83",
+    "trajectory_engine.py": "9b4c532a327b7bee5a378a519b5b6c4016acde9dca8ee458951d21efa672490f",
+    "trajectory_reader.py": "49c1c71e258d277323968a4818616fec341a45474378d63c0daedc1a6df401c3",
+    "ui.py": "44a1311dfaba59ea55ff924675f2bc432213179d4ce191b3168f0b437434293e",
+    "water.py": "a316bf9ebe8556ebea230390fb1e354a38b64b67ea800b645949035ff3260d71",
+    "workspace_ui.py": "341780a85e0a3b2ac3e5f29f3686a61a4b9f12aef427153735bc75cb393ca9f5",
+    "workspaces.py": "fadf431c0e272e4b6b34e2cdd6fb2850a3e2d7daad0bb80056f7251b274cc08b"
+  }
+}

@@ -5,6 +5,60 @@ import math
 from .peptide_layout import _move, _endpoints, _segment_box, _overlap
 
 
+_SNAPSHOT_SCALARS = frozenset((str, int, float, bool, type(None)))
+
+
+def layout_snapshot(structure, rows, candidate, roles):
+    """Detach layout inputs with the same aliases as a full deepcopy.
+
+    Native atom records contain only scalar metadata and coordinate containers.
+    Seed those copies into deepcopy's memo so full protein contexts do not
+    recursively dispatch every immutable field on the GUI thread. Rich or
+    custom payloads retain the original deepcopy path.
+    """
+    payload = (structure, rows, candidate, roles)
+    memo = {}
+    for source in (structure, roles):
+        if type(source) is not dict or type(source.get('atoms')) is not list:
+            return deepcopy(payload)
+        atoms = source['atoms']
+        if id(atoms) in memo:
+            continue
+        copied = []
+        memo[id(atoms)] = copied
+        for atom in atoms:
+            if type(atom) is not dict:
+                return deepcopy(payload)
+            if id(atom) not in memo:
+                coord = atom.get('coord')
+                if (type(coord) not in (list, tuple)
+                        or not all(type(value) in _SNAPSHOT_SCALARS for value in coord)
+                        or not all(type(key) is str and
+                                   (key == 'coord' or type(value) in _SNAPSHOT_SCALARS)
+                                   for key, value in atom.items())):
+                    return deepcopy(payload)
+                record = atom.copy()
+                if type(coord) is list:
+                    record['coord'] = memo.setdefault(id(coord), list(coord))
+                memo[id(atom)] = record
+            copied.append(memo[id(atom)])
+    # Avoid changing custom __deepcopy__ hooks, including hooks outside atoms.
+    pending, seen = [payload], set()
+    while pending:
+        value = pending.pop()
+        if id(value) in memo or id(value) in seen or type(value) in _SNAPSHOT_SCALARS:
+            continue
+        seen.add(id(value))
+        if type(value) is dict:
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif type(value) in (list, tuple, set, frozenset):
+            pending.extend(value)
+        else:
+            return deepcopy(payload)
+    return deepcopy(payload, memo)
+
+
 def occurrence(node):
     return str(node.get('occurrence', node['key']))
 

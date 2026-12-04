@@ -31,7 +31,9 @@ def build_small_molecule_model(structure, rows, candidate, visible_indices=None)
     """
     if not isinstance(structure, dict) or not candidate.get("key"):
         raise ValueError("小分子化学结构快照或配体身份无效。")
-    source = [deepcopy(a) for a in _atoms(structure) if _heavy(a)]
+    # The temporary index only normalizes IDs. _fragment detaches all retained
+    # atoms and external connections, so unretained context needs no deep copy.
+    source = [dict(a) for a in _atoms(structure) if _heavy(a)]
     for atom in source:
         atom["id"] = str(atom["id"])
     by_id = {a["id"]: a for a in source}

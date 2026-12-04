@@ -36,6 +36,7 @@ _PRESENTATIONS = {}
 DEFAULT_LINE_RADIUS = 0.08
 MIN_LINE_RADIUS = 0.03
 MAX_LINE_RADIUS = 0.20
+_SNAPSHOT_SCALARS = frozenset((str, int, float, bool, type(None)))
 
 
 class SourceChangedError(ValueError):
@@ -529,6 +530,37 @@ def discard_analysis(prepared):
             guard.close()
 
 
+def _copy_chemical_atoms(atoms):
+    """Detach native flat records; preserve deepcopy for richer callers.
+
+    Native reads contain plain dicts, scalar metadata and independent lists
+    of scalar coordinates. Copying just those mutable containers avoids a
+    recursive dispatch for every scalar. Shared records/coordinates, custom
+    mappings, nested metadata and non-native containers retain deepcopy's
+    alias and subclass semantics.
+    """
+    if type(atoms) is not list:
+        return deepcopy(atoms)
+    seen, copied = set(), []
+    for atom in atoms:
+        if type(atom) is not dict or id(atom) in seen:
+            return deepcopy(atoms)
+        seen.add(id(atom))
+        coord = atom.get("coord")
+        if type(coord) not in (list, tuple) or id(coord) in seen:
+            return deepcopy(atoms)
+        seen.add(id(coord))
+        if not all(type(key) is str and (key == "coord" or type(value) in _SNAPSHOT_SCALARS)
+                   for key, value in atom.items()):
+            return deepcopy(atoms)
+        if not all(type(value) in _SNAPSHOT_SCALARS for value in coord):
+            return deepcopy(atoms)
+        record = atom.copy()
+        record["coord"] = list(coord) if type(coord) is list else coord
+        copied.append(record)
+    return copied
+
+
 def finalize_analysis(prepared, result):
     """Validate and publish a completed computation on the PyMOL caller thread."""
     from .structure_guard import check_signature
@@ -558,7 +590,7 @@ def finalize_analysis(prepared, result):
         # that are not contact endpoints. 2D diagrams and batch exports must
         # never infer missing chemistry from the live, potentially edited scene.
         "chemical_structure": {
-            "atoms": deepcopy(atoms),
+            "atoms": _copy_chemical_atoms(atoms),
             "bonds": [list(bond) for bond in prepared["bonds"]],
             "ids_a": sorted(ids_a), "ids_b": sorted(ids_b),
             "nonzero_scopes": [list(scope) for scope in sorted(prepared["nonzero_scopes"])],

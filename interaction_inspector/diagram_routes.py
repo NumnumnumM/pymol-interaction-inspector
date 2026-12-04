@@ -6,11 +6,40 @@ Shared atom endpoints are legitimate; crossings elsewhere and coincident line
 segments are measured from the actual paths, rather than assumed to be absent.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import math
+from time import perf_counter, sleep
 
 
 _EPS = 1.e-7
 CROSSING_COST = 110.
+_LAYOUT_DEADLINE = ContextVar('interaction_inspector_layout_deadline', default=None)
+_LAYOUT_SLICE = .016
+
+
+@contextmanager
+def responsive_layout():
+    """Cooperate with the GUI only inside an explicitly detached worker.
+
+    The context retains just a monotonic deadline, never Qt or PyMOL objects.
+    Synchronous callers retain their original uninterrupted execution.
+    """
+    token = _LAYOUT_DEADLINE.set([perf_counter()+_LAYOUT_SLICE])
+    try:
+        yield
+    finally:
+        _LAYOUT_DEADLINE.reset(token)
+
+
+def _layout_checkpoint():
+    deadline = _LAYOUT_DEADLINE.get()
+    if deadline is not None and perf_counter() >= deadline[0]:
+        # A positive wait lets the GUI acquire the GIL on embedded Windows
+        # Python; Sleep(0) can immediately reacquire it and starve that thread.
+        # No computation, scoring order or iteration is skipped.
+        sleep(.001)
+        deadline[0] = perf_counter()+_LAYOUT_SLICE
 
 
 def _cross(a, b):
@@ -72,6 +101,7 @@ def route_metrics(contacts):
     paths = [c["points"] if isinstance(c, dict) else c for c in contacts]
     crossings, overlaps, length = 0, 0, 0.
     for i, first in enumerate(paths):
+        _layout_checkpoint()
         for second in paths[i+1:]:
             c, o, shared = pair_metrics(first, second)
             crossings, overlaps, length = crossings+c, overlaps+o, length+shared
@@ -141,6 +171,7 @@ def simplify_contact_routes(contacts, obstacles, segment_box, crossing_budget=No
     changed = 0
     current_crossings = route_metrics(contacts)["crossings"]
     for i, contact in enumerate(contacts):
+        _layout_checkpoint()
         anchor = contact["label"]
         others = [c["points"] for j, c in enumerate(contacts) if j != i]
         boxes = obstacles[i]
@@ -201,11 +232,13 @@ def optimize_contact_routes(contacts, obstacles, width, height, route, segment_b
     obstacles_before = sum(blocked(p, boxes) for p, boxes in zip(paths, obstacles))
     changed = 0
     for _pass in range(2):
+        _layout_checkpoint()
         costs = [pair_cost(p, paths[:i]+paths[i+1:]) for i, p in enumerate(paths)]
         order = sorted(range(len(paths)), key=lambda i: (-costs[i][0], -costs[i][1],
                                                         -costs[i][2], contacts[i]["index"]))
         improved = False
         for i in order:
+            _layout_checkpoint()
             current, boxes = paths[i], obstacles[i]
             others = paths[:i]+paths[i+1:]
             cost = pair_cost(current, others)
@@ -261,6 +294,7 @@ def optimize_contact_routes(contacts, obstacles, width, height, route, segment_b
                     candidate = points+legs[1][1:] if side == 0 else legs[0]+points[1:]
                     candidates.append(_clean(candidate, (anchor,)))
             for candidate in candidates:
+                _layout_checkpoint()
                 if _length(candidate) > limit:
                     continue
                 hits = blocked(candidate, boxes)
