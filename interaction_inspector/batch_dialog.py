@@ -1,0 +1,447 @@
+"""Batch multi-ligand / multi-pose analysis wizard feeding directly into FingerprintDialog."""
+from copy import deepcopy
+
+from pymol import cmd
+
+from . import bridge
+from .controls import ActionButton, TargetComboBox, install_control_style
+from .fluent import install_fluent
+from .qt_compat import QtCore, QtGui, QtWidgets
+from .science_job import ScienceJob
+from .targets import target_options
+from .theme import PANEL_STYLE, PluginTheme, host_background
+
+
+class _BatchCheckDelegate(QtWidgets.QStyledItemDelegate):
+    """Draw crisp Workbench checkboxes matching QCheckBox across dark/light themes."""
+
+    def __init__(self, dialog):
+        super().__init__(dialog)
+        self._dialog = dialog
+
+    def paint(self, painter, option, index):
+        opt = QtWidgets.QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        checked = (opt.checkState == QtCore.Qt.Checked)
+        v = self._dialog.theme.values if getattr(self._dialog, "theme", None) else {}
+        rect = option.rect
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        # Row background (selected / hover / alternating)
+        selected = bool(option.state & QtWidgets.QStyle.State_Selected)
+        hovered = bool(option.state & QtWidgets.QStyle.State_MouseOver)
+        if selected:
+            bg = QtGui.QColor(v.get("selected", "#264f78"))
+        elif hovered:
+            bg = QtGui.QColor(v.get("hover", "#353941"))
+        elif index.row() % 2 == 1:
+            bg = QtGui.QColor(v.get("surface", "#32363c"))
+        else:
+            bg = QtGui.QColor(v.get("base", "#2b2e33"))
+        bg_rect = QtCore.QRectF(rect).adjusted(2, 1, -2, -1)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(bg)
+        painter.drawRoundedRect(bg_rect, 5, 5)
+        # Custom anti-aliased checkbox matching QCheckBox
+        box = QtCore.QRectF(rect.left() + 10, rect.center().y() - 7.5, 15.0, 15.0)
+        if checked:
+            accent = QtGui.QColor(v.get("accent", "#2b82e6"))
+            painter.setPen(QtGui.QPen(accent, 1.0))
+            painter.setBrush(accent)
+            painter.drawRoundedRect(box, 3.5, 3.5)
+            pen = QtGui.QPen(QtGui.QColor("#ffffff"), 1.8, QtCore.Qt.SolidLine,
+                             QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
+            painter.setPen(pen)
+            path = QtGui.QPainterPath()
+            path.moveTo(box.left() + 3.4, box.top() + 7.8)
+            path.lineTo(box.left() + 6.4, box.top() + 10.8)
+            path.lineTo(box.left() + 11.8, box.top() + 4.4)
+            painter.drawPath(path)
+        else:
+            painter.setPen(QtGui.QPen(QtGui.QColor(v.get("border", "#555555")), 1.2))
+            painter.setBrush(QtGui.QColor(v.get("base", "#2b2e33")))
+            painter.drawRoundedRect(box, 3.5, 3.5)
+        # Item label text
+        text_rect = rect.adjusted(34, 0, -10, 0)
+        ink = QtGui.QColor(v.get("select_ink" if selected else "text", "#e6e8ec"))
+        painter.setPen(ink)
+        painter.setFont(opt.font)
+        from .i18n import tr
+        elided = QtGui.QFontMetrics(opt.font).elidedText(tr(opt.text), QtCore.Qt.ElideMiddle, max(20, text_rect.width()))
+        painter.drawText(text_rect, QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, elided)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        base = super().sizeHint(option, index)
+        return QtCore.QSize(base.width() + 28, max(32, base.height() + 6))
+
+    def editorEvent(self, event, model, option, index):
+        if event.type() == QtCore.QEvent.MouseButtonRelease and event.button() == QtCore.Qt.LeftButton:
+            cur = index.data(QtCore.Qt.CheckStateRole)
+            nxt = QtCore.Qt.Unchecked if cur == QtCore.Qt.Checked else QtCore.Qt.Checked
+            model.setData(index, nxt, QtCore.Qt.CheckStateRole)
+            return True
+        return super().editorEvent(event, model, option, index)
+
+
+class BatchScreeningDialog(QtWidgets.QDialog):
+    """Queue multiple ligands or docking poses against one receptor, then open comparison."""
+    batch_completed = QtCore.Signal(object)  # emits list of (prepared, computed, label)
+
+    def __init__(self, parent=None, *, settings=None, water_selection=None,
+                 overlap_mode="auto", theme=None):
+        super().__init__(parent)
+        self.setObjectName("iiSettings")
+        self.setWindowTitle("批量分析多配体 · 直通指纹对比")
+        self.setModal(False)
+        self.resize(740, 580)
+        self.setMinimumSize(560, 440)
+        self.settings = dict(settings or {})
+        self.water_selection = water_selection
+        self.overlap_mode = overlap_mode
+        self._busy = False
+        self._cancel_requested = False
+        self._queue = []
+        self._current_index = 0
+        self._completed = []
+        self._job = None
+        self._current_prepared = None
+        self._current_label = ""
+        self._candidates = []
+
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(18, 14, 18, 14)
+        outer.setSpacing(10)
+
+        # Header
+        head = QtWidgets.QHBoxLayout()
+        head.setSpacing(8)
+        dot = QtWidgets.QLabel()
+        dot.setObjectName("iiBrandDot")
+        head.addWidget(dot)
+        title = QtWidgets.QLabel("批量配体分析（多配体 / 多对接构象）")
+        title.setObjectName("iiHeading")
+        head.addWidget(title)
+        head.addStretch(1)
+        self.refresh_button = ActionButton("刷新对象")
+        self.refresh_button.clicked.connect(self.refresh_candidates)
+        head.addWidget(self.refresh_button)
+        outer.addLayout(head)
+
+        intro = QtWidgets.QLabel(
+            "选定 1 个受体 A 后勾选多个配体或对接 Pose，后台依次完成分析并保留体系；全部完成后自动打开「配体接触对比」矩阵。"
+        )
+        intro.setObjectName("iiMuted")
+        intro.setWordWrap(True)
+        outer.addWidget(intro)
+
+        # Receptor A selector
+        rec_row = QtWidgets.QHBoxLayout()
+        rec_row.setSpacing(8)
+        rec_badge = QtWidgets.QLabel("受体 A")
+        rec_badge.setObjectName("iiA")
+        rec_row.addWidget(rec_badge)
+        self.receptor_combo = TargetComboBox()
+        self.receptor_combo.setMinimumHeight(32)
+        self.receptor_combo.currentIndexChanged.connect(self._sync_selection_summary)
+        rec_row.addWidget(self.receptor_combo, 1)
+        outer.addLayout(rec_row)
+
+        # Ligand B checklist toolbar
+        list_bar = QtWidgets.QHBoxLayout()
+        list_bar.setSpacing(8)
+        lig_badge = QtWidgets.QLabel("待测配体 / Pose")
+        lig_badge.setObjectName("iiB")
+        list_bar.addWidget(lig_badge)
+        self.search_edit = QtWidgets.QLineEdit()
+        self.search_edit.setPlaceholderText("筛选配体名称或对象…")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._apply_search_filter)
+        list_bar.addWidget(self.search_edit, 1)
+        self.expand_states_check = QtWidgets.QCheckBox("展开多态对接 Pose")
+        self.expand_states_check.setToolTip("若配体对象包含多个构象 state（如 Vina/Glide SDF），自动拆分为独立 Pose 逐个对比")
+        self.expand_states_check.setChecked(True)
+        self.expand_states_check.toggled.connect(self.refresh_candidates)
+        list_bar.addWidget(self.expand_states_check)
+        self.select_all_btn = ActionButton("全选")
+        self.select_all_btn.clicked.connect(lambda: self._check_visible(True))
+        self.clear_all_btn = ActionButton("全不选")
+        self.clear_all_btn.clicked.connect(lambda: self._check_visible(False))
+        list_bar.addWidget(self.select_all_btn)
+        list_bar.addWidget(self.clear_all_btn)
+        outer.addLayout(list_bar)
+
+        self.ligand_list = QtWidgets.QListWidget()
+        self.ligand_list.setObjectName("iiBatchList")
+        self.ligand_list.setAlternatingRowColors(True)
+        self.ligand_list.setItemDelegate(_BatchCheckDelegate(self))
+        self.ligand_list.itemChanged.connect(self._sync_selection_summary)
+        outer.addWidget(self.ligand_list, 1)
+
+        self.auto_open_compare = QtWidgets.QCheckBox("分析完成后自动打开「配体接触对比」矩阵")
+        self.auto_open_compare.setChecked(True)
+        outer.addWidget(self.auto_open_compare)
+
+        self.progress = QtWidgets.QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(5)
+        self.progress.hide()
+        outer.addWidget(self.progress)
+
+        footer = QtWidgets.QHBoxLayout()
+        footer.setSpacing(8)
+        self.status_label = QtWidgets.QLabel("请选择受体并勾选至少 2 个待测配体或 Pose。")
+        self.status_label.setObjectName("iiMuted")
+        self.status_label.setWordWrap(True)
+        footer.addWidget(self.status_label, 1)
+        self.cancel_button = ActionButton("取消")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.clicked.connect(self.cancel)
+        footer.addWidget(self.cancel_button)
+        self.run_button = ActionButton("开始批量分析")
+        self.run_button.setObjectName("iiRun")
+        self.run_button.setDefault(True)
+        self.run_button.clicked.connect(self.run_batch)
+        footer.addWidget(self.run_button)
+        outer.addLayout(footer)
+
+        self.set_theme(theme or PluginTheme(host_background()))
+        self._control_style = install_control_style(self)
+        self._fluent = install_fluent(self)
+        self.refresh_candidates()
+        self.search_edit.setFocus()
+        from .i18n import install_live_i18n
+        install_live_i18n(self)
+
+    def set_theme(self, theme):
+        self.theme = theme
+        self.setPalette(theme.palette(self.palette()))
+        v = theme.values
+        self.setStyleSheet(
+            PANEL_STYLE.substitute(v)
+            + "QListWidget#iiBatchList {background:%(base)s;alternate-background-color:%(surface)s;"
+              "color:%(text)s;border:1px solid %(border)s;border-radius:8px;padding:4px;outline:0;}"
+              "QListWidget#iiBatchList::item {padding:6px 8px;border-radius:5px;}"
+              "QListWidget#iiBatchList::item:hover {background:%(hover)s;}"
+              "QListWidget#iiBatchList::item:selected {background:%(selected)s;color:%(select_ink)s;}"
+            % v
+        )
+
+    def refresh_candidates(self):
+        if self._busy:
+            return
+        try:
+            discovered = target_options(advanced=False, role=None)
+        except Exception:
+            discovered = []
+        prev_rec = self.receptor_combo.currentData()
+        self.receptor_combo.blockSignals(True)
+        self.receptor_combo.clear()
+        receptors = [c for c in discovered if c.get("kind") == "protein"] or list(discovered)
+        for item in receptors:
+            self.receptor_combo.addItem(item["label"], item["expression"])
+        if prev_rec:
+            idx = self.receptor_combo.findData(prev_rec)
+            if idx >= 0:
+                self.receptor_combo.setCurrentIndex(idx)
+        self.receptor_combo.blockSignals(False)
+
+        # Build ligand / multi-pose candidates
+        self.ligand_list.blockSignals(True)
+        self.ligand_list.clear()
+        self._candidates = []
+        expand = self.expand_states_check.isChecked()
+        ligand_choices = [c for c in discovered if c.get("kind") != "protein"]
+        if not ligand_choices:
+            ligand_choices = [c for c in discovered if c.get("expression") != self.receptor_combo.currentData()]
+        for choice in ligand_choices:
+            expr = choice["expression"]
+            label = choice["label"]
+            n_states = 1
+            if expand:
+                try:
+                    objs = cmd.get_object_list("(" + expr + ")")
+                    n_states = max([cmd.count_states(o) for o in objs] or [1])
+                except Exception:
+                    n_states = 1
+            if expand and n_states > 1:
+                cap = min(n_states, 50)
+                for st in range(1, cap + 1):
+                    entry = dict(expression=expr, state=st, label="{} · Pose #{}".format(label, st))
+                    self._add_candidate_item(entry, checked=(st <= 10))
+            else:
+                entry = dict(expression=expr, state=1, label=label)
+                self._add_candidate_item(entry, checked=True)
+        self.ligand_list.blockSignals(False)
+        self._apply_search_filter()
+        self._sync_selection_summary()
+
+    def _add_candidate_item(self, entry, *, checked=True):
+        idx = len(self._candidates)
+        self._candidates.append(entry)
+        item = QtWidgets.QListWidgetItem(entry["label"])
+        item.setData(QtCore.Qt.UserRole, idx)
+        item.setToolTip("{} (state {})".format(entry["expression"], entry["state"]))
+        item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
+        item.setCheckState(QtCore.Qt.Checked if checked else QtCore.Qt.Unchecked)
+        self.ligand_list.addItem(item)
+
+    def _apply_search_filter(self, *_):
+        query = self.search_edit.text().strip().lower()
+        for row in range(self.ligand_list.count()):
+            item = self.ligand_list.item(row)
+            visible = not query or query in item.text().lower()
+            item.setHidden(not visible)
+
+    def _check_visible(self, state):
+        self.ligand_list.blockSignals(True)
+        for row in range(self.ligand_list.count()):
+            item = self.ligand_list.item(row)
+            if not item.isHidden():
+                item.setCheckState(QtCore.Qt.Checked if state else QtCore.Qt.Unchecked)
+        self.ligand_list.blockSignals(False)
+        self._sync_selection_summary()
+
+    def checked_entries(self):
+        selected = []
+        rec_expr = self.receptor_combo.currentData()
+        for row in range(self.ligand_list.count()):
+            item = self.ligand_list.item(row)
+            if item.checkState() == QtCore.Qt.Checked:
+                entry = self._candidates[item.data(QtCore.Qt.UserRole)]
+                if entry["expression"] != rec_expr:
+                    selected.append(entry)
+        return selected
+
+    def _sync_selection_summary(self, *_):
+        if self._busy:
+            return
+        rec = self.receptor_combo.currentData()
+        picked = self.checked_entries()
+        self.run_button.setEnabled(bool(rec) and len(picked) >= 1)
+        if not rec:
+            self.status_label.setText("未检测到可用受体对象，请先在 PyMOL 中载入复合物结构。")
+        elif not picked:
+            self.status_label.setText("请至少勾选 1 个配体或对接 Pose。")
+        else:
+            self.status_label.setText("已选 {} 个配体 / Pose；点击“开始批量分析”排队计算。".format(len(picked)))
+
+    def _set_busy(self, busy):
+        self._busy = busy
+        for w in (self.receptor_combo, self.ligand_list, self.refresh_button,
+                  self.select_all_btn, self.clear_all_btn, self.expand_states_check, self.run_button):
+            w.setEnabled(not busy)
+        self.cancel_button.setEnabled(busy)
+        self.progress.setVisible(busy)
+
+    def run_batch(self):
+        if self._busy:
+            return
+        rec = self.receptor_combo.currentData()
+        entries = self.checked_entries()
+        if not rec or not entries:
+            return
+        self._queue = [(rec, entry) for entry in entries]
+        self._current_index = 0
+        self._completed = []
+        self._cancel_requested = False
+        self._set_busy(True)
+        self.progress.setRange(0, len(self._queue))
+        self.progress.setValue(0)
+        QtCore.QTimer.singleShot(0, self._run_next)
+
+    def _run_next(self):
+        if self._cancel_requested or self._current_index >= len(self._queue):
+            self._finish_batch()
+            return
+        rec_expr, entry = self._queue[self._current_index]
+        self._current_label = entry["label"]
+        self.status_label.setText("正在分析 ({}/{})：{}…".format(
+            self._current_index + 1, len(self._queue), self._current_label))
+        try:
+            prepared = bridge.prepare_analysis(
+                rec_expr, entry["expression"], settings=self.settings,
+                state=entry["state"], water_selection=self.water_selection,
+                overlap_mode=self.overlap_mode,
+            )
+            self._current_prepared = prepared
+        except Exception as error:
+            self._current_index += 1
+            self.progress.setValue(self._current_index)
+            self.status_label.setText("跳过 {}：{}".format(self._current_label, error))
+            QtCore.QTimer.singleShot(0, self._run_next)
+            return
+
+        job = self._job = ScienceJob(bridge.compute_analysis, {"prepared": prepared}, self)
+        job.finished.connect(self._on_item_finished)
+        job.failed.connect(self._on_item_failed)
+        job.cancelled.connect(self._on_item_cancelled)
+        job.done.connect(lambda j=job: self._cleanup_job(j))
+        job.start()
+
+    def _on_item_finished(self, computed):
+        prepared = self._current_prepared
+        self._current_prepared = None
+        if prepared is not None and not self._cancel_requested:
+            self._completed.append((prepared, deepcopy(computed), self._current_label))
+        elif prepared is not None:
+            bridge.discard_analysis(prepared)
+        self._current_index += 1
+        self.progress.setValue(self._current_index)
+        QtCore.QTimer.singleShot(0, self._run_next)
+
+    def _on_item_cancelled(self):
+        if self._current_prepared is not None:
+            bridge.discard_analysis(self._current_prepared)
+            self._current_prepared = None
+        QtCore.QTimer.singleShot(0, self._finish_batch)
+
+    def _on_item_failed(self, message):
+        if self._current_prepared is not None:
+            bridge.discard_analysis(self._current_prepared)
+            self._current_prepared = None
+        self._current_index += 1
+        self.progress.setValue(self._current_index)
+        self.status_label.setText("跳过 {}：{}".format(self._current_label, message))
+        QtCore.QTimer.singleShot(0, self._run_next)
+
+    def _cleanup_job(self, job):
+        if self._job is job:
+            self._job = None
+        job.deleteLater()
+
+    def _finish_batch(self):
+        self._set_busy(False)
+        count = len(self._completed)
+        if count:
+            payload = dict(
+                items=list(self._completed),
+                open_comparison=self.auto_open_compare.isChecked(),
+            )
+            self._completed = []
+            self.status_label.setText(
+                "批量分析完成：成功 {} / {} 个体系。".format(count, len(self._queue))
+                + ("（已取消剩余项）" if self._cancel_requested else "")
+            )
+            self.batch_completed.emit(payload)
+        else:
+            self.status_label.setText("批量分析未产生有效结果，请检查选区与结构。")
+
+    def cancel(self):
+        self._cancel_requested = True
+        self.cancel_button.setEnabled(False)
+        if self._job is not None:
+            self._job.cancel()
+
+    def cancel_and_release(self):
+        self.cancel()
+        if self._current_prepared is not None:
+            bridge.discard_analysis(self._current_prepared)
+            self._current_prepared = None
+        for prepared, _computed, _label in self._completed:
+            bridge.discard_analysis(prepared)
+        self._completed = []
+
+    def closeEvent(self, event):
+        self.cancel_and_release()
+        super().closeEvent(event)

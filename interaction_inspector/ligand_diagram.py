@@ -13,7 +13,7 @@ import math
 from pathlib import Path
 from time import monotonic
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets, event_posf, event_global_pos
 
 from .bridge import COLORS
 from .evidence import _NAMES
@@ -25,286 +25,28 @@ from .peptide_drawing import render_peptide_scene
 from .small_molecule import build_small_molecule_model, layout_small_molecule
 from .diagram_regions import annotate_region_model, annotate_region_plan
 from .theme import _legible
-from .controls import TargetComboBox, DiagramBackButton, ActionButton
+from .controls import TargetComboBox, DiagramBackButton, ActionButton, line_icon
 from .diagram_window import DiagramWindow, DiagramProgress, EditDragViewMixin
 from .diagram_edit import (DiagramEditor, FragmentDragPreview, bind_occurrences,
                           visible_plan, layout_snapshot)
 from .diagram_job import LayoutJob, report_layout_stage
 from .diagram_edit_controls import DiagramEditControls
+from .diagram_items import (
+    _ELEMENT_COLORS,
+    _AtomItem,
+    _BondItem,
+    _ContactItem,
+    _DiagramView,
+    _ResidueItem,
+    _charge,
+    _short,
+    _tooltip,
+)
 
 
 _QT = QtCore.Qt
-_ELEMENT_COLORS = {"N": "#326bc1", "O": "#cf4343", "S": "#aa8500", "P": "#ad6900",
-                   "F": "#36834e", "CL": "#36834e", "BR": "#976230", "I": "#8051a5",
-                   "B": "#9b6347", "SE": "#aa8500"}
 _DISCLAIMER = "二维化学拓扑示意；省略氢及立体构型，化学键及键级来自源结构。"
 _PEPTIDE_DISCLAIMER = "轮廓为真实 Cα 二维投影；化学图保留输入键级与电荷，省略氢及立体构型。水桥显示两段水距离。"
-
-
-def _tooltip(lines):
-    return "<div>" + "<br>".join(escape(str(line)) for line in lines) + "</div>"
-
-
-def _short(key):
-    fields = key.rsplit("/", 3)
-    return ((fields[-2]+":" if fields[-2] != "-" else "") + fields[-1].replace(" ", "")) if len(fields) == 4 else key
-
-
-def _charge(atom):
-    try:
-        value = int(atom.get("formal_charge", 0))
-    except (ValueError, TypeError):
-        return ""
-    return (str(abs(value)) if abs(value) > 1 else "") + ("+" if value > 0 else "−") if value else ""
-
-
-class _AtomItem(QtWidgets.QGraphicsItem):
-    def __init__(self, owner, atom, degree):
-        super().__init__()
-        self.owner, self.atom, self.degree = owner, atom, degree
-        element = str(atom.get("elem", "?")).upper()
-        self.label = element.title() if element != "C" or not degree or _charge(atom) else ""
-        self.setZValue(4)
-        self.setToolTip(_tooltip([atom.get("name", ""), "元素 " + element,
-                                  "形式电荷 " + str(atom.get("formal_charge", 0)), str(atom["id"])]))
-
-    def boundingRect(self):
-        return QtCore.QRectF(-19, -13, 38, 26) if self.label else QtCore.QRectF(-5, -5, 10, 10)
-
-    def paint(self, painter, option, widget=None):
-        if not self.label:
-            return
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        values = self.owner.theme.values
-        element = str(self.atom.get("elem", "")).upper()
-        color = _legible(_ELEMENT_COLORS.get(element, values["text"]), (values["base"],))
-        font = QtGui.QFont(self.owner.font())
-        font.setPixelSize(16)
-        font.setWeight(QtGui.QFont.DemiBold)
-        painter.setFont(font)
-        width = QtGui.QFontMetricsF(font).horizontalAdvance(self.label)
-        rect = QtCore.QRectF(-width/2-2, -10, width+4, 20)
-        painter.setPen(_QT.NoPen)
-        painter.setBrush(QtGui.QColor(values["base"]))
-        painter.drawRect(rect)
-        painter.setPen(QtGui.QColor(color))
-        painter.drawText(rect, _QT.AlignCenter, self.label)
-        if _charge(self.atom):
-            font.setPixelSize(11)
-            painter.setFont(font)
-            painter.drawText(QtCore.QRectF(width/2, -17, 22, 16), _QT.AlignLeft | _QT.AlignVCenter, _charge(self.atom))
-
-
-class _BondItem(QtWidgets.QGraphicsItem):
-    def __init__(self, owner, a, b, order):
-        super().__init__()
-        self.owner, self.a, self.b, self.order = owner, a, b, order
-        self.setZValue(2)
-        self.setToolTip("源结构键级：{}".format(order))
-
-    def boundingRect(self):
-        return QtCore.QRectF(self.a, self.b).normalized().adjusted(-9, -9, 9, 9)
-
-    def paint(self, painter, option, widget=None):
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        pen = QtGui.QPen(QtGui.QColor(self.owner.theme.values["text"]), 1.7)
-        pen.setCapStyle(_QT.RoundCap)
-        painter.setPen(pen)
-        vector = self.b-self.a
-        length = math.hypot(vector.x(), vector.y()) or 1.
-        normal = QtCore.QPointF(-vector.y()/length, vector.x()/length)
-        try:
-            order = float(self.order)
-        except (ValueError, TypeError):
-            order = 0
-        if order == 2:
-            offsets = (-2.6, 2.6)
-        elif order == 3:
-            offsets = (-4, 0, 4)
-        else:
-            offsets = (0,)
-        if order not in (1, 2, 3, 4, 1.5):
-            pen.setStyle(_QT.DotLine)
-            painter.setPen(pen)
-        for offset in offsets:
-            painter.drawLine(self.a+normal*offset, self.b+normal*offset)
-        if order in (4, 1.5):
-            # Only explicitly supplied aromatic orders get an aromatic stroke.
-            pen.setStyle(_QT.DashLine)
-            pen.setWidthF(1.1)
-            painter.setPen(pen)
-            painter.drawLine(self.a+vector*.15+normal*4, self.b-vector*.15+normal*4)
-
-
-class _ContactItem(QtWidgets.QGraphicsPathItem):
-    def __init__(self, owner, pair, kind, status, indices, path):
-        super().__init__(path)
-        self.owner, self.pair, self.kind, self.status = owner, pair, kind, status
-        self.indices, self.hovered = tuple(indices), False
-        self.setZValue(0)
-        self.setAcceptHoverEvents(True)
-        self.setCursor(_QT.PointingHandCursor)
-        self.setAcceptedMouseButtons(_QT.LeftButton)
-        self.refresh()
-
-    def shape(self):
-        stroke = QtGui.QPainterPathStroker()
-        stroke.setWidth(9)
-        return stroke.createStroke(self.path())
-
-    def boundingRect(self):
-        return super().boundingRect().adjusted(-6, -6, 6, 6)
-
-    def refresh(self):
-        chosen = self.pair == self.owner._selected_pair and (self.owner._as_pair or self.owner._selected_index in self.indices)
-        color = self.owner.kind_color(self.kind)
-        if self.owner._selected_pair is not None and not chosen:
-            color.setAlpha(95)
-        pen = QtGui.QPen(color, 2.7 if chosen or self.hovered else 1.5)
-        pen.setStyle(_QT.DotLine if self.status == "candidate" else _QT.DashLine)
-        pen.setCapStyle(_QT.RoundCap)
-        self.setPen(pen)
-        self.setZValue(1 if chosen or self.hovered else 0)
-
-    def hoverEnterEvent(self, event):
-        self.hovered = True
-        self.refresh()
-        super().hoverEnterEvent(event)
-
-    def hoverLeaveEvent(self, event):
-        self.hovered = False
-        self.refresh()
-        super().hoverLeaveEvent(event)
-
-    def mousePressEvent(self, event):
-        self._pressed = QtCore.QPointF(event.scenePos())
-        event.accept()
-
-    def mouseReleaseEvent(self, event):
-        if (event.scenePos()-getattr(self, "_pressed", event.scenePos())).manhattanLength() < 6:
-            self.owner.activate_edge(self)
-        event.accept()
-
-
-class _ResidueItem(QtWidgets.QGraphicsItem):
-    def __init__(self, owner, pair, caption, details, width=112):
-        super().__init__()
-        self.owner, self.pair, self.caption, self.details = owner, pair, caption, details
-        self.bounds = QtCore.QRectF(0, 0, width, 44)
-        self.setZValue(5)
-        self.setAcceptedMouseButtons(_QT.LeftButton)
-        self.setCursor(_QT.PointingHandCursor)
-
-    def boundingRect(self):
-        return self.bounds.adjusted(-1, -1, 1, 1)
-
-    def paint(self, painter, option, widget=None):
-        values = self.owner.theme.values
-        selected = self.owner._selected_pair == self.pair
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtGui.QPen(QtGui.QColor(values["accent"] if selected else values["border"]), 1))
-        painter.setBrush(QtGui.QColor(values["selected"] if selected else values["surface"]))
-        painter.drawRoundedRect(self.bounds, 2, 2)
-        font = QtGui.QFont(self.owner.font())
-        font.setPixelSize(13)
-        painter.setFont(font)
-        painter.setPen(QtGui.QColor(values["text"]))
-        metric = QtGui.QFontMetrics(font)
-        caption = metric.elidedText(self.caption, _QT.ElideMiddle, round(self.bounds.width())-12)
-        painter.drawText(self.bounds.adjusted(6, 0, -6, -20), _QT.AlignCenter, caption)
-        font.setPixelSize(11)
-        painter.setFont(font)
-        painter.setPen(QtGui.QColor(values["muted"]))
-        details = QtGui.QFontMetrics(font).elidedText(self.details, _QT.ElideRight, round(self.bounds.width())-10)
-        painter.drawText(self.bounds.adjusted(5, 21, -5, -2), _QT.AlignCenter, details)
-
-    def mousePressEvent(self, event):
-        event.accept()
-
-    def mouseReleaseEvent(self, event):
-        if self.bounds.contains(event.pos()):
-            self.owner.activate_pair(self.pair)
-        event.accept()
-
-
-class _DiagramView(EditDragViewMixin,QtWidgets.QGraphicsView):
-    def __init__(self, owner):
-        super().__init__(owner)
-        self.owner = owner
-        self._last_interactive_click = QtCore.QElapsedTimer()
-        self.setFrameShape(QtWidgets.QFrame.NoFrame)
-        self.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.TextAntialiasing)
-        self.setDragMode(QtWidgets.QGraphicsView.ScrollHandDrag)
-        self.setTransformationAnchor(QtWidgets.QGraphicsView.AnchorUnderMouse)
-        self.setResizeAnchor(QtWidgets.QGraphicsView.AnchorViewCenter)
-        self.setAccessibleName("配体二维化学相互作用图")
-        self.setAccessibleDescription("点击接触联动三维；双击空白处打开独立窗口。Ctrl 加滚轮缩放，拖动平移。")
-
-    def _interactive_at(self, position):
-        item = self.itemAt(position)
-        edges = [edge for values in self.owner.pair_edges.values() for edge in values]
-        while item is not None:
-            if (item.flags() & (QtWidgets.QGraphicsItem.ItemIsSelectable | QtWidgets.QGraphicsItem.ItemIsMovable)
-                    or item in edges or isinstance(item, _ResidueItem) or item.data(0) in (
-                    "peptide_number", "peptide_index", "peptide_detail")):
-                return True
-            item = item.parentItem()
-        return False
-
-    def mousePressEvent(self, event):
-        if self._interactive_at(event.pos()):
-            self._last_interactive_click.start()
-        super().mousePressEvent(event)
-
-    def mouseDoubleClickEvent(self, event):
-        if self.owner.edit_drag_available():
-            self.owner.drag_mouse_press(self,event)
-            event.accept();return
-        recent = (self._last_interactive_click.isValid() and self._last_interactive_click.elapsed()
-                  <= QtWidgets.QApplication.doubleClickInterval()+100)
-        if recent or self._interactive_at(event.pos()):
-            event.accept()
-        elif event.button() == _QT.LeftButton and self.owner.has_diagram():
-            QtCore.QTimer.singleShot(0, self.owner.enlarge_diagram)
-            event.accept()
-        else:
-            super().mouseDoubleClickEvent(event)
-
-    def wheelEvent(self, event):
-        if event.modifiers() & _QT.ControlModifier:
-            self.owner.zoom(1.2 if event.angleDelta().y() > 0 else 1/1.2)
-            event.accept()
-        else:
-            super().wheelEvent(event)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if not self.owner._manual_zoom and not self.owner.has_active_drag():
-            self.owner._fit_timer.start(0)
-
-    def drawForeground(self,painter,rect):
-        super().drawForeground(painter,rect)
-        from .diagram_window import draw_edit_canvas
-        draw_edit_canvas(self,painter,rect,self.owner)
-
-    def keyPressEvent(self, event):
-        if event.key() in (_QT.Key_Down, _QT.Key_Right, _QT.Key_Up, _QT.Key_Left):
-            self.owner.step_selection(1 if event.key() in (_QT.Key_Down, _QT.Key_Right) else -1)
-        elif event.key() in (_QT.Key_Return, _QT.Key_Enter, _QT.Key_Space):
-            if not event.isAutoRepeat():
-                members, index, as_pair = self.owner.current_target()
-                if members:
-                    self.owner.picked.emit(members, index, as_pair, True)
-        elif event.key() in (_QT.Key_Equal, _QT.Key_Plus):
-            self.owner.zoom(1.2)
-        elif event.key() == _QT.Key_Minus:
-            self.owner.zoom(1/1.2)
-        elif event.key() == _QT.Key_0:
-            self.owner.fit_width()
-        else:
-            super().keyPressEvent(event)
-            return
-        event.accept()
 
 
 class LigandDiagram(QtWidgets.QWidget):
@@ -387,7 +129,7 @@ class LigandDiagram(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         toolbar = QtWidgets.QHBoxLayout()
-        toolbar.setSpacing(3)
+        toolbar.setSpacing(4)
         self.ligand_selector = TargetComboBox()
         self.ligand_selector.setMinimumWidth(0)
         self.ligand_selector.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
@@ -396,23 +138,8 @@ class LigandDiagram(QtWidgets.QWidget):
         self.ligand_selector.setAccessibleName("二维图配体残基")
         self.ligand_selector.currentIndexChanged.connect(self._change_ligand)
         toolbar.addWidget(self.ligand_selector, 1)
-        self.fit_button = QtWidgets.QPushButton("适应")
-        self.fit_button.setAccessibleName("配体图适应画布")
-        self.fit_button.clicked.connect(self.fit_width)
-        toolbar.addWidget(self.fit_button)
-        self.zoom_out, self.zoom_in = QtWidgets.QPushButton("−"), QtWidgets.QPushButton("+")
-        for button, factor in ((self.zoom_out, 1/1.2), (self.zoom_in, 1.2)):
-            button.setFixedWidth(26)
-            button.clicked.connect(lambda _checked=False, f=factor: self.zoom(f))
-            toolbar.addWidget(button)
-        self.expand_button = QtWidgets.QPushButton("独立窗口")
-        self.expand_button.setObjectName("iiOpenDiagramWindow")
-        self.expand_button.setToolTip("在可最大化的独立窗口查看；也可双击图中空白处。")
-        self.expand_button.setAccessibleName("打开配体图独立窗口")
-        self.expand_button.clicked.connect(self.enlarge_diagram)
-        toolbar.addWidget(self.expand_button)
         self.layout_button = ActionButton("布局")
-        self.layout_button.setMinimumWidth(64)
+        self.layout_button.setMinimumWidth(56)
         self.layout_button.setAccessibleName("二维图编辑与布局选项")
         self.layout_menu = QtWidgets.QMenu(self.layout_button)
         self.layout_button.setMenu(self.layout_menu)
@@ -441,11 +168,23 @@ class LigandDiagram(QtWidgets.QWidget):
         self.redo_shortcut=QtWidgets.QShortcut(QtGui.QKeySequence.Redo,self)
         self.redo_shortcut.setContext(_QT.WidgetWithChildrenShortcut)
         self.redo_shortcut.activated.connect(self.redo_layout)
+        self.edit_controls = DiagramEditControls(self, self, compact_toolbar=True)
+        toolbar.addWidget(self.edit_controls.mode_switch)
         toolbar.addWidget(self.layout_button)
+        self.expand_button = QtWidgets.QPushButton("独立窗口")
+        self.expand_button.setObjectName("iiOpenDiagramWindow")
+        self.expand_button.setIconSize(QtCore.QSize(13, 13))
+        self.expand_button.setToolTip("在可最大化的独立窗口查看；也可双击图中空白处。")
+        self.expand_button.setAccessibleName("打开配体图独立窗口")
+        self.expand_button.clicked.connect(self.enlarge_diagram)
+        toolbar.addWidget(self.expand_button)
         layout.addLayout(toolbar)
-        self.edit_controls = DiagramEditControls(self,self)
         layout.addWidget(self.edit_controls)
-        self.peptide_controls = QtWidgets.QWidget()
+        self.status_row = QtWidgets.QWidget()
+        status_bar = QtWidgets.QHBoxLayout(self.status_row)
+        status_bar.setContentsMargins(0, 0, 0, 0)
+        status_bar.setSpacing(6)
+        self.peptide_controls = QtWidgets.QWidget(self.status_row)
         peptide_bar = QtWidgets.QHBoxLayout(self.peptide_controls)
         peptide_bar.setContentsMargins(0, 0, 0, 0)
         peptide_bar.setSpacing(6)
@@ -454,7 +193,6 @@ class LigandDiagram(QtWidgets.QWidget):
         self.navigation_label = QtWidgets.QLabel("全部接触")
         self.navigation_label.setObjectName("iiDiagramViewLabel")
         peptide_bar.addWidget(self.navigation_label)
-        peptide_bar.addStretch(1)
         self.overview_button.clicked.connect(lambda: self.show_peptide_overview(emit=True))
         self.back_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Alt+Left"), self)
         self.back_shortcut.setContext(_QT.WidgetWithChildrenShortcut)
@@ -462,11 +200,12 @@ class LigandDiagram(QtWidgets.QWidget):
         self.back_shortcut.setEnabled(False)
         self.overview_button.hide()
         self.overview_button.setEnabled(False)
-        layout.addWidget(self.peptide_controls)
+        status_bar.addWidget(self.peptide_controls)
         self.peptide_controls.hide()
         self.count_label = QtWidgets.QLabel("尚无配体结构")
         self.count_label.setWordWrap(True)
-        layout.addWidget(self.count_label)
+        status_bar.addWidget(self.count_label, 1)
+        layout.addWidget(self.status_row)
         self.progress_widget = DiagramProgress(self,self)
         layout.addWidget(self.progress_widget)
         self.scene = QtWidgets.QGraphicsScene(self)
@@ -474,6 +213,32 @@ class LigandDiagram(QtWidgets.QWidget):
         self.view.setMinimumHeight(112)
         self.view.setScene(self.scene)
         self.view.installEventFilter(self)
+        self.view.viewport().installEventFilter(self)
+        self.zoom_overlay = QtWidgets.QFrame(self.view.viewport())
+        self.zoom_overlay.setObjectName("iiZoomOverlay")
+        zoom_row = QtWidgets.QHBoxLayout(self.zoom_overlay)
+        zoom_row.setContentsMargins(4, 2, 4, 2)
+        zoom_row.setSpacing(2)
+        self.zoom_out = QtWidgets.QPushButton("−", self.zoom_overlay)
+        self.zoom_in = QtWidgets.QPushButton("+", self.zoom_overlay)
+        self.zoom_readout = QtWidgets.QLabel("100%", self.zoom_overlay)
+        self.zoom_readout.setObjectName("iiZoomReadout")
+        self.zoom_readout.setAlignment(_QT.AlignCenter)
+        self.zoom_readout.setMinimumWidth(34)
+        self.fit_button = QtWidgets.QPushButton("适应", self.zoom_overlay)
+        self.fit_button.setObjectName("iiZoomFit")
+        self.fit_button.setAccessibleName("配体图适应画布")
+        self.fit_button.clicked.connect(self.fit_width)
+        for button, factor in ((self.zoom_out, 1/1.2), (self.zoom_in, 1.2)):
+            button.setObjectName("iiZoomStep")
+            button.setFixedSize(22, 22)
+            button.clicked.connect(lambda _checked=False, f=factor: self.zoom(f))
+        zoom_row.addWidget(self.zoom_out)
+        zoom_row.addWidget(self.zoom_readout)
+        zoom_row.addWidget(self.zoom_in)
+        zoom_row.addWidget(self.fit_button)
+        self.zoom_overlay.adjustSize()
+        self.zoom_overlay.raise_()
         layout.addWidget(self.view, 1)
         self.legend = QtWidgets.QLabel()
         self.legend.setWordWrap(True)
@@ -482,9 +247,16 @@ class LigandDiagram(QtWidgets.QWidget):
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
         self.disclaimer = QtWidgets.QLabel(_DISCLAIMER)
+        self.disclaimer.setObjectName("iiDiagramDisclaimer")
         self.disclaimer.setWordWrap(True)
         layout.addWidget(self.disclaimer)
         self.setMinimumWidth(0)
+        from .i18n import install_live_i18n
+        install_live_i18n(self, self._on_language_changed)
+
+    def _on_language_changed(self):
+        if self.isVisible() and self.result is not None and not self._layout_deferred:
+            self._rebuild()
 
     def layout_progress_state(self):
         elapsed = (monotonic()-self._progress_started if self._progress_started is not None
@@ -536,26 +308,46 @@ class LigandDiagram(QtWidgets.QWidget):
         self.setPalette(theme.palette(self.palette()))
         self.setStyleSheet("""
           QWidget#iiLigandDiagram {background:%(base)s; color:%(text)s; font-family:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;}
-          QWidget#iiLigandDiagram QLabel {background:transparent; color:%(muted)s; font-size:12px;}
-          QWidget#iiLigandDiagram QLabel#iiDiagramViewLabel {color:%(text)s; font-size:13px; font-weight:600;}
-          QWidget#iiLigandDiagram QPushButton {font-size:12px; padding:3px 5px; min-height:20px;}
-          QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow {background:%(selected)s;color:%(select_ink)s;border:1px solid %(accent)s;padding:3px 8px;}
-          QWidget#iiLigandDiagram QComboBox {font-size:12px; padding:3px 5px; min-height:20px;}
-          QWidget#iiLigandDiagram QComboBox[selectorChrome="true"] {padding:3px 30px 3px 8px;}
-          QWidget#iiLigandDiagram QComboBox[selectorChrome="true"]::drop-down {width:27px; border:0; background:transparent;}
+          QWidget#iiLigandDiagram QLabel {background:transparent; color:%(muted)s; font-size:11.5px;}
+          QWidget#iiLigandDiagram QLabel#iiDiagramViewLabel {color:%(text)s; font-size:12.5px; font-weight:600;}
+          QWidget#iiLigandDiagram QLabel#iiDiagramDisclaimer {color:%(muted)s; font-size:11px;}
+          QWidget#iiLigandDiagram QPushButton {background:%(surface)s; color:%(text)s; border:1px solid %(border)s;
+            border-radius:6px; font-size:11.5px; padding:3px 7px; min-height:20px;}
+          QWidget#iiLigandDiagram QPushButton:hover {background:%(hover)s; border-color:%(accent)s;}
+          QWidget#iiLigandDiagram QPushButton:disabled {color:%(disabled_ink)s; background:%(base)s; border-color:%(divider)s;}
+          QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow {background:%(accent_bg)s;color:%(accent)s;
+            border:1px solid %(accent_border)s;border-radius:6px;padding:3px 8px;font-weight:600;}
+          QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow:hover {background:%(selected)s;color:%(select_ink)s;border-color:%(accent)s;}
+          QWidget#iiLigandDiagram QComboBox {font-size:11.5px; padding:2px 6px; min-height:22px; border-radius:6px;}
+          QWidget#iiLigandDiagram QComboBox[selectorChrome="true"] {padding:2px 26px 2px 8px;}
+          QWidget#iiLigandDiagram QComboBox[selectorChrome="true"]::drop-down {width:24px; border:0; background:transparent;}
           QWidget#iiLigandDiagram QComboBox[selectorChrome="true"]::down-arrow {image:none; width:0; height:0;}
-          QWidget#iiLigandDiagram QGraphicsView {background:%(base)s; border:0;}
+          QWidget#iiLigandDiagram QGraphicsView {background:%(canvas)s; border:1px solid %(divider)s; border-radius:8px;}
+          QFrame#iiZoomOverlay {background:%(surface)s; border:1px solid %(border)s; border-radius:6px;}
+          QWidget#iiLigandDiagram QPushButton#iiZoomStep {
+            background:transparent; color:%(text)s; border:0; border-radius:4px;
+            padding:0px; min-height:0px; font-size:13px; font-weight:600;
+          }
+          QWidget#iiLigandDiagram QPushButton#iiZoomFit {
+            background:transparent; color:%(text)s; border:0; border-left:1px solid %(divider)s;
+            border-radius:0px; padding:0px 7px; min-height:20px; font-size:11.5px;
+          }
+          QWidget#iiLigandDiagram QPushButton#iiZoomStep:hover,
+          QWidget#iiLigandDiagram QPushButton#iiZoomFit:hover {background:%(hover)s; border-color:transparent;}
+          QLabel#iiZoomReadout {color:%(muted)s; font-size:11px; padding:0 3px;}
         """ % theme.values)
+        self.expand_button.setIcon(line_icon("popout", theme.values["accent"], 13))
         self.overview_button.apply_theme(theme)
         self.progress_widget.apply_theme(theme)
         self.layout_menu.setPalette(theme.palette(self.layout_menu.palette()))
         self.layout_menu.setAttribute(_QT.WA_TranslucentBackground,False)
         self.layout_menu.setAutoFillBackground(True)
-        self.layout_menu.setStyleSheet("QMenu {background:%(base)s;color:%(text)s;border:1px solid %(border)s;padding:5px 0;} QMenu::item {padding:6px 22px;} QMenu::item:selected {background:%(selected)s;color:%(select_ink)s;} QMenu::separator {height:1px;background:%(border)s;margin:4px 8px;}" % theme.values)
-        self.scene.setBackgroundBrush(QtGui.QColor(theme.values["base"]))
+        self.layout_menu.setStyleSheet("QMenu {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;border-radius:0;padding:6px 4px;} QMenu::item {padding:6px 20px;border-radius:4px;} QMenu::item:selected {background:%(selected)s;color:%(select_ink)s;} QMenu::separator {height:1px;background:%(border)s;margin:4px 8px;}" % theme.values)
+        self.scene.setBackgroundBrush(QtGui.QColor(theme.values["canvas"]))
         if self._expanded_dialog is not None:
             self._expanded_dialog.apply_theme()
         self._rebuild()
+        self._position_zoom_overlay()
 
     def set_rows(self, result, visible_indices, *, defer=False):
         self._layout_deferred = bool(defer and result is not None)
@@ -963,13 +755,17 @@ class LigandDiagram(QtWidgets.QWidget):
         self._peptide_warning = "；".join(dict.fromkeys(warning_text))
         self.hint.setText(restore_warning or self._peptide_warning or (
             "点击左上方“返回全部接触”或按 Alt＋← 返回总览；Ctrl＋滚轮缩放。" if detail else
-            "点击编号、索引或虚线查看单条接触；Ctrl＋滚轮缩放。"))
-        kinds = [kind for kind in COLORS if any(row["type"] == kind for row in model.get("rows", ()))]
-        type_legend = "　".join("<span style='color:{}'>━ {}</span>".format(
-            self.kind_color(kind).name(), escape(_NAMES.get(kind, kind))) for kind in kinds)
+            "点击距离标注、索引或虚线查看单条接触；~ 表示肽链截断；Ctrl＋滚轮缩放。"))
+        rows_all = model.get("rows", ())
+        kinds = [(kind, sum(1 for row in rows_all if row["type"] == kind)) for kind in COLORS]
+        kinds = [(kind, cnt) for kind, cnt in kinds if cnt > 0]
+        type_legend = "　".join("<span style='color:{}'>┄{} {} ({})</span>".format(
+            self.kind_color(kind).name(),
+            "▸" if kind in ("hbond", "halogen_bond") else "",
+            escape(_NAMES.get(kind, kind)), cnt) for kind, cnt in kinds)
         region_legend = self.region_legend_html()
         self.legend.setText((region_legend + "<br>" if region_legend else "") + type_legend
-                            + ("<br>长虚线：符合判据　点线：候选" if kinds else ""))
+                            + ("<br>虚线：符合判据　点线：候选　箭头：供体 → 受体" if kinds else ""))
         self.legend.setToolTip("A/B 表示分析目标身份，链名保留原结构标识。标题颜色区分区域，虚线颜色表示相互作用类型。"
                                if region_legend else "")
         for button in (self.fit_button, self.zoom_in, self.zoom_out, self.expand_button):
@@ -1162,7 +958,7 @@ class LigandDiagram(QtWidgets.QWidget):
         if event.button()!=_QT.LeftButton or not self.edit_drag_available():return False
         if not view.viewport().rect().contains(event.pos()):return False
         if self.has_active_drag():self.finish_fragment_drag(self._fragment_drag['group'])
-        group=self._pick_drag_fragment(view,event.localPos())
+        group=self._pick_drag_fragment(view,event_posf(event))
         if group is None:return False
         self.select_fragment(group.occurrence,bool(event.modifiers()&_QT.ControlModifier))
         if event.modifiers()&_QT.ControlModifier:
@@ -1177,7 +973,7 @@ class LigandDiagram(QtWidgets.QWidget):
             return True
         if not self.begin_fragment_drag(group):return True
         drag=self._fragment_drag
-        drag.update(controller=True,view=view,anchor=QtCore.QPointF(event.localPos()),
+        drag.update(controller=True,view=view,anchor=QtCore.QPointF(event_posf(event)),
                     inverse=view.transform().inverted()[0])
         group._dragging=True
         view.setFocus(_QT.MouseFocusReason)
@@ -1197,10 +993,10 @@ class LigandDiagram(QtWidgets.QWidget):
         return True
 
     def drag_mouse_move(self,view,event):
-        return self._drag_pointer(view,event.localPos())
+        return self._drag_pointer(view,event_posf(event))
 
     def drag_mouse_release(self,view,event):
-        if event.button()!=_QT.LeftButton or not self._drag_pointer(view,event.localPos()):return False
+        if event.button()!=_QT.LeftButton or not self._drag_pointer(view,event_posf(event)):return False
         self.finish_fragment_drag(self._fragment_drag['group'])
         return True
 
@@ -1337,6 +1133,8 @@ class LigandDiagram(QtWidgets.QWidget):
         self.drag_finished.emit()
 
     def eventFilter(self,watched,event):
+        if watched in (self.view, self.view.viewport()) and event.type() in (QtCore.QEvent.Resize, QtCore.QEvent.Show):
+            self._position_zoom_overlay()
         if self._fragment_drag is not None:
             drag=self._fragment_drag;view=drag.get('view')
             relevant=(self,view,view.viewport() if view else None,view.window() if view else None)
@@ -1350,8 +1148,8 @@ class LigandDiagram(QtWidgets.QWidget):
                 self.finish_fragment_drag(drag['group'])
             elif drag.get('controller') and watched is not view.viewport() and event.type() in (
                     QtCore.QEvent.MouseMove,QtCore.QEvent.MouseButtonRelease):
-                if hasattr(event,'globalPos'):
-                    self._drag_pointer(view,view.viewport().mapFromGlobal(event.globalPos()))
+                if hasattr(event,'globalPosition') or hasattr(event,'globalPos'):
+                    self._drag_pointer(view,view.viewport().mapFromGlobal(event_global_pos(event)))
                     if event.type()==QtCore.QEvent.MouseButtonRelease and event.button()==_QT.LeftButton:
                         self.finish_fragment_drag(drag['group'])
                     return True
@@ -1686,6 +1484,23 @@ class LigandDiagram(QtWidgets.QWidget):
                     return edge.path().pointAtPercent(.7)
         return QtCore.QPointF()
 
+    def _position_zoom_overlay(self):
+        if not hasattr(self, "zoom_overlay"):
+            return
+        viewport = self.view.viewport()
+        self.zoom_overlay.adjustSize()
+        size = self.zoom_overlay.sizeHint()
+        x = max(6, viewport.width() - size.width() - 8)
+        y = max(6, viewport.height() - size.height() - 8)
+        self.zoom_overlay.setGeometry(x, y, size.width(), size.height())
+        self.zoom_overlay.raise_()
+
+    def _sync_zoom_readout(self):
+        if hasattr(self, "zoom_readout"):
+            pct = max(1, round((self.view.transform().m11() or 1.0) * 100))
+            self.zoom_readout.setText("{}%".format(pct))
+            self._position_zoom_overlay()
+
     def fit_width(self):
         self._manual_zoom = False
         self._fit_scene()
@@ -1698,12 +1513,14 @@ class LigandDiagram(QtWidgets.QWidget):
             if self.view.transform().m11() > 1.2:
                 self.view.resetTransform()
                 self.view.scale(1.2, 1.2)
+        self._sync_zoom_readout()
 
     def zoom(self, factor):
         current = self.view.transform().m11()
         target = max(.2, min(4., current*factor))
         self._manual_zoom = True
         self.view.scale(target/current, target/current)
+        self._sync_zoom_readout()
 
     def render_figure(self,painter,target=None,source=None):
         """Paint canonical figure order without changing the live selection."""
@@ -1814,33 +1631,35 @@ class LigandDiagram(QtWidgets.QWidget):
             font.setWeight(QtGui.QFont.DemiBold)
             painter.setFont(font)
             painter.setPen(QtGui.QColor(self.theme.values["text"]))
-            snapshot = "旧快照 · " if self.result.get("source_validation", {}).get("status") == "changed" else ""
-            painter.drawText(QtCore.QRectF(16, 10, width-32, 25), _QT.AlignLeft | _QT.AlignVCenter, snapshot+title)
+            from .i18n import tr
+            snapshot = tr("旧快照 · ") if self.result.get("source_validation", {}).get("status") == "changed" else ""
+            painter.drawText(QtCore.QRectF(16, 10, width-32, 25), _QT.AlignLeft | _QT.AlignVCenter, snapshot+tr(title))
             font.setPixelSize(11)
             font.setWeight(QtGui.QFont.Normal)
             painter.setFont(font)
             painter.setPen(QtGui.QColor(self.theme.values["muted"]))
-            painter.drawText(QtCore.QRectF(16, 37, width-32, 20), _QT.AlignLeft | _QT.AlignVCenter, disclaimer)
-            painter.drawText(QtCore.QRectF(16, 60, width-32, 28), _QT.AlignLeft | _QT.AlignVCenter | _QT.TextWordWrap, self.count_label.text()+"　长虚线：符合判据　点线：候选")
+            painter.drawText(QtCore.QRectF(16, 37, width-32, 20), _QT.AlignLeft | _QT.AlignVCenter, tr(disclaimer))
+            painter.drawText(QtCore.QRectF(16, 60, width-32, 28), _QT.AlignLeft | _QT.AlignVCenter | _QT.TextWordWrap, tr(self.count_label.text())+"　"+tr("长虚线：符合判据")+"　"+tr("点线：候选"))
             if regional:
                 region_x = 16.
                 for side in ("A", "B"):
                     color = QtGui.QColor(self.theme.values["side_" + side.lower()])
                     painter.fillRect(QtCore.QRectF(region_x, 94, 7, 7), color)
-                    label_width = metric.horizontalAdvance(region_labels[side]) + 4
+                    rlabel = tr(region_labels[side])
+                    label_width = metric.horizontalAdvance(rlabel) + 4
                     painter.setPen(color)
                     painter.drawText(QtCore.QRectF(region_x+13, 88, label_width, 20),
-                                     _QT.AlignLeft | _QT.AlignVCenter, region_labels[side])
+                                     _QT.AlignLeft | _QT.AlignVCenter, rlabel)
                     region_x += label_width+35
                 painter.setPen(QtGui.QColor(self.theme.values["muted"]))
             if warning:
-                painter.drawText(QtCore.QRectF(16, 88+region_height, width-32, warning_height), _QT.AlignLeft | _QT.AlignTop | _QT.TextWordWrap, warning)
+                painter.drawText(QtCore.QRectF(16, 88+region_height, width-32, warning_height), _QT.AlignLeft | _QT.AlignTop | _QT.TextWordWrap, tr(warning))
             self.render_figure(painter, QtCore.QRectF((width-bounds.width())/2, header, bounds.width(), bounds.height()), bounds)
             for kind, x, y in legend_entries:
                 painter.setPen(QtGui.QPen(self.kind_color(kind), 1.8))
                 painter.drawLine(QtCore.QPointF(x, height-19-legend_y+y), QtCore.QPointF(x+14, height-19-legend_y+y))
                 painter.setPen(QtGui.QColor(self.theme.values["muted"]))
-                caption = _NAMES[kind]
+                caption = tr(_NAMES[kind])
                 painter.drawText(QtCore.QRectF(x+19, height-29-legend_y+y, 100, 20), _QT.AlignLeft | _QT.AlignVCenter, caption)
         finally:
             painter.end()

@@ -6,13 +6,176 @@ or affinity. Failed or incompatible frames remain None, never a zero count.
 No PyMOL calls, coordinate reads, trajectory analysis or third-party imports
 are needed here. Callers cache this view until the result or filters change.
 """
-from math import isfinite
+from math import isfinite, sqrt
 from numbers import Integral, Real
 
 
-KINDS = ('hbond', 'hydrophobic', 'salt_bridge', 'pi_stacking', 'cation_pi', 'water_bridge')
-TYPE_NAMES = dict(zip(KINDS, ('氢键', '疏水', '盐桥', 'π–π', '阳离子–π', '水桥')))
+KINDS = ('hbond', 'hydrophobic', 'salt_bridge', 'pi_stacking', 'cation_pi',
+         'water_bridge', 'halogen_bond', 'metal_coordination')
+TYPE_NAMES = dict(zip(KINDS, ('氢键', '疏水', '盐桥', 'π–π', '阳离子–π', '水桥', '卤键', '金属配位')))
 EVIDENCE_NAMES = {'matched': '符合判据', 'candidate': '候选'}
+LIGHT_KIND_COLORS = {
+    'hbond': '#0e8599', 'hydrophobic': '#c2710c', 'salt_bridge': '#8648a8',
+    'pi_stacking': '#2f65b5', 'cation_pi': '#c0446b', 'water_bridge': '#1d8f7a',
+    'halogen_bond': '#c84b2c', 'metal_coordination': '#5c8a1f',
+}
+DARK_KIND_COLORS = {
+    'hbond': '#4dc9db', 'hydrophobic': '#f0b14b', 'salt_bridge': '#c596dc',
+    'pi_stacking': '#7aaef0', 'cation_pi': '#eb92ae', 'water_bridge': '#6cd4b8',
+    'halogen_bond': '#f27c5e', 'metal_coordination': '#a6d65c',
+}
+
+
+def kind_color(kind, dark=True):
+    """Return canonical hex color for an interaction kind on dark or light surfaces."""
+    palette = DARK_KIND_COLORS if dark else LIGHT_KIND_COLORS
+    return palette.get(kind, '#9aa4b2' if dark else '#64748b')
+DISTANCE_THRESHOLDS = {
+    'hbond': ('hbond_distance', 3.5),
+    'hydrophobic': ('hydrophobic_distance', 4.0),
+    'salt_bridge': ('salt_distance', 5.5),
+    'pi_stacking': ('ring_distance', 5.5),
+    'cation_pi': ('cation_pi_distance', 6.0),
+    'water_bridge': ('water_distance', 3.5),
+    'halogen_bond': ('halogen_distance', 3.7),
+    'metal_coordination': ('metal_distance', 2.8),
+}
+
+
+def distance_threshold(kind, settings=None):
+    """Return the configured distance cutoff (Å) for ``kind`` without mutating inputs."""
+    spec = DISTANCE_THRESHOLDS.get(kind)
+    if spec is None:
+        return None
+    key, default = spec
+    raw = (settings or {}).get(key, default)
+    try:
+        value = float(raw)
+        return value if isfinite(value) and value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def contact_metrics(row):
+    """Compute read-only persistence and distance statistics for one contact row.
+
+    - ``mean`` / ``std``: arithmetic mean and sample standard deviation (n-1, 0.0 for n==1)
+      over actually observed occurrences; absent and NA frames are never imputed.
+    - ``max_run``: longest contiguous streak of ``1`` in ``state_values``; both ``0`` and
+      ``None`` (NA) reset the streak so missing frames never bridge a run.
+    - ``nearest`` / ``median_occ``: deterministic representative occurrences for 3D jump.
+    """
+    occurrences = row.get('occurrences') or ()
+    distances = [float(item['distance']) for item in occurrences]
+    count = len(distances)
+    if count:
+        mean = sum(distances) / count
+        if count >= 2:
+            variance = sum((value - mean) ** 2 for value in distances) / (count - 1)
+            std = sqrt(max(0.0, variance))
+        else:
+            std = 0.0
+        nearest = min(occurrences, key=lambda item: (float(item['distance']), int(item['state']), int(item['index'])))
+        target_median = row.get('median')
+        if target_median is None:
+            ordered = sorted(distances)
+            mid = count // 2
+            target_median = ordered[mid] if count % 2 else (ordered[mid - 1] + ordered[mid]) / 2.0
+        median_occ = min(
+            occurrences,
+            key=lambda item: (abs(float(item['distance']) - float(target_median)), int(item['state']), int(item['index'])),
+        )
+    else:
+        mean = std = nearest = median_occ = None
+    best_run = current_run = 0
+    for value in row.get('state_values') or ():
+        if value == 1:
+            current_run += 1
+            if current_run > best_run:
+                best_run = current_run
+        else:
+            current_run = 0
+    valid_frames = int(row.get('valid_frames') or 0)
+    max_run_fraction = (best_run / valid_frames) if valid_frames > 0 else None
+    return dict(
+        mean=mean,
+        std=std,
+        max_run=best_run,
+        max_run_fraction=max_run_fraction,
+        nearest=nearest,
+        median_occ=median_occ,
+    )
+
+
+def export_contact_distances(row, path, *, states, x=None, axis_label='构象编号'):
+    """Export one contact's per-frame presence and observed distance (Å) to CSV.
+
+    Absent and NA frames leave ``distance_A`` empty; values are never imputed.
+    """
+    import csv
+    from pathlib import Path
+    state_values = row.get('state_values') or ()
+    if len(state_values) != len(states):
+        raise ValueError('接触逐构象长度与构象编号不一致。')
+    axis = states if (x is None or len(x) != len(states)) else x
+    occ_map = {int(o['state']): float(o['distance']) for o in (row.get('occurrences') or ())}
+    target = Path(path).expanduser().absolute()
+    if not target.parent.is_dir():
+        raise ValueError('导出目录不存在。')
+    pair = residue_pair_label(row)
+    kind = TYPE_NAMES.get(row.get('type', ''), row.get('type', ''))
+    evidence = EVIDENCE_NAMES.get(row.get('status', ''), row.get('status', ''))
+    tmp = target.with_suffix(target.suffix + '.tmp')
+    try:
+        with tmp.open('w', newline='', encoding='utf-8-sig') as handle:
+            writer = csv.writer(handle)
+            writer.writerow(['state', axis_label, 'status', 'distance_A', 'pair', 'type', 'evidence'])
+            for state, axis_val, flag in zip(states, axis, state_values):
+                if flag is None:
+                    status_str, dist_str = 'NA', ''
+                elif flag == 1:
+                    status_str = 'present'
+                    dist_val = occ_map.get(int(state))
+                    dist_str = '{:.3f}'.format(dist_val) if dist_val is not None else ''
+                else:
+                    status_str, dist_str = 'absent', ''
+                writer.writerow([state, axis_val, status_str, dist_str, pair, kind, evidence])
+        tmp.replace(target)
+    except Exception:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+    return target
+
+
+def active_frame_summary(counts, valid_mask):
+    """Aggregate per-frame total active contact groups across displayed series.
+
+    Invalid frames remain ``None`` and are excluded from mean/SD.
+    """
+    if not valid_mask:
+        return (), None, None
+    totals = []
+    valid_totals = []
+    for index, available in enumerate(valid_mask):
+        if not available:
+            totals.append(None)
+            continue
+        frame_sum = sum(series['values'][index] for series in counts)
+        totals.append(frame_sum)
+        valid_totals.append(frame_sum)
+    if not valid_totals:
+        return tuple(totals), None, None
+    mean = sum(valid_totals) / len(valid_totals)
+    if len(valid_totals) >= 2:
+        variance = sum((value - mean) ** 2 for value in valid_totals) / (len(valid_totals) - 1)
+        std = sqrt(max(0.0, variance))
+    else:
+        std = 0.0
+    return tuple(totals), mean, std
 
 
 def _integer(value, name, minimum=0):
@@ -211,12 +374,13 @@ def build_chart_data(statistics, rows=None, *, top_n=8, time_step_ns=None,
                    values=tuple(grouped[(kind, evidence)]))
               for kind in KINDS for evidence in ('matched', 'candidate')
               if (kind, evidence) in grouped]
+    total_counts, _, _ = active_frame_summary(counts, valid)
     base = dict(title=str(title), states=states, x=states, axis_label='构象编号',
                 time_step_ns=None, time_origin_ns=0.0, ranking=(), timeline=(),
                 _ranked_entries=tuple(entries),
                 total_frames=total, valid_frames=valid_count, invalid_frames=invalid_count,
                 total_groups=len(statistics['rows']), displayed_groups=len(entries),
-                counts=counts, valid_mask=valid,
+                counts=counts, total_counts=total_counts, valid_mask=valid,
                 group_definition='接触组 = 残基对 × 相互作用类型 × 证据状态；候选与符合判据分别统计。',
                 distance_definition='距离仅指接触出现时的最小报告距离；无接触构象不补值。',
                 interpretation='出现率以有效构象为分母；失败或不兼容构象为 NA，不作为零接触。')

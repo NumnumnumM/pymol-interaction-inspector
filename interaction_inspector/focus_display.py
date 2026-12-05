@@ -22,6 +22,7 @@ ELEMENT_COLORS = {
 _MEANINGS = {
     "hbond": "D-A", "hydrophobic": "Nearest atoms", "salt_bridge": "Charge centers",
     "pi_stacking": "Ring centers", "cation_pi": "Cation-ring",
+    "halogen_bond": "X-Y", "metal_coordination": "M-L",
 }
 def _native_radii(scene):
     """Read existing native sticks; add no settings or styles to source atoms."""

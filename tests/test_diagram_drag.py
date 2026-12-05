@@ -68,7 +68,7 @@ import sys,unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from pymol.Qt import QtCore,QtWidgets
+from interaction_inspector.qt_compat import QtCore,QtWidgets
 app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 class Privacy(QtCore.QObject):
     def eventFilter(self,obj,event):

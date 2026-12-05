@@ -77,6 +77,23 @@ class DistributionTests(unittest.TestCase):
             self.build()
         self.assertFalse(self.output.exists())
 
+    def test_archive_includes_locale_json_files_and_skips_other_locale_junk(self):
+        locales = self.package / "locales"
+        locales.mkdir()
+        en_payload = b'{"_meta": {"code": "en_US"}, "exact": {}}\n'
+        (locales / "en_US.json").write_bytes(en_payload)
+        (locales / "notes.txt").write_bytes(b"ignore me")
+        artifact = self.build()
+        with ZipFile(artifact) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(set(archive.namelist()), {
+                "interaction_inspector/__init__.py",
+                "interaction_inspector/plugin.py",
+                "interaction_inspector/locales/en_US.json",
+                "interaction_inspector/LICENSE",
+            })
+            self.assertEqual(archive.read("interaction_inspector/locales/en_US.json"), en_payload)
+
 
 if __name__ == "__main__":
     unittest.main()

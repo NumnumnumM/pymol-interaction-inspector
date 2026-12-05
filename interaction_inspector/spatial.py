@@ -145,53 +145,70 @@ def _grid(first, second, cutoff, scan_progress=None, check_cancel=None):
     queries, indexed = (second, first) if reverse else (first, second)
     floor = math.floor
     distance_between = math.dist
-
-    def cell(point):
-        return (floor(point[0] / cutoff), floor(point[1] / cutoff),
-                floor(point[2] / cutoff))
+    max_ratio = _MAX_GRID_RATIO
 
     query_cells = []
     for n, (_, coords) in enumerate(queries):
-        if check_cancel is not None and n and n % 256 == 0:
+        if check_cancel is not None and n and (n & 255) == 0:
             check_cancel()
-        ratios = (coords[0]/cutoff, coords[1]/cutoff, coords[2]/cutoff)
-        if not all(-_MAX_GRID_RATIO <= value <= _MAX_GRID_RATIO for value in ratios):
+        rx = coords[0] / cutoff
+        ry = coords[1] / cutoff
+        rz = coords[2] / cutoff
+        if not (-max_ratio <= rx <= max_ratio and -max_ratio <= ry <= max_ratio and -max_ratio <= rz <= max_ratio):
             yield from _exact(queries, indexed, cutoff, reverse, scan_progress, check_cancel)
             return
-        query_cells.append((ratios, tuple(floor(value) for value in ratios)))
-    grid = defaultdict(list)
+        query_cells.append(((rx, ry, rz), (floor(rx), floor(ry), floor(rz))))
+    grid = {}
+    grid_get = grid.get
     bounds = _query_box(queries, indexed, cutoff)
     try:
         if bounds is None:
-            for n, (endpoint, coords) in enumerate(indexed):
-                if check_cancel is not None and n % 256 == 0:
+            for n, entry in enumerate(indexed):
+                if check_cancel is not None and (n & 255) == 0:
                     check_cancel()
-                grid[cell(coords)].append((endpoint, coords))
+                coords = entry[1]
+                key = (floor(coords[0] / cutoff), floor(coords[1] / cutoff), floor(coords[2] / cutoff))
+                bucket = grid_get(key)
+                if bucket is None:
+                    grid[key] = [entry]
+                else:
+                    bucket.append(entry)
         else:
             (x0, y0, z0), (x1, y1, z1) = bounds
-            for n, (endpoint, coords) in enumerate(indexed):
-                if check_cancel is not None and n % 256 == 0:
+            for n, entry in enumerate(indexed):
+                if check_cancel is not None and (n & 255) == 0:
                     check_cancel()
-                if x0 <= coords[0] <= x1 and y0 <= coords[1] <= y1 and z0 <= coords[2] <= z1:
-                    grid[cell(coords)].append((endpoint, coords))
+                coords = entry[1]
+                cx, cy, cz = coords[0], coords[1], coords[2]
+                if x0 <= cx <= x1 and y0 <= cy <= y1 and z0 <= cz <= z1:
+                    key = (floor(cx / cutoff), floor(cy / cutoff), floor(cz / cutoff))
+                    bucket = grid_get(key)
+                    if bucket is None:
+                        grid[key] = [entry]
+                    else:
+                        bucket.append(entry)
     except (OverflowError, ValueError):
         yield from _exact(queries, indexed, cutoff, reverse, scan_progress, check_cancel)
         return
 
     scanned = 0
     total_queries = max(1, len(queries))
+    normal_triple = (_NORMAL_AXIS, _NORMAL_AXIS, _NORMAL_AXIS)
     for n, (endpoint, coords) in enumerate(queries):
         if check_cancel is not None:
             check_cancel()
         if scan_progress is not None:
             scan_progress(n / total_queries)
-        ratios, (x, y, z) = query_cells[n]
-        axes = tuple(_axis_offsets(value, integer) for value, integer in zip(ratios, (x, y, z)))
-        offsets = _OFFSETS if axes == (_NORMAL_AXIS,)*3 else product(*axes)
+        (rx, ry, rz), (x, y, z) = query_cells[n]
+        axes = (_axis_offsets(rx, x), _axis_offsets(ry, y), _axis_offsets(rz, z))
+        offsets = _OFFSETS if axes == normal_triple else product(*axes)
         for dx, dy, dz in offsets:
-            for other_id, other in grid.get((x + dx, y + dy, z + dz), ()):
+            bucket = grid_get((x + dx, y + dy, z + dz))
+            if bucket is None:
+                continue
+            for other_id, other in bucket:
                 scanned += 1
-                if check_cancel is not None and scanned % 256 == 0:
+                if check_cancel is not None and (scanned & 255) == 0:
                     check_cancel()
                 distance = distance_between(coords, other)
                 if distance <= cutoff:

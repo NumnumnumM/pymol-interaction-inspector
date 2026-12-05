@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 from pymol import cmd
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from . import bridge, __version__
 from .projects import make_project, read_project, write_project, ProjectError, json_data
@@ -51,8 +51,9 @@ class ProjectMixin:
 
     def save_project_dialog(self, _checked=False):
         suggested = getattr(self, "_project_path", "") or "interaction-analysis.iiproj"
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "保存分析项目", suggested,
-                                                       "Interaction Inspector 项目 (*.iiproj)")
+        from .i18n import tr
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("保存分析项目"), suggested,
+                                                       tr("Interaction Inspector 项目 (*.iiproj)"))
         if path:
             try:
                 self.save_project_file(path if Path(path).suffix else path+".iiproj")
@@ -157,15 +158,16 @@ class ProjectMixin:
         return [item[0] for item in staged]
 
     def open_project_dialog(self, _checked=False):
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "打开分析项目", "",
-                                                       "Interaction Inspector 项目 (*.iiproj);;JSON (*.json)")
+        from .i18n import tr
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("打开分析项目"), "",
+                                                       tr("Interaction Inspector 项目 (*.iiproj);;JSON (*.json)"))
         if not path:
             return
-        progress = QtWidgets.QProgressDialog("恢复项目结构与分析…", "取消", 0, 100, self)
+        progress = QtWidgets.QProgressDialog(tr("恢复项目结构与分析…"), tr("取消"), 0, 100, self)
         progress.setWindowModality(QtCore.Qt.WindowModal)
         progress.setMinimumDuration(0)
         def update(index, count):
-            progress.setLabelText("恢复项目 · {} / {} 个体系".format(index, count))
+            progress.setLabelText(tr("恢复项目 · {} / {} 个体系".format(index, count)))
             progress.setValue(round(index/count*100))
             QtWidgets.QApplication.processEvents()
             return not progress.wasCanceled()
@@ -226,8 +228,9 @@ class ProjectMixin:
         return pages
 
     def export_report_dialog(self, _checked=False):
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "导出离线交互报告", "interaction-report.html",
-                                                       "HTML 离线报告 (*.html)")
+        from .i18n import tr
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("导出离线交互报告"), "interaction-report.html",
+                                                       tr("HTML 离线报告 (*.html)"))
         if path:
             try:
                 self.export_report_file(path if Path(path).suffix else path+".html")

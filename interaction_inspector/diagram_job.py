@@ -3,7 +3,7 @@ from copy import deepcopy
 from queue import SimpleQueue, Empty
 from threading import Thread
 from contextvars import ContextVar
-from pymol.Qt import QtCore
+from .qt_compat import QtCore
 from .diagram_routes import responsive_layout
 
 

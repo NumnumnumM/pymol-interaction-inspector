@@ -24,9 +24,13 @@ COLORS = {
     "pi_stacking": (0.345, 0.537, 0.847),
     "cation_pi": (0.769, 0.365, 0.471),
     "water_bridge": (0.196, 0.624, 0.522),
+    "halogen_bond": (0.90, 0.45, 0.32),
+    "metal_coordination": (0.58, 0.78, 0.28),
 }
 _RESULTS = {}
 _FOCI = {}
+_CLASH_CGO = {}
+_COVALENT_CGO = {}
 _SCENES = {}
 _RESULTS_GUARDS = {}
 _FOCUS_DISPLAYS = {}
@@ -51,8 +55,10 @@ def display_selections():
     from sys import modules
     surface = modules.get(__package__+".interface_area_dialog")
     surface_selections = surface.private_surface_selections() if surface is not None else set()
+    stage = modules.get(__package__+".stage_controls")
+    stage_selections = stage.private_stage_selections() if stage is not None else set()
     return (_scene_selections() | _context_selections() | private_selections()
-            | private_copy_selections() | surface_selections)
+            | private_copy_selections() | surface_selections | stage_selections)
 
 
 def result_guard(result):
@@ -335,7 +341,7 @@ def _draw_category(result, kind, rows, child, radius):
             markers.add(tuple(center))
         else:
             _dashes(data, start, end, row["status"] == "candidate", radius, color)
-            if kind in ("pi_stacking", "cation_pi"):
+            if kind in ("pi_stacking", "cation_pi", "metal_coordination"):
                 markers.update((tuple(start), tuple(end)))
     if markers:
         data.extend([cgo.COLOR, *color])
@@ -663,6 +669,13 @@ def set_visible(result, kind, visible):
 
 def _close_focus(group):
     """Release focus geometry and background leases even after source removal."""
+    for store in (_CLASH_CGO, _COVALENT_CGO):
+        obj = store.pop(group, None)
+        if obj and obj in cmd.get_names("objects"):
+            try:
+                cmd.delete(obj)
+            except Exception:
+                pass
     active = _FOCI.pop(group, None)
     display = _FOCUS_DISPLAYS.pop(group, None)
     context = _CONTEXTS.pop(group, None)
@@ -1079,3 +1092,60 @@ def inter_export(path, name="", csv_mode="concise"):
     if validation:
         result["source_validation"] = validation
     export_result(result, path, csv_mode=csv_mode)
+
+
+@_read_without_undo
+def focus_clash(result, clash, *, lock_camera=False):
+    """Highlight a steric clash pair (< 1.5 Å) in 3D PyMOL with a reversible red CGO marker."""
+    group = result["name"]
+    if _RESULTS.get(group) is not result or is_suspended(result):
+        return False
+    prev = _CLASH_CGO.pop(group, None)
+    if prev and prev in cmd.get_names("objects"):
+        cmd.delete(prev)
+    start = clash.get("a_point")
+    end = clash.get("b_point")
+    if not start or not end or len(start) != 3 or len(end) != 3:
+        return False
+    red = (0.95, 0.25, 0.25)
+    data = []
+    _dashes(data, start, end, False, 0.09, red)
+    data.extend([cgo.COLOR, *red, cgo.SPHERE, *start, 0.24, cgo.SPHERE, *end, 0.24])
+    name = cmd.get_unused_name("{}_clash".format(group), alwaysnumber=0)
+    cmd.load_cgo(data, name, state=result["state"], zoom=0)
+    cmd.set("static_singletons", 0, name, quiet=1)
+    if group in cmd.get_names("group_objects"):
+        cmd.group(group, name)
+    _CLASH_CGO[group] = name
+    if not lock_camera:
+        cmd.zoom(name, buffer=4.5, animate=0.3)
+    return True
+
+
+@_read_without_undo
+def focus_covalent_bond(result, bond, *, lock_camera=False):
+    """Highlight a cross-selection covalent bond (e.g., covalent warhead / disulfide) in 3D PyMOL."""
+    group = result["name"]
+    if _RESULTS.get(group) is not result or is_suspended(result):
+        return False
+    prev = _COVALENT_CGO.pop(group, None)
+    if prev and prev in cmd.get_names("objects"):
+        cmd.delete(prev)
+    start = bond.get("a_point")
+    end = bond.get("b_point")
+    if not start or not end or len(start) != 3 or len(end) != 3:
+        return False
+    gold = (0.98, 0.78, 0.22)
+    data = [
+        cgo.CYLINDER, *start, *end, 0.13, *gold, *gold,
+        cgo.COLOR, *gold, cgo.SPHERE, *start, 0.26, cgo.SPHERE, *end, 0.26,
+    ]
+    name = cmd.get_unused_name("{}_covalent".format(group), alwaysnumber=0)
+    cmd.load_cgo(data, name, state=result["state"], zoom=0)
+    cmd.set("static_singletons", 0, name, quiet=1)
+    if group in cmd.get_names("group_objects"):
+        cmd.group(group, name)
+    _COVALENT_CGO[group] = name
+    if not lock_camera:
+        cmd.zoom(name, buffer=5.0, animate=0.3)
+    return True

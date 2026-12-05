@@ -107,6 +107,7 @@ def suggested_export_stem(result, filtered=False, stale=False, map_image=False):
 _SCENE_TYPES = {
     "hbond": "HBOND", "hydrophobic": "HYDROPHOBIC", "salt_bridge": "SALT",
     "pi_stacking": "PISTACK", "cation_pi": "CATIONPI", "water_bridge": "WBRIDGE",
+    "halogen_bond": "HALOGEN", "metal_coordination": "METAL",
 }
 
 

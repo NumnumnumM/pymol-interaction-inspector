@@ -2,11 +2,13 @@
 
 from collections import Counter, defaultdict
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .bridge import COLORS
 from .evidence import _kind, _NAMES
+from .i18n import is_default_language, tr
 from .controls import paint_chevron
+from .ui_widgets import KINDS
 
 
 _ROLE = QtCore.Qt.UserRole
@@ -48,6 +50,16 @@ def _child_label(result, row):
         side = row["cation_side"]
         opposite = "B" if side == "A" else "A"
         return "{} 阳离子中心 ↔ {} 环心".format(side, opposite), "阳离子中心与芳香环中心的距离"
+    if kind == "halogen_bond":
+        a, b = _atom_name(result, row, "a"), _atom_name(result, row, "b")
+        if row.get("donor_side") == "B":
+            return b + " → " + a, "卤素供体–受体距离"
+        if row.get("donor_side") == "A":
+            return a + " → " + b, "卤素供体–受体距离"
+        return a + " ↔ " + b, "卤键间距"
+    if kind == "metal_coordination":
+        a, b = _atom_name(result, row, "a"), _atom_name(result, row, "b")
+        return a + " – " + b, "金属配位键距离"
     water = _short(row["water_residue"])
     return water + " · 端点间距", "两端重原子间距，桥接水为 " + row["water_residue"]
 
@@ -92,9 +104,9 @@ class PairTree(QtWidgets.QTreeWidget):
         self._disclosure_child = None
         self._mouse_down = False
         self._theme = None
-        self._swatch_color = None
-        self._kind_swatch = None
-        self._kind_foreground = None
+        self._swatch_theme_bg = None
+        self._kind_swatches = {}
+        self._kind_foregrounds = {}
         self._layout_width = None
         self._longest_value = ""
         self.currentItemChanged.connect(self._current_changed)
@@ -107,17 +119,22 @@ class PairTree(QtWidgets.QTreeWidget):
         v = theme.values
         self.setPalette(theme.palette(self.palette()))
         self.setStyleSheet("""
-          QTreeWidget#iiPairTree {background:%(base)s;
-            color:%(text)s; border:0; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:14px; font-weight:400;}
-          QTreeWidget#iiPairTree::item {padding:4px; border:0;}
+          QTreeWidget#iiPairTree {background:%(canvas)s;
+            color:%(text)s; border:1px solid %(divider)s; border-radius:8px;
+            font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+            font-size:13.5px; font-weight:400;}
+          QTreeWidget#iiPairTree::item {padding:5px 4px; border:0;}
           QTreeWidget#iiPairTree::item:hover {background:%(hover)s;}
           QTreeWidget#iiPairTree::item:selected, QTreeWidget#iiPairTree::item:selected:!active,
           QTreeWidget#iiPairTree::branch:selected {background:%(selected)s; color:%(select_ink)s;}
           QHeaderView::section {font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:12px; font-weight:600; background:%(base)s;
-            color:%(muted)s; padding:3px; border:0; border-bottom:1px solid %(border)s;}
+            font-size:12px; font-weight:600; background:%(surface)s;
+            color:%(muted)s; padding:4px; border:0; border-bottom:1px solid %(border)s;}
         """ % v)
+        if self._swatch_theme_bg != theme.background:
+            self._swatch_theme_bg = theme.background
+            self._kind_swatches.clear()
+            self._kind_foregrounds.clear()
         for item in self._children.values():
             self._color(item)
         for item in self._groups.values():
@@ -127,8 +144,13 @@ class PairTree(QtWidgets.QTreeWidget):
     def _color(self, item):
         kind = item.data(1, _ROLE)
         if kind and self._theme:
-            color = self._theme.values["muted"]
-            if self._swatch_color != color:
+            if self._swatch_theme_bg != self._theme.background:
+                self._swatch_theme_bg = self._theme.background
+                self._kind_swatches.clear()
+                self._kind_foregrounds.clear()
+            if kind not in self._kind_swatches:
+                raw = KINDS.get(kind, ("", self._theme.values["muted"]))[1]
+                color = self._theme.category(raw)
                 foreground = QtGui.QBrush(QtGui.QColor(color))
                 swatch = QtGui.QPixmap(7, 7)
                 swatch.fill(QtCore.Qt.transparent)
@@ -138,11 +160,10 @@ class PairTree(QtWidgets.QTreeWidget):
                 painter.setBrush(foreground)
                 painter.drawEllipse(QtCore.QRectF(1, 1, 5, 5))
                 painter.end()
-                self._swatch_color = color
-                self._kind_swatch = QtGui.QIcon(swatch)
-                self._kind_foreground = foreground
-            item.setForeground(1, self._kind_foreground)
-            item.setIcon(1, self._kind_swatch)
+                self._kind_swatches[kind] = QtGui.QIcon(swatch)
+                self._kind_foregrounds[kind] = foreground
+            item.setForeground(1, self._kind_foregrounds[kind])
+            item.setIcon(1, self._kind_swatches[kind])
 
     def _target(self, item):
         if item is None:
@@ -270,7 +291,10 @@ class PairTree(QtWidgets.QTreeWidget):
                           metric.horizontalAdvance(self._longest_value) + 9)
         # Allocate spare width to compound type summaries after reserving room
         # for two atom captions and the nested row's disclosure indentation.
-        type_width = max(76, min(128, width - value_width - 212))
+        if is_default_language():
+            type_width = max(76, min(128, width - value_width - 212))
+        else:
+            type_width = max(96, min(132, width - value_width - 184))
         self.setColumnWidth(1, type_width)
         self.setColumnWidth(2, value_width)
         first = width - value_width - type_width - self.indentation() - 10
@@ -284,7 +308,7 @@ class PairTree(QtWidgets.QTreeWidget):
         atom_label = item.data(0, _LABEL)
         first_metric = QtGui.QFontMetrics(item.font(0)) if atom_label else metric
         if atom_label:
-            caption = atom_label
+            caption = tr(atom_label)
             # Some native Qt styles paint with the view's stylesheet font even
             # when reporting a narrower item font before the dock is shown.
             measured = max(metric.horizontalAdvance(caption), first_metric.horizontalAdvance(caption))
@@ -310,14 +334,20 @@ class PairTree(QtWidgets.QTreeWidget):
         # visually grouped with their parent instead of forming a ruled grid.
         if self._theme and not index.parent().isValid() and index.row() > 0:
             color = QtGui.QColor(self._theme.values["border"])
-            color.setAlpha(100)
+            color.setAlpha(75)
             painter.save()
             painter.setPen(QtGui.QPen(color, 1))
             painter.drawLine(0, option.rect.top(), self.viewport().width(), option.rect.top())
             painter.restore()
         if self._theme and option.state & QtWidgets.QStyle.State_Selected:
-            rect = QtCore.QRect(option.rect.left(), option.rect.top(), 3, option.rect.height())
-            painter.fillRect(rect, QtGui.QColor(self._theme.values["mint"]))
+            painter.save()
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(self._theme.values["mint"]))
+            pill = QtCore.QRectF(option.rect.left() + 1, option.rect.top() + 3,
+                                 3.0, max(4.0, option.rect.height() - 6.0))
+            painter.drawRoundedRect(pill, 1.5, 1.5)
+            painter.restore()
 
     def drawBranches(self, painter, rect, index):
         if not self._theme or index.parent().isValid() or not self.model().hasChildren(index):

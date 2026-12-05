@@ -15,8 +15,9 @@ from .comparison import ComparisonError, contact_fingerprint, DISTANCE_DEFINITIO
 from .cross_comparison import comparison_blocker, comparison_label
 from .residue_mapping import plan_mapping, receptor_chains
 
-KINDS = ('hbond', 'hydrophobic', 'salt_bridge', 'pi_stacking', 'cation_pi', 'water_bridge')
-TYPE_NAMES = dict(zip(KINDS, ('氢键', '疏水', '盐桥', 'π–π', '阳离子–π', '水桥')))
+KINDS = ('hbond', 'hydrophobic', 'salt_bridge', 'pi_stacking', 'cation_pi',
+         'water_bridge', 'halogen_bond', 'metal_coordination')
+TYPE_NAMES = dict(zip(KINDS, ('氢键', '疏水', '盐桥', 'π–π', '阳离子–π', '水桥', '卤键', '金属配位')))
 
 
 def _groups(record):

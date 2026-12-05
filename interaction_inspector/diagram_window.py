@@ -3,7 +3,7 @@
 from collections import OrderedDict
 import math
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .controls import DiagramBackButton, ActionButton
 from .diagram_edit_controls import DiagramEditControls
@@ -54,18 +54,20 @@ class DiagramProgress(QtWidgets.QWidget):
             widget.setPalette(theme.palette(widget.palette()))
         self.setStyleSheet('''
           QWidget#iiDiagramProgress {background:%(base)s; border:0;}
-          QLabel#iiDiagramProgressStage {color:%(text)s; background:transparent; font-size:12px;}
+          QLabel#iiDiagramProgressStage {color:%(text)s; background:transparent; font-size:12px; font-weight:500;}
           QLabel#iiDiagramProgressElapsed {color:%(muted)s; background:transparent; font-size:12px;}
-          QProgressBar {border:0; border-radius:0; background:%(border)s;}
-          QProgressBar::chunk {background:%(accent)s; border:0; border-radius:0;}
-          QPushButton {background:transparent; color:%(muted)s; border:0; padding:2px 6px; min-height:20px; font-size:12px;}
-          QPushButton:hover {background:%(hover)s; color:%(text)s;}
+          QProgressBar {border:0; border-radius:2px; background:%(border)s;}
+          QProgressBar::chunk {background:%(accent)s; border:0; border-radius:2px;}
+          QPushButton {background:transparent; color:%(muted)s; border:1px solid transparent;
+            border-radius:6px; padding:2px 8px; min-height:20px; font-size:12px;}
+          QPushButton:hover {background:%(hover)s; border-color:%(border)s; color:%(text)s;}
         ''' % values)
 
     def sync(self):
+        from .i18n import tr
         state = self.owner.layout_progress_state()
-        self.stage_label.setText('正在生成配体图 · '+state['stage'])
-        self.elapsed_label.setText('已用 {:.1f} 秒'.format(state['elapsed']))
+        self.stage_label.setText(tr('正在生成配体图 · ' + state['stage']))
+        self.elapsed_label.setText(tr('已用 {:.1f} 秒'.format(state['elapsed'])))
         self.setVisible(state['active'])
 
 
@@ -88,7 +90,8 @@ def draw_edit_canvas(view,painter,exposed,owner):
     corner=view.mapFromScene(paper.topLeft())
     painter.resetTransform()
     font=QtGui.QFont(view.font());font.setPixelSize(11);painter.setFont(font)
-    painter.drawText(QtCore.QPointF(corner.x()+6,corner.y()-5),'可编辑画布 · 重叠仅提示')
+    from .i18n import tr
+    painter.drawText(QtCore.QPointF(corner.x()+6,corner.y()-5),tr('可编辑画布 · 重叠仅提示'))
     painter.restore()
 
 
@@ -340,6 +343,8 @@ class DiagramWindow(QtWidgets.QDialog):
         self.fullscreen_shortcut.activated.connect(self.toggle_fullscreen)
         owner.progress_changed.connect(self._sync_progress)
         self.apply_theme()
+        from .i18n import install_live_i18n
+        install_live_i18n(self)
 
     def _sync_progress(self):
         self.context_label.setText(self.owner.count_label.text())
@@ -361,20 +366,26 @@ class DiagramWindow(QtWidgets.QDialog):
             return
         self.setPalette(theme.palette(self.palette()))
         self.setStyleSheet("""
-          QDialog#iiDiagramWindow,QGraphicsView {background:%(base)s; color:%(text)s;}
-          QDialog#iiDiagramWindow {font-family:"Segoe UI","Microsoft YaHei UI",sans-serif; font-size:13px;}
+          QDialog#iiDiagramWindow {background:%(base)s; color:%(text)s;
+            font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif; font-size:13px;}
+          QGraphicsView {background:%(canvas)s; color:%(text)s; border:1px solid %(divider)s; border-radius:8px;}
           QLabel {background:transparent; color:%(text)s;}
           QLabel#iiDiagramHint {color:%(muted)s; font-size:12px;}
           QPushButton {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;
-                       border-radius:2px;padding:5px 10px;min-height:22px;}
-          QPushButton:hover {background:%(hover)s;}
-          QSlider::groove:horizontal {height:4px;background:%(border)s;}
-          QSlider::handle:horizontal {width:12px;margin:-5px 0;background:%(text)s;border-radius:2px;}
-          QScrollBar:vertical {background:%(base)s;width:10px;margin:0;}
-          QScrollBar:horizontal {background:%(base)s;height:10px;margin:0;}
-          QScrollBar::handle:vertical {background:%(border)s;border-radius:3px;min-height:30px;}
-          QScrollBar::handle:horizontal {background:%(border)s;border-radius:3px;min-width:30px;}
-          QGraphicsView > QWidget {background:%(base)s;}
+                       border-radius:6px;padding:5px 12px;min-height:22px;}
+          QPushButton:hover {background:%(hover)s;border-color:%(accent)s;}
+          QPushButton:disabled {color:%(disabled_ink)s;background:%(base)s;}
+          QSlider::groove:horizontal {height:4px;background:%(border)s;border-radius:2px;}
+          QSlider::sub-page:horizontal {background:%(accent)s;border-radius:2px;}
+          QSlider::handle:horizontal {width:14px;height:14px;margin:-5px 0;background:%(text)s;
+                       border:2px solid %(base)s;border-radius:7px;}
+          QSlider::handle:horizontal:hover {background:%(accent)s;}
+          QScrollBar:vertical {background:%(canvas)s;width:8px;margin:0;}
+          QScrollBar:horizontal {background:%(canvas)s;height:8px;margin:0;}
+          QScrollBar::handle:vertical {background:%(border)s;border-radius:4px;min-height:30px;}
+          QScrollBar::handle:horizontal {background:%(border)s;border-radius:4px;min-width:30px;}
+          QScrollBar::handle:hover {background:%(muted)s;}
+          QGraphicsView > QWidget {background:%(canvas)s;}
           QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;border:0;background:transparent;}
           QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
         """ % theme.values)
@@ -384,10 +395,11 @@ class DiagramWindow(QtWidgets.QDialog):
         # Native scroll-area containers may keep the Windows light palette
         # despite the dialog's QSS; style these local surfaces explicitly.
         scrollbar_style = """
-          QScrollBar:vertical {background:%(base)s;width:10px;margin:0;border:0;}
-          QScrollBar:horizontal {background:%(base)s;height:10px;margin:0;border:0;}
-          QScrollBar::handle:vertical {background:%(border)s;min-height:30px;}
-          QScrollBar::handle:horizontal {background:%(border)s;min-width:30px;}
+          QScrollBar:vertical {background:%(base)s;width:8px;margin:0;border:0;}
+          QScrollBar:horizontal {background:%(base)s;height:8px;margin:0;border:0;}
+          QScrollBar::handle:vertical {background:%(border)s;border-radius:4px;min-height:30px;}
+          QScrollBar::handle:horizontal {background:%(border)s;border-radius:4px;min-width:30px;}
+          QScrollBar::handle:hover {background:%(muted)s;}
           QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;border:0;background:transparent;}
           QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
         """ % theme.values

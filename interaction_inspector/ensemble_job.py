@@ -8,7 +8,7 @@ import socket
 from threading import Event, Thread
 import weakref
 
-from pymol.Qt import QtCore, QtWidgets
+from .qt_compat import QtCore, QtWidgets
 
 from .bridge import compute_analysis
 from .engine import AnalysisCancelled

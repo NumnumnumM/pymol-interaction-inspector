@@ -2,7 +2,7 @@
 
 在 PyMOL 中分析蛋白–小分子、多肽或蛋白之间的相互作用，结合二维化学结构与三维定位查看接触细节。
 
-**v2.16.2** · [下载安装包](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.16.2.zip) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
+**v2.17.0** · [下载安装包](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.17.0.zip) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
 
 ## 界面预览
 
@@ -10,7 +10,7 @@
   <a href="docs/images/ensemble-report-2.16.0.png"><img src="docs/images/ensemble-report-2.16.0.png" alt="多构象汇报画板：接触数量变化、出现率排行和接触分布" width="820"></a>
 </p>
 
-选择受体 A 和配体／第二蛋白 B，即可分析氢键、疏水接触、盐桥、π–π 堆积、阳离子–π 和水桥。支持同链区域自动排除、接触筛选、单条详情与三维定位。
+选择受体 A 和配体／第二蛋白 B，即可分析氢键、疏水接触、盐桥、π–π 堆积、阳离子–π、水桥、卤键与金属配位（含空间冲突提示）。支持同链区域自动排除、接触筛选、单条详情、三维定位及中英文界面实时切换。
 
 图示为公开 3PTB 生成的 4 个验证位姿，并非 MD 轨迹。二维出图另见[化学结构导出预览](docs/images/diagram-export-2.12.0.png)。
 
@@ -27,6 +27,8 @@
 | 项目与离线报告 | `.iiproj` 保存多体系、结构快照、筛选和布局；HTML 可离线缩放、搜索并查看接触证据。 |
 | 多构象汇报画板 | 在同一体系的已载入轨迹中统计接触出现比例，绘制数量变化、出现率排行和接触分布；可设置时间轴，导出 SVG／PDF／300 dpi PNG，保留完整数据与按需热图。 |
 | 界面埋藏面积 | 计算重原子 SASA 与每残基埋藏面积，并在独立结构副本上着色。 |
+| 中英文双语界面 | 顶部 **··· → 语言 / Language** 或设置面板支持简体中文与 English 实时切换，覆盖全部窗口、多构象表、二维图与离线报告。 |
+| 结合口袋与三维热点 | 支持半透明结合口袋透明度自定义，以及多构象接触出现率三维热点热力图一键投影与复原。 |
 
 项目操作与配体接触对比、多构象接触统计、界面面积工具位于顶部 **···** 菜单；详细步骤见[使用指南](docs/usage.md)。接触数、出现率和埋藏面积均不等同于结合能或亲和力。
 
@@ -53,7 +55,7 @@
 
 ## 安装
 
-1. 下载 [interaction_inspector-2.16.2.zip](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.16.2.zip)，无需解压。
+1. 下载 [interaction_inspector-2.17.0.zip](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.17.0.zip)，无需解压。
 2. 在 PyMOL 中选择 `Plugin → Plugin Manager → Install New Plugin`，安装该 ZIP。
 3. 重启 PyMOL，从插件菜单打开 **Interaction Inspector（相互作用分析）**。
 

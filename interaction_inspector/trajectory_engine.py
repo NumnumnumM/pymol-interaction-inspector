@@ -81,16 +81,25 @@ class _Inputs:
                 or not _same(a, self.a) or not _same(b, self.b)
                 or not _same(parameters, self.parameters) or not _same(nonzero_scopes, self.scopes)):
             return False
+        scalars = _SCALARS
+        missing = _MISSING
         for n, (raw, saved) in enumerate(zip(atoms, self.atoms)):
-            if n % 256 == 0:
+            if n & 255 == 0:
                 engine._check_cancel()
             if len(raw) != len(saved) + 1 or 'coord' not in raw:
                 return False
+            raw_get = raw.get
             for key, previous in saved.items():
-                current = raw.get(key, _MISSING)
+                current = raw_get(key, missing)
                 if current is previous:
                     continue
-                if type(current) is not type(previous) or not _same(current, previous):
+                t_cur = type(current)
+                if t_cur is not type(previous):
+                    return False
+                if t_cur in scalars:
+                    if current != previous:
+                        return False
+                elif not _same(current, previous):
                     return False
         return True
 
@@ -98,14 +107,20 @@ class _Inputs:
 def _coordinates(atoms, templates=None):
     """Validate all atoms, including filtered atoms, as ordinary _prepare does."""
     result = {} if templates is not None else None
+    isfinite = math.isfinite
     for n, raw in enumerate(atoms):
-        if n % 256 == 0:
+        if n & 255 == 0:
             engine._check_cancel()
-        coords = tuple(float(value) for value in raw['coord'])
-        if len(coords) != 3 or not all(math.isfinite(value) for value in coords):
+        c = raw['coord']
+        if len(c) != 3:
             raise ValueError('原子坐标无效：' + str(raw['id']))
-        if templates is not None and raw['id'] in templates:
-            result[raw['id']] = dict(templates[raw['id']], coord=coords)
+        cx, cy, cz = float(c[0]), float(c[1]), float(c[2])
+        if not (isfinite(cx) and isfinite(cy) and isfinite(cz)):
+            raise ValueError('原子坐标无效：' + str(raw['id']))
+        if templates is not None:
+            aid = raw['id']
+            if aid in templates:
+                result[aid] = dict(templates[aid], coord=(cx, cy, cz))
     return result
 
 

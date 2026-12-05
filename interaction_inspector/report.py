@@ -11,7 +11,8 @@ from .engine import DEFAULTS, summarize
 _DISTANCE_DEFINITIONS = {
     'hbond': 'donor_acceptor', 'hydrophobic': 'closest_atom_pair', 'salt_bridge': 'charge_centers',
     'pi_stacking': 'ring_centroids', 'cation_pi': 'cation_center_ring_centroid',
-    'water_bridge': 'endpoint_A_endpoint_B',
+    'water_bridge': 'endpoint_A_endpoint_B', 'halogen_bond': 'halogen_acceptor',
+    'metal_coordination': 'metal_donor',
 }
 
 def referenced_atom_ids(rows):
@@ -24,6 +25,9 @@ def referenced_atom_ids(rows):
             involved.update((a, b))
         if row.get("hydrogen_id"):
             involved.add(row["hydrogen_id"])
+        carbon_id = (row.get("geometry") or {}).get("carbon_id")
+        if carbon_id:
+            involved.add(carbon_id)
         if row.get("water_id"):
             involved.add(row["water_id"])
             for leg in ("leg_a", "leg_b"):

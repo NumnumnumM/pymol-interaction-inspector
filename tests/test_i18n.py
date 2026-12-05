@@ -1,0 +1,519 @@
+"""Regression tests for multi-language (i18n) support and live switching."""
+
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import time
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("II_DISABLE_SETTINGS_PERSISTENCE", "1")
+
+try:
+    from interaction_inspector.qt_compat import QtCore, QtWidgets
+except ImportError:
+    QtWidgets = None
+
+from interaction_inspector import i18n
+
+_ZH_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+class I18nCoreTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(i18n.set_language, i18n.DEFAULT_LANGUAGE, persist=False)
+        i18n.set_language(i18n.DEFAULT_LANGUAGE, persist=False)
+
+    def test_default_language_is_zh_cn_and_identity_passthrough(self):
+        self.assertEqual(i18n.get_language(), "zh_CN")
+        self.assertTrue(i18n.is_default_language())
+        self.assertFalse(i18n.is_english())
+        self.assertEqual(i18n.tr("相互作用分析"), "相互作用分析")
+        self.assertEqual(i18n.tr("氢键"), "氢键")
+
+    def test_available_languages_lists_zh_and_en(self):
+        langs = dict(i18n.available_languages())
+        self.assertIn("zh_CN", langs)
+        self.assertIn("en_US", langs)
+        self.assertEqual(langs["zh_CN"], "简体中文")
+        self.assertEqual(langs["en_US"], "English")
+
+    def test_en_us_catalog_is_valid_json_and_all_patterns_compile(self):
+        path = Path(i18n.__file__).resolve().parent / "locales" / "en_US.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["_meta"]["code"], "en_US")
+        self.assertTrue(data["exact"])
+        for pat, _repl in data["patterns"]:
+            re.compile(pat)
+
+    def test_tr_translates_exact_patterns_and_composed_segments_in_english(self):
+        i18n.set_language("en_US", persist=False)
+        self.assertTrue(i18n.is_english())
+        self.assertEqual(i18n.tr("相互作用分析"), "Interaction Inspector")
+        self.assertEqual(i18n.tr("氢键"), "H-Bond")
+        self.assertEqual(i18n.tr("3 体系"), "3 Systems")
+        self.assertEqual(i18n.tr("已用 1.2 秒"), "Elapsed 1.2 s")
+        composed = i18n.tr("打开时的图形快照 · demo · 紧凑总览 · 4 / 4 条 · 3 处残基结构")
+        self.assertFalse(_ZH_RE.search(composed), f"Unexpected CJK in: {composed!r}")
+
+
+def _scan_widget_cjk_leaks(widget, tag):
+    leaks = []
+    widgets = [widget] + list(widget.findChildren(QtWidgets.QWidget))
+    seen_menus = set()
+
+    def check(w, kind, val):
+        if isinstance(val, str) and _ZH_RE.search(val):
+            leaks.append((tag, type(w).__name__, kind, val))
+
+    def scan_menu(menu):
+        if menu is None or id(menu) in seen_menus or menu.property("_ii_skip_i18n"):
+            return
+        seen_menus.add(id(menu))
+        check(menu, "mtitle", menu.title())
+        for act in menu.actions():
+            if act.property("_ii_skip_i18n"):
+                continue
+            check(act, "action", act.text())
+            if isinstance(act, QtWidgets.QWidgetAction) and act.defaultWidget() is not None:
+                leaks.extend(_scan_widget_cjk_leaks(act.defaultWidget(), tag))
+            if act.menu() is not None:
+                scan_menu(act.menu())
+
+    for w in widgets:
+        if w.property("_ii_skip_i18n"):
+            continue
+        check(w, "wtitle", w.windowTitle())
+        if isinstance(w, QtWidgets.QGroupBox):
+            check(w, "gtitle", w.title())
+        elif isinstance(w, QtWidgets.QLabel):
+            check(w, "text", w.text())
+        elif isinstance(w, QtWidgets.QAbstractButton):
+            check(w, "text", w.fullText() if hasattr(w, "fullText") else w.text())
+            if hasattr(w, "menu") and w.menu() is not None:
+                scan_menu(w.menu())
+        elif isinstance(w, QtWidgets.QLineEdit):
+            check(w, "ph", w.placeholderText())
+            check(w, "val", w.text())
+        elif isinstance(w, QtWidgets.QPlainTextEdit):
+            check(w, "plain", w.toPlainText())
+        elif isinstance(w, QtWidgets.QTextBrowser):
+            check(w, "browser", w.toPlainText())
+        elif isinstance(w, QtWidgets.QTabWidget):
+            for i in range(w.count()):
+                check(w, f"tab_{i}", w.tabText(i))
+                check(w, f"tabtip_{i}", w.tabToolTip(i))
+        elif isinstance(w, QtWidgets.QComboBox):
+            for i in range(w.count()):
+                check(w, f"cb_{i}", w.itemText(i))
+        elif isinstance(w, QtWidgets.QListWidget):
+            for i in range(w.count()):
+                it = w.item(i)
+                if it is not None:
+                    check(w, f"list_{i}", it.text())
+                    check(w, f"listtip_{i}", it.toolTip())
+        elif isinstance(w, QtWidgets.QTableWidget):
+            for c in range(w.columnCount()):
+                hdr = w.horizontalHeaderItem(c)
+                if hdr is not None:
+                    check(w, f"hdr_{c}", hdr.text())
+            for r in range(w.rowCount()):
+                for c in range(w.columnCount()):
+                    cell = w.item(r, c)
+                    if cell is not None:
+                        check(w, f"cell_{r}_{c}", cell.text())
+                        check(w, f"celltip_{r}_{c}", cell.toolTip())
+        elif isinstance(w, QtWidgets.QTableView):
+            model = w.model()
+            if model is not None:
+                cols = min(model.columnCount(), 50)
+                rows = min(model.rowCount(), 50)
+                for c in range(cols):
+                    check(w, f"vhdr_{c}", model.headerData(c, QtCore.Qt.Horizontal, QtCore.Qt.DisplayRole))
+                for r in range(rows):
+                    for c in range(min(cols, 20)):
+                        idx = model.index(r, c)
+                        check(w, f"vcell_{r}_{c}", model.data(idx, QtCore.Qt.DisplayRole))
+                        check(w, f"vcelltip_{r}_{c}", model.data(idx, QtCore.Qt.ToolTipRole))
+        elif isinstance(w, QtWidgets.QTreeWidget):
+            hdr = w.headerItem()
+            if hdr is not None:
+                for c in range(w.columnCount()):
+                    check(w, f"hdr_{c}", hdr.text(c))
+            stack = [w.topLevelItem(i) for i in range(w.topLevelItemCount())]
+            while stack:
+                node = stack.pop()
+                if node is None:
+                    continue
+                for c in range(w.columnCount()):
+                    check(w, f"tree_c{c}", node.text(c))
+                    check(w, f"treetip_c{c}", node.toolTip(c))
+                for k in range(node.childCount()):
+                    stack.append(node.child(k))
+        elif isinstance(w, QtWidgets.QMenu):
+            scan_menu(w)
+        for act in QtWidgets.QWidget.actions(w):
+            if act.property("_ii_skip_i18n"):
+                continue
+            check(act, "action", act.text())
+            if act.menu() is not None:
+                scan_menu(act.menu())
+    return leaks
+
+
+@unittest.skipIf(QtWidgets is None, "Native PyMOL/Qt runtime required")
+class I18nQtLiveSwitchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.addCleanup(i18n.set_language, i18n.DEFAULT_LANGUAGE, persist=False)
+        i18n.set_language(i18n.DEFAULT_LANGUAGE, persist=False)
+
+    def _sample_result(self):
+        from tests.test_small_molecule_diagram import _fixture
+        res = _fixture()
+        res["warnings"] = ["未检测到显式氢原子，建议加氢复核。"]
+        res["parameters"] = {
+            "hbond_distance": 3.5, "hbond_angle": 120.0, "hydrophobic_distance": 4.0,
+            "salt_distance": 5.0, "ring_distance": 5.5, "ring_angle": 30.0, "ring_offset": 2.0,
+            "cation_pi_distance": 6.0, "cation_pi_offset": 2.0, "water_distance": 3.5,
+            "water_min_angle": 70.0, "water_max_angle": 170.0, "halogen_distance": 3.8,
+            "halogen_angle": 140.0, "metal_distance": 2.8,
+        }
+        res["interactions"][0].update(angle=None, donor_side="B", notes="")
+        res["interactions"][1].update(angle=162.5, donor_side="A", notes="")
+        res["interactions"][2].update(notes="")
+        res["interactions"][3].update(a_charge_sign=1, b_charge_sign=-1, notes="")
+        res["summary"] = [
+            {"a_residue": "demo/-/A/ASP 9", "b_residue": "demo/-/L/LIG 1", "count": 2, "min_distance": 3.21, "types": ["hbond"]},
+            {"a_residue": "demo/-/A/ARG 12", "b_residue": "demo/-/L/LIG 1", "count": 2, "min_distance": 3.9, "types": ["hydrophobic", "salt_bridge"]},
+        ]
+        res["counts"] = {"hbond": 2, "hydrophobic": 1, "salt_bridge": 1}
+        res["applicability"] = {}
+        res["clashes"] = []
+        res["atom_count_a"] = 19
+        res["atom_count_b"] = 7
+        res["state"] = 1
+        res["source_validation"] = {"status": "valid"}
+        return res
+
+    def test_live_roundtrip_zh_en_zh_and_sync_controls(self):
+        from interaction_inspector.ui import Inspector
+
+        insp = Inspector()
+        def _clean():
+            insp.ligand_diagram.cancel_layout()
+            insp.close()
+            insp.deleteLater()
+            for _ in range(4):
+                self.app.processEvents()
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        self.addCleanup(_clean)
+        self.assertEqual(insp.windowTitle(), "相互作用分析")
+        self.assertEqual(insp.settings_dialog.windowTitle(), "分析与显示设置")
+        self.assertEqual(insp.compare_tool_button.text(), "对比")
+        self.assertEqual(insp.language_menu.title(), "语言 / Language")
+        self.assertEqual(insp.language_combo.currentData(), "zh_CN")
+
+        # Switch via Settings combo -> English
+        en_idx = insp.language_combo.findData("en_US")
+        self.assertGreaterEqual(en_idx, 0)
+        insp.language_combo.setCurrentIndex(en_idx)
+        self.assertEqual(i18n.get_language(), "en_US")
+        self.assertTrue(insp._language_actions["en_US"].isChecked())
+        self.assertEqual(insp.windowTitle(), "Interaction Inspector")
+        self.assertEqual(insp.settings_dialog.windowTitle(), "Analysis & Display Settings")
+        self.assertEqual(insp.compare_tool_button.text(), "Compare")
+        self.assertEqual(insp.language_menu.title(), "语言 / Language")
+
+        # Switch back via options submenu -> Chinese (lossless restoration)
+        insp._language_actions["zh_CN"].trigger()
+        self.assertEqual(i18n.get_language(), "zh_CN")
+        self.assertEqual(insp.language_combo.currentData(), "zh_CN")
+        self.assertEqual(insp.windowTitle(), "相互作用分析")
+        self.assertEqual(insp.settings_dialog.windowTitle(), "分析与显示设置")
+        self.assertEqual(insp.compare_tool_button.text(), "对比")
+
+    def test_english_mode_has_zero_cjk_leaks_across_dialogs_svg_and_html(self):
+        from interaction_inspector.about import AboutDialog
+        from interaction_inspector.analysis_report import render_report, report_page
+        from interaction_inspector.batch_dialog import BatchScreeningDialog
+        from interaction_inspector.cross_comparison_dialog import CrossComparisonDialog
+        from interaction_inspector.diagnostics import AtomFilterDialog
+        from interaction_inspector.diagram_export import (
+            DiagramExportDialog,
+            DiagramRenderer,
+            capture_diagram,
+        )
+        from interaction_inspector.diagram_window import DiagramWindow
+        from interaction_inspector.ensemble_dialog import EnsembleDialog
+        from interaction_inspector.fingerprint_dialog import FingerprintDialog
+        from interaction_inspector.interface_area_dialog import InterfaceAreaDialog
+        from interaction_inspector.ligand_diagram import LigandDiagram
+        from interaction_inspector.scene_export import SceneExportDialog
+        from interaction_inspector.targets import LigandTargetDialog
+        from interaction_inspector.theme import PluginTheme
+        from interaction_inspector.ui import Inspector
+
+        i18n.set_language("en_US", persist=False)
+        res = self._sample_result()
+
+        def _cleanup_widget(w):
+            try:
+                if hasattr(w, "cancel_layout"):
+                    w.cancel_layout()
+                if hasattr(w, "ligand_diagram"):
+                    w.ligand_diagram.cancel_layout()
+                w.close()
+                w.deleteLater()
+            except Exception:
+                pass
+            for _ in range(4):
+                self.app.processEvents()
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+        insp = Inspector()
+        self.addCleanup(_cleanup_widget, insp)
+        insp.result = res
+        insp._show_results(True)
+        insp._edit_targets(False)
+        insp.refresh_results()
+        if insp.active_indices:
+            insp._show_evidence(insp.active_indices, insp.active_indices[0])
+
+        diag = LigandDiagram()
+        self.addCleanup(_cleanup_widget, diag)
+        diag.setAttribute(QtCore.Qt.WA_DontShowOnScreen, True)
+        diag.resize(900, 700)
+        diag.set_theme(PluginTheme("#333333"))
+        diag.show()
+        diag.set_rows(res, range(len(res["interactions"])))
+        t0 = time.monotonic()
+        while not diag.has_diagram() and time.monotonic() - t0 < 5.0:
+            self.app.processEvents()
+            time.sleep(0.02)
+        self.assertTrue(diag.has_diagram())
+
+        dialogs = [
+            ("Inspector", insp),
+            ("SettingsDialog", insp.settings_dialog),
+            ("AboutDialog", AboutDialog()),
+            ("FingerprintDialog", FingerprintDialog()),
+            ("EnsembleDialog", EnsembleDialog()),
+            ("InterfaceAreaDialog", InterfaceAreaDialog()),
+            ("BatchScreeningDialog", BatchScreeningDialog()),
+            ("SceneExportDialog", SceneExportDialog(res)),
+            ("CrossComparisonDialog", CrossComparisonDialog()),
+            ("LigandTargetDialog", LigandTargetDialog(1)),
+            ("AtomFilterDialog", AtomFilterDialog()),
+            ("DiagramWindow", DiagramWindow(diag)),
+            ("DiagramExportDialog", DiagramExportDialog(diag)),
+        ]
+        leaks = []
+        for name, dlg in dialogs:
+            if dlg is not insp and dlg is not insp.settings_dialog:
+                self.addCleanup(_cleanup_widget, dlg)
+            leaks.extend(_scan_widget_cjk_leaks(dlg, name))
+
+        snap = capture_diagram(diag)
+        with tempfile.TemporaryDirectory() as td:
+            svg_path = os.path.join(td, "diagram_en.svg")
+            DiagramRenderer(snap).export(svg_path)
+            svg_txt = Path(svg_path).read_text(encoding="utf-8")
+            self.assertIn("Ligand Interaction Diagram", svg_txt)
+            svg_leaks = re.findall(r"[\u4e00-\u9fff]+", svg_txt)
+            self.assertEqual(svg_leaks, [], f"CJK leaks in English 2D SVG: {svg_leaks[:10]}")
+
+            page = report_page(res, "Complex 1", svg_txt, [])
+            html = render_report([page])
+            self.assertIn('<html lang="en-US">', html)
+            html_leaks = re.findall(r"[\u4e00-\u9fff]+", html)
+            self.assertEqual(html_leaks, [], f"CJK leaks in English HTML report: {html_leaks[:10]}")
+
+        self.assertEqual(leaks, [], f"CJK leaks in English Qt widgets: {leaks[:15]}")
+
+    def test_live_pymol_interactive_workflows_zero_cjk_leaks_after_switching_to_english(self):
+        from pymol import cmd
+        from interaction_inspector import bridge
+        from interaction_inspector.batch_dialog import BatchScreeningDialog
+        from interaction_inspector.cross_comparison_dialog import CrossComparisonDialog
+        from interaction_inspector.diagnostics import AtomFilterDialog
+        from interaction_inspector.ensemble_dialog import EnsembleDialog
+        from interaction_inspector.fingerprint_dialog import FingerprintDialog
+        from interaction_inspector.interface_area_dialog import InterfaceAreaDialog
+        from interaction_inspector.targets import LigandTargetDialog
+        from interaction_inspector.theme import PluginTheme
+        from interaction_inspector.ui import Inspector
+
+        cmd.reinitialize()
+        for name, elem, resn, resi, pos, fc in (
+            ("N", "N", "ASP", "9", [0.0, 0.0, 0.0], 0),
+            ("CA", "C", "ASP", "9", [1.45, 0.0, 0.0], 0),
+            ("OD1", "O", "ASP", "9", [4.1, 0.0, 0.5], 0),
+            ("OD2", "O", "ASP", "9", [4.1, -1.6, 1.9], -1),
+            ("CA", "C", "ARG", "12", [6.0, 3.0, 0.0], 0),
+            ("NE", "N", "ARG", "12", [7.5, 1.0, 0.0], 0),
+            ("NH1", "N", "ARG", "12", [8.2, -1.1, 0.0], 1),
+        ):
+            cmd.pseudoatom("i18n_prot", name=name, elem=elem, resn=resn, resi=resi, chain="A", pos=pos)
+            if fc:
+                cmd.alter(f"i18n_prot and resi {resi} and name {name}", f"formal_charge={fc}")
+        cmd.alter("i18n_prot", "type='ATOM'")
+        for st, dx in ((1, 0.0), (2, 0.2)):
+            cmd.pseudoatom("i18n_lig1", name="O1", elem="O", resn="LIG", resi="1", chain="L", pos=[6.8 + dx, 0.0, 0.5], state=st)
+            cmd.pseudoatom("i18n_lig1", name="C1", elem="C", resn="LIG", resi="1", chain="L", pos=[6.0 + dx, -0.8, 1.2], state=st)
+        cmd.alter("i18n_lig1 and name O1", "formal_charge=-1")
+        cmd.bond("i18n_lig1 and name O1", "i18n_lig1 and name C1")
+        cmd.pseudoatom("i18n_lig2", name="N1", elem="N", resn="LG2", resi="2", chain="M", pos=[6.6, -0.2, 0.6])
+        cmd.alter("i18n_lig2 and name N1", "formal_charge=1")
+
+        def _pump(n=6):
+            for _ in range(n):
+                self.app.processEvents()
+                time.sleep(0.01)
+
+        def _clean(w):
+            try:
+                if hasattr(w, "cancel_layout"):
+                    w.cancel_layout()
+                if hasattr(w, "ligand_diagram"):
+                    w.ligand_diagram.cancel_layout()
+                w.close()
+                w.deleteLater()
+            except Exception:
+                pass
+            _pump(4)
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+        # Start in Chinese, then switch live to English
+        insp = Inspector()
+        self.addCleanup(_clean, insp)
+        insp.setAttribute(QtCore.Qt.WA_DontShowOnScreen, True)
+        insp.resize(400, 820)
+        insp.show()
+        _pump()
+
+        i18n.set_language("en_US", persist=False)
+        _pump()
+        insp.refresh_targets()
+        _pump()
+
+        # Check SearchableTargetCombo popups + Inspector target editor
+        leaks = []
+        for idx, tag in ((0, "A_Popup"), (1, "B_Popup")):
+            insp.selectors[idx].showPopup()
+            _pump()
+            if insp.selectors[idx]._search_popup is not None:
+                leaks.extend(_scan_widget_cjk_leaks(insp.selectors[idx]._search_popup, tag))
+                insp.selectors[idx].hidePopup()
+
+        res1 = bridge.run_analysis("i18n_prot and chain A", "i18n_lig1", state=1)
+        res2 = bridge.run_analysis("i18n_prot and chain A", "i18n_lig2", state=1)
+        insp._commit_result(res1)
+        _pump(8)
+        if insp.summary.topLevelItemCount() > 0:
+            insp.summary.topLevelItem(0).setExpanded(True)
+        if insp.active_indices:
+            insp._set_evidence(insp.active_indices, insp.active_indices[0])
+            insp._toggle_evidence(True)
+        for key in ("pair", "contact", "warnings", "map"):
+            insp._navigate_view(key)
+            _pump(4)
+        leaks.extend(_scan_widget_cjk_leaks(insp, "InspectorLive"))
+
+        # Populated dialogs with real PyMOL results
+        ad = AtomFilterDialog()
+        self.addCleanup(_clean, ad)
+        ad.set_result(res1)
+        ad.show()
+        _pump()
+        leaks.extend(_scan_widget_cjk_leaks(ad, "AtomFilterLive"))
+
+        fp = FingerprintDialog(records=[res1, res2], theme=PluginTheme("#2b2e34"))
+        self.addCleanup(_clean, fp)
+        fp.show()
+        _pump(10)
+        leaks.extend(_scan_widget_cjk_leaks(fp, "FingerprintLive"))
+        leaks.extend(_scan_widget_cjk_leaks(fp.mapping_dialog, "MappingLive"))
+
+        ens = EnsembleDialog(selection_a="i18n_prot and chain A", selection_b="i18n_lig1", theme=PluginTheme("#2b2e34"))
+        self.addCleanup(_clean, ens)
+        ens.show()
+        ens.run()
+        t0 = time.monotonic()
+        while ens._busy and time.monotonic() - t0 < 8.0:
+            self.app.processEvents()
+            time.sleep(0.02)
+        _pump(8)
+        leaks.extend(_scan_widget_cjk_leaks(ens, "EnsembleLive"))
+        self.assertEqual(
+            ens.heatmap.model().headerData(0, QtCore.Qt.Horizontal, QtCore.Qt.DisplayRole),
+            "Residue Pair / Type / Status",
+        )
+        self.assertEqual(
+            ens.heatmap._frozen.model().headerData(0, QtCore.Qt.Horizontal, QtCore.Qt.DisplayRole),
+            "Residue Pair / Type / Status",
+        )
+        self.assertEqual(
+            [ens.frames.model().headerData(c, QtCore.Qt.Horizontal, QtCore.Qt.DisplayRole) for c in range(3)],
+            ["State", "Status", "Details"],
+        )
+        if ens.frames.model().rowCount() > 0:
+            self.assertEqual(ens.frames.model().data(ens.frames.model().index(0, 1)), "Valid")
+        # Verify NA frame error localization & live roundtrip back to zh_CN -> en_US
+        ens.frames.set_frames([
+            {"state": 1, "status": "complete", "error": ""},
+            {"state": 2, "status": "invalid", "error": "原子连接不同"},
+            {"state": 3, "status": "cancelled", "error": "尚未分析；批次已取消。"},
+        ])
+        leaks.extend(_scan_widget_cjk_leaks(ens.frames, "EnsembleFramesNA"))
+        self.assertEqual(ens.frames.model().data(ens.frames.model().index(1, 2)), "Atom connectivity differs")
+        i18n.set_language("zh_CN", persist=False)
+        _pump(4)
+        self.assertEqual(
+            ens.heatmap._frozen.model().headerData(0, QtCore.Qt.Horizontal, QtCore.Qt.DisplayRole),
+            "残基对 / 类型 / 证据",
+        )
+        self.assertEqual(
+            [ens.frames.model().headerData(c, QtCore.Qt.Horizontal, QtCore.Qt.DisplayRole) for c in range(3)],
+            ["构象", "状态", "说明"],
+        )
+        self.assertEqual(ens.frames.model().data(ens.frames.model().index(0, 1)), "有效")
+        i18n.set_language("en_US", persist=False)
+        _pump(4)
+        self.assertEqual(
+            [ens.frames.model().headerData(c, QtCore.Qt.Horizontal, QtCore.Qt.DisplayRole) for c in range(3)],
+            ["State", "Status", "Details"],
+        )
+
+        ia = InterfaceAreaDialog(result=res1, theme=PluginTheme("#2b2e34"))
+        self.addCleanup(_clean, ia)
+        ia.show()
+        ia.samples.setCurrentIndex(0)
+        ia.run()
+        t0 = time.monotonic()
+        while ia._job is not None and time.monotonic() - t0 < 8.0:
+            self.app.processEvents()
+            time.sleep(0.02)
+        _pump(6)
+        leaks.extend(_scan_widget_cjk_leaks(ia, "InterfaceAreaLive"))
+
+        for tag, dlg in (
+            ("BatchLive", BatchScreeningDialog(theme=PluginTheme("#2b2e34"))),
+            ("CrossLive", CrossComparisonDialog(records=[res1, res2], theme=PluginTheme("#2b2e34"))),
+            ("LigandTargetLive", LigandTargetDialog(1)),
+        ):
+            self.addCleanup(_clean, dlg)
+            dlg.show()
+            _pump(6)
+            leaks.extend(_scan_widget_cjk_leaks(dlg, tag))
+
+        self.assertEqual(leaks, [], f"Live interactive English CJK leaks: {leaks[:15]}")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,16 +14,26 @@ import os
 import tempfile
 
 from pymol import cmd
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from . import bridge
 from .structure_guard import check_signature, _pause_undo
 
 
 MIN_EDGE, MAX_EDGE = 512, 6144
+PUBLICATION_PRESET = {
+    "ray_trace_mode": 1,
+    "ray_shadows": 0,
+    "ambient": 0.45,
+    "direct": 0.55,
+    "spec_reflect": 0.25,
+    "depth_cue": 0,
+    "ray_trace_gain": 0.005,
+}
 TYPE_NAMES = {
     "hbond": "H bond", "hydrophobic": "Hydrophobic", "salt_bridge": "Salt bridge",
     "pi_stacking": "\u03c0 stacking", "cation_pi": "Cation\u2013\u03c0", "water_bridge": "Water bridge",
+    "halogen_bond": "Halogen bond", "metal_coordination": "Metal coord.",
 }
 
 
@@ -116,8 +126,9 @@ def _caption_snapshot(result, visible_indices, flags):
 
 
 @contextmanager
-def _render_transaction(background, hidden_labels, annotations):
-    settings = ("bg_rgb", "bg_gradient", "opaque_background", "ray_opaque_background", "antialias")
+def _render_transaction(background, hidden_labels, annotations, publication_preset=False):
+    base_settings = ("bg_rgb", "bg_gradient", "opaque_background", "ray_opaque_background", "antialias")
+    settings = base_settings + (tuple(PUBLICATION_PRESET) if publication_preset else ())
     old_settings = {name: cmd.get(name) for name in settings}
     old_view, old_state, old_viewport = tuple(cmd.get_view()), cmd.get_state(), tuple(cmd.get_viewport())
     old_flags = _enabled()
@@ -130,6 +141,9 @@ def _render_transaction(background, hidden_labels, annotations):
             if hidden_labels:
                 cmd.hide("labels", selection)
             cmd.set("antialias", 2, quiet=1)
+            if publication_preset:
+                for key, val in PUBLICATION_PRESET.items():
+                    cmd.set(key, val, quiet=1)
             if background == "current":
                 # The live viewport always displays its background. Native
                 # PyMOL defaults can nevertheless make ray PNGs transparent;
@@ -255,11 +269,12 @@ def _endpoint(result, row, side):
 
 
 def _paint_legend(painter, result, indices, width, height, scale, title, legend):
+    from .i18n import tr
     margin, pad, line = 18*scale, 12*scale, 21*scale
     if title:
         font = _font(12*scale)
         metrics = QtGui.QFontMetricsF(font)
-        text = metrics.elidedText(title, QtCore.Qt.ElideRight, max(1, int(width-2*margin-2*pad)))
+        text = metrics.elidedText(tr(title), QtCore.Qt.ElideRight, max(1, int(width-2*margin-2*pad)))
         rect = QtCore.QRectF(margin, margin, metrics.horizontalAdvance(text)+2*pad, line+pad)
         painter.setPen(QtCore.Qt.NoPen)
         painter.setBrush(QtGui.QColor(250, 252, 255, 228))
@@ -270,7 +285,7 @@ def _paint_legend(painter, result, indices, width, height, scale, title, legend)
     if not legend or not indices:
         return
     counts = Counter(result["interactions"][i]["type"] for i in indices)
-    entries = [(kind, "{}  \u00b7  {}".format(TYPE_NAMES[kind], counts[kind])) for kind in TYPE_NAMES if counts[kind]]
+    entries = [(kind, "{}  \u00b7  {}".format(tr(TYPE_NAMES[kind]), counts[kind])) for kind in TYPE_NAMES if counts[kind]]
     endpoints = sorted({(_endpoint(result, result["interactions"][i], "a"), _endpoint(result, result["interactions"][i], "b")) for i in indices})
     detail = "A: {}   B: {}".format(*endpoints[0]) if len(endpoints) == 1 else "{} contacts \u00b7 {} residue pairs".format(len(indices), len(endpoints))
     font = _font(9*scale)
@@ -296,7 +311,8 @@ def _paint_legend(painter, result, indices, width, height, scale, title, legend)
     painter.drawText(QtCore.QRectF(rect.x()+pad, y, panel_width-2*pad, line), QtCore.Qt.AlignVCenter, detail)
 
 
-def export_scene_png(result, path, long_edge=2048, background="current", *, legend=True, title="", visible_indices=None):
+def export_scene_png(result, path, long_edge=2048, background="current", *,
+                     legend=True, title="", visible_indices=None, publication_preset=False):
     """Atomically save the current scene, preserving camera, styles and visibility.
 
     Call on the PyMOL/Qt thread. ``long_edge`` is 512\u20136144 pixels; the
@@ -324,7 +340,7 @@ def export_scene_png(result, path, long_edge=2048, background="current", *, lege
     scale = min(dimensions) / min(viewport) * source_scale
     with tempfile.TemporaryDirectory(prefix="_ia_scene_export_", dir=str(destination.parent)) as temp:
         native = Path(temp) / "native.png"
-        with _render_transaction(background, hidden_labels, annotations):
+        with _render_transaction(background, hidden_labels, annotations, publication_preset=publication_preset):
             cmd.png(str(native), width=dimensions[0], height=dimensions[1], dpi=300, ray=1, quiet=1)
         validate_scene_source(result)
         image = QtGui.QImage(str(native))
@@ -350,24 +366,124 @@ def export_scene_png(result, path, long_edge=2048, background="current", *, lege
 export_scene = export_scene_png
 
 
+def build_scene_pml(result, output_png="figure.png", long_edge=2048, background="white", *,
+                    publication_preset=True, title=""):
+    """Build a reproducible PyMOL .pml command script without mutating the live scene."""
+    if background not in ("current", "white", "transparent"):
+        raise ValueError("图片背景须为 current、white 或 transparent。")
+    validate_scene_source(result)
+    viewport = tuple(cmd.get_viewport())
+    width, height = export_dimensions(viewport, long_edge)
+    view = tuple(cmd.get_view(4))
+    fov = cmd.get_setting_float("field_of_view")
+    ortho = cmd.get_setting_int("orthoscopic")
+    state = cmd.get_state()
+    lines = [
+        "# Reproducible PyMOL render script generated by Interaction Inspector",
+        "# Result group: {}".format(result.get("name", "")),
+    ]
+    if title:
+        lines.append("# Title: {}".format(str(title).strip().replace("\n", " ")))
+    lines.extend([
+        "# Target A: {}".format(result.get("selection_a", "")),
+        "# Target B: {}".format(result.get("selection_b", "")),
+        "",
+        "set state, {}".format(int(state)),
+        "set field_of_view, {:.4f}".format(float(fov)),
+        "set orthoscopic, {}".format(int(ortho)),
+        "set antialias, 2",
+    ])
+    if background == "white":
+        lines.extend(["set bg_gradient, 0", "bg_color white",
+                      "set opaque_background, 1", "set ray_opaque_background, 1"])
+    elif background == "transparent":
+        lines.extend(["set bg_gradient, 0",
+                      "set opaque_background, 0", "set ray_opaque_background, 0"])
+    else:
+        lines.extend(["set opaque_background, 1", "set ray_opaque_background, 1"])
+    if publication_preset:
+        lines.append("")
+        lines.append("# Publication lighting & outline preset")
+        for key, val in PUBLICATION_PRESET.items():
+            lines.append("set {}, {}".format(key, val))
+    lines.append("")
+    lines.append("# Exact camera matrix")
+    rows = [", ".join("{:.6f}".format(view[r * 3 + c]) for c in range(3)) for r in range(6)]
+    lines.append("set_view (\\")
+    for idx, row_text in enumerate(rows):
+        lines.append("    {}{}\\".format(row_text, "," if idx < 5 else ""))
+    lines.append(")")
+    lines.extend([
+        "",
+        "# Render high-resolution PNG",
+        "viewport {}, {}".format(width, height),
+        "ray {}, {}".format(width, height),
+        'png "{}", dpi=300'.format(str(output_png).replace('"', '\\"')),
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def export_scene_pml(result, path, long_edge=2048, background="white", *,
+                     publication_preset=True, title=""):
+    """Atomically save a reproducible .pml rendering script."""
+    destination = Path(path).expanduser().absolute()
+    if destination.suffix.lower() != ".pml":
+        raise ValueError("脚本须使用 .pml 扩展名。")
+    if not destination.parent.is_dir():
+        raise ValueError("脚本保存目录不存在。")
+    script = build_scene_pml(
+        result, output_png=destination.with_suffix(".png").name,
+        long_edge=long_edge, background=background,
+        publication_preset=publication_preset, title=title,
+    )
+    tmp = destination.with_suffix(".pml.tmp")
+    try:
+        tmp.write_text(script, encoding="utf-8")
+        os.replace(str(tmp), str(destination))
+    except Exception:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+    return destination
+
+
 class SceneExportDialog(QtWidgets.QDialog):
     """A compact current-camera export sheet; no scene changes until Save."""
     def __init__(self, result, parent=None, visible_indices=None):
         super().__init__(parent)
+        from .controls import TargetComboBox, ChevronSpinBox, install_control_style
+        from .fluent import install_fluent
         self.setObjectName("iiSettings")
         self.theme = None
         self.result, self.visible_indices = result, visible_indices
-        self.setWindowTitle("导出三维图片")
-        self.setMinimumWidth(410)
+        self.setWindowTitle("导出三维图片与脚本")
+        self.setMinimumWidth(450)
         layout = QtWidgets.QVBoxLayout(self)
-        intro = QtWidgets.QLabel("保留当前三维视角与画面比例，生成清晰的 PNG 图片。")
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+        head = QtWidgets.QHBoxLayout()
+        dot = QtWidgets.QLabel()
+        dot.setObjectName("iiBrandDot")
+        head.addWidget(dot)
+        heading = QtWidgets.QLabel("导出三维视图（Ray PNG / .pml 脚本）")
+        heading.setObjectName("iiHeading")
+        head.addWidget(heading)
+        head.addStretch(1)
+        layout.addLayout(head)
+        intro = QtWidgets.QLabel("保留当前三维视角与画面比例，生成光追 PNG 图片或可复现 .pml 脚本；不会改动当前 PyMOL 场景。")
+        intro.setObjectName("iiMuted")
         intro.setWordWrap(True)
         layout.addWidget(intro)
         form = QtWidgets.QFormLayout()
-        self.size = QtWidgets.QComboBox()
-        for text, value in (("2048 px", 2048), ("4096 px", 4096), ("自定义最长边", 0)):
+        form.setSpacing(9)
+        self.size = TargetComboBox()
+        for text, value in (("2048 px（常规汇报）", 2048), ("4096 px（论文高清）", 4096), ("自定义最长边", 0)):
             self.size.addItem(text, value)
-        self.custom_size = QtWidgets.QSpinBox()
+        self.custom_size = ChevronSpinBox()
         self.custom_size.setRange(MIN_EDGE, MAX_EDGE)
         self.custom_size.setValue(3072)
         self.custom_size.setSuffix(" px")
@@ -379,9 +495,10 @@ class SceneExportDialog(QtWidgets.QDialog):
         sizes.addWidget(self.custom_size)
         form.addRow("图片尺寸", size_row)
         self.dimensions = QtWidgets.QLabel()
+        self.dimensions.setObjectName("iiMuted")
         form.addRow("", self.dimensions)
-        self.background = QtWidgets.QComboBox()
-        for text, value in (("当前背景", "current"), ("白色", "white"), ("透明", "transparent")):
+        self.background = TargetComboBox()
+        for text, value in (("当前背景", "current"), ("白色（论文推荐）", "white"), ("透明（PNG Alpha）", "transparent")):
             self.background.addItem(text, value)
         form.addRow("背景", self.background)
         self.title_edit = QtWidgets.QLineEdit()
@@ -391,19 +508,46 @@ class SceneExportDialog(QtWidgets.QDialog):
         self.legend = QtWidgets.QCheckBox("显示类型图例与简洁端点说明")
         self.legend.setChecked(True)
         form.addRow("", self.legend)
+        self.publication_preset = QtWidgets.QCheckBox("应用出版级光照与轮廓预设（可逆，不修改当前视图）")
+        self.publication_preset.setToolTip(
+            "导出时临时应用柔和环境光、去雾、关闭生硬阴影与 ray_trace_mode=1 细腻轮廓；导出结束后自动完整恢复原场景。"
+        )
+        self.publication_preset.setChecked(False)
+        form.addRow("", self.publication_preset)
         layout.addLayout(form)
-        self.status = QtWidgets.QLabel("大尺寸图片需要更多渲染时间。")
+        self.status = QtWidgets.QLabel("大尺寸图片需要更多渲染时间；也可导出 .pml 脚本至集群或离线批处理渲染。")
+        self.status.setObjectName("iiMuted")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        footer = QtWidgets.QHBoxLayout()
+        footer.setSpacing(8)
+        self.pml_button = QtWidgets.QPushButton("导出 .pml…")
+        self.pml_button.setObjectName("iiSecondaryBtn")
+        self.pml_button.setToolTip("导出包含精确视角矩阵、光照参数与 ray 命令的 PyMOL 脚本")
+        self.pml_button.clicked.connect(self._save_pml)
+        footer.addWidget(self.pml_button)
+        self.copy_button = QtWidgets.QPushButton("复制图像")
+        self.copy_button.setObjectName("iiSecondaryBtn")
+        self.copy_button.setToolTip("渲染当前三维视图并直接复制到系统剪贴板，便于粘贴至 PPT / Word")
+        self.copy_button.clicked.connect(self._copy_png)
+        footer.addWidget(self.copy_button)
+        footer.addStretch(1)
         self.buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
-        self.buttons.button(QtWidgets.QDialogButtonBox.Save).setText("保存 PNG…")
+        save_btn = self.buttons.button(QtWidgets.QDialogButtonBox.Save)
+        save_btn.setText("保存 PNG…")
+        save_btn.setObjectName("iiExport")
         self.buttons.button(QtWidgets.QDialogButtonBox.Cancel).setText("取消")
         self.buttons.accepted.connect(self._save)
         self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+        footer.addWidget(self.buttons)
+        layout.addLayout(footer)
         self.size.currentIndexChanged.connect(self._update_dimensions)
         self.custom_size.valueChanged.connect(self._update_dimensions)
         self._update_dimensions()
+        self._control_style = install_control_style(self)
+        self._fluent = install_fluent(self)
+        from .i18n import install_live_i18n
+        install_live_i18n(self)
 
     def set_theme(self, theme):
         from .theme import PANEL_STYLE
@@ -411,7 +555,7 @@ class SceneExportDialog(QtWidgets.QDialog):
         self.setPalette(theme.palette(self.palette()))
         self.setStyleSheet(PANEL_STYLE.substitute(theme.values) + """
 QSpinBox {background:%(surface)s; color:%(text)s; border:1px solid %(border)s;
-    border-radius:2px; padding:6px 8px; selection-background-color:%(selected)s;
+    border-radius:6px; padding:5px 8px; selection-background-color:%(selected)s;
     selection-color:%(select_ink)s;}
 QSpinBox:focus {border-color:%(focus)s;}
 """ % theme.values)
@@ -424,6 +568,68 @@ QSpinBox:focus {border-color:%(focus)s;}
         width, height = export_dimensions(cmd.get_viewport(), self._long_edge())
         self.dimensions.setText("{} × {} px · 保持画面比例".format(width, height))
 
+    def _save_pml(self):
+        from .export_names import suggested_scene_export_stem
+        try:
+            validate_scene_source(self.result)
+        except Exception as error:
+            self.status.setText(str(error))
+            return
+        display = bridge._FOCUS_DISPLAYS.get(self.result["name"])
+        indices = tuple(display.displayed_indices) if display is not None else self.visible_indices
+        stem = suggested_scene_export_stem(self.result, indices, detail=display is not None)
+        from .i18n import tr
+        path, _selected = QtWidgets.QFileDialog.getSaveFileName(self, tr("导出 PyMOL 脚本"), stem + ".pml", tr("PyMOL 脚本 (*.pml)"))
+        if not path:
+            return
+        if not path.lower().endswith(".pml"):
+            path += ".pml"
+        try:
+            saved = export_scene_pml(
+                self.result, path, self._long_edge(), self.background.currentData(),
+                publication_preset=self.publication_preset.isChecked(), title=self.title_edit.text(),
+            )
+            self.status.setText("已导出可复现脚本：" + str(saved))
+        except Exception as error:
+            self.status.setText("脚本导出失败：" + str(error))
+
+    def _copy_png(self):
+        try:
+            validate_scene_source(self.result)
+        except Exception as error:
+            self.status.setText(str(error))
+            return False
+        display = bridge._FOCUS_DISPLAYS.get(self.result["name"])
+        indices = tuple(display.displayed_indices) if display is not None else self.visible_indices
+        self.buttons.setEnabled(False)
+        self.pml_button.setEnabled(False)
+        self.copy_button.setEnabled(False)
+        self.status.setText("正在渲染并复制到剪贴板，请稍候…")
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            with tempfile.TemporaryDirectory(prefix="ii_clip_") as directory:
+                tmp = Path(directory) / "scene.png"
+                width, height = export_scene_png(
+                    self.result, tmp, self._long_edge(), self.background.currentData(),
+                    legend=self.legend.isChecked(), title=self.title_edit.text(),
+                    visible_indices=indices, publication_preset=self.publication_preset.isChecked(),
+                )
+                image = QtGui.QImage(str(tmp))
+                clipboard = QtWidgets.QApplication.clipboard()
+                if image.isNull() or clipboard is None:
+                    raise RuntimeError("无法读取渲染图像写入剪贴板。")
+                clipboard.setImage(image)
+                self.status.setText("已复制到剪贴板 · {} × {} px".format(width, height))
+                return True
+        except Exception as error:
+            self.status.setText("复制失败：" + str(error))
+            return False
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            self.buttons.setEnabled(True)
+            self.pml_button.setEnabled(True)
+            self.copy_button.setEnabled(True)
+
     def _save(self):
         from .export_names import suggested_scene_export_stem
         try:
@@ -431,32 +637,34 @@ QSpinBox:focus {border-color:%(focus)s;}
         except Exception as error:
             self.status.setText(str(error))
             return
-        # This sheet is modeless: the user can focus another row, change a
-        # filter or return to the overview after opening it. Read the active
-        # display now instead of naming the image after the opening selection.
         display = bridge._FOCUS_DISPLAYS.get(self.result["name"])
         indices = tuple(display.displayed_indices) if display is not None else self.visible_indices
         stem = suggested_scene_export_stem(self.result, indices, detail=display is not None)
-        path, _selected = QtWidgets.QFileDialog.getSaveFileName(self, "保存三维图片", stem+".png", "PNG 图片 (*.png)")
+        from .i18n import tr
+        path, _selected = QtWidgets.QFileDialog.getSaveFileName(self, tr("保存三维图片"), stem+".png", tr("PNG 图片 (*.png)"))
         if not path:
             return
         if not path.lower().endswith(".png"):
             path += ".png"
         self.buttons.setEnabled(False)
+        self.pml_button.setEnabled(False)
+        self.copy_button.setEnabled(False)
         self.status.setText("正在渲染图片，请稍候…")
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            # A second source check occurs immediately before the transaction,
-            # after the native Save dialog has returned.
-            width, height = export_scene_png(self.result, path, self._long_edge(), self.background.currentData(),
-                                              legend=self.legend.isChecked(), title=self.title_edit.text(),
-                                              visible_indices=indices)
+            width, height = export_scene_png(
+                self.result, path, self._long_edge(), self.background.currentData(),
+                legend=self.legend.isChecked(), title=self.title_edit.text(),
+                visible_indices=indices, publication_preset=self.publication_preset.isChecked(),
+            )
             self.status.setText("已保存 {} × {} px · {}".format(width, height, path))
         except Exception as error:
             self.status.setText("图片导出失败：" + str(error))
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
             self.buttons.setEnabled(True)
+            self.pml_button.setEnabled(True)
+            self.copy_button.setEnabled(True)
 
 
 def show_scene_export(parent, result, visible_indices=None):

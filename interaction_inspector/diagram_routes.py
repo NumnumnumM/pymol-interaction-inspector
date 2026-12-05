@@ -61,38 +61,141 @@ def pair_metrics(first, second):
     intersections at adjacent segments count once. Equal *chemical* endpoints
     are excluded. Collinear overlaps are reported separately from crossings.
     """
-    hits, overlaps, shared = [], 0, 0.
-    common = [a for a in (first[0], first[-1])
-              if any(_same(a, b) for b in (second[0], second[-1]))]
-    for a, b in zip(first, first[1:]):
-        r = _sub(b, a)
-        rr = r[0]*r[0]+r[1]*r[1]
-        if rr < _EPS:
+    n1 = len(first)
+    n2 = len(second)
+    if n1 < 2 or n2 < 2:
+        return 0, 0, 0.0
+    eps = _EPS
+    if n1 == 2 and n2 == 2:
+        a, b = first[0], first[1]
+        c, d = second[0], second[1]
+        ax, ay = a
+        bx, by = b
+        cx, cy = c
+        dx, dy = d
+        if (ax if ax > bx else bx) + eps < (cx if cx < dx else dx):
+            return 0, 0, 0.0
+        if (cx if cx > dx else dx) + eps < (ax if ax < bx else bx):
+            return 0, 0, 0.0
+        if (ay if ay > by else by) + eps < (cy if cy < dy else dy):
+            return 0, 0, 0.0
+        if (cy if cy > dy else dy) + eps < (ay if ay < by else by):
+            return 0, 0, 0.0
+        rx, ry = bx - ax, by - ay
+        rr = rx * rx + ry * ry
+        if rr < eps:
+            return 0, 0, 0.0
+        sx, sy = dx - cx, dy - cy
+        cax, cay = cx - ax, cy - ay
+        denom = rx * sy - ry * sx
+        if -eps < denom < eps:
+            if abs(cax * ry - cay * rx) > eps:
+                return 0, 0, 0.0
+            tc = (cax * rx + cay * ry) / rr
+            td = ((dx - ax) * rx + (dy - ay) * ry) / rr
+            hi_t = tc if tc > td else td
+            lo_t = tc if tc < td else td
+            length = ((1.0 if 1.0 < hi_t else hi_t) - (0.0 if 0.0 > lo_t else lo_t)) * math.sqrt(rr)
+            if length > 1.e-4:
+                return 0, 1, length
+            return 0, 0, 0.0
+        t = (cax * sy - cay * sx) / denom
+        if t < -eps or t > 1.0 + eps:
+            return 0, 0, 0.0
+        u = (cax * ry - cay * rx) / denom
+        if u < -eps or u > 1.0 + eps:
+            return 0, 0, 0.0
+        px, py = ax + t * rx, ay + t * ry
+        dist = math.dist
+        point = (px, py)
+        if ((dist(a, c) < 1.e-5 or dist(a, d) < 1.e-5) and dist(point, a) < 1.e-5):
+            return 0, 0, 0.0
+        if ((dist(b, c) < 1.e-5 or dist(b, d) < 1.e-5) and dist(point, b) < 1.e-5):
+            return 0, 0, 0.0
+        return 1, 0, 0.0
+
+    # General polyline AABB rejection before any allocations.
+    fminx = fmaxx = first[0][0]
+    fminy = fmaxy = first[0][1]
+    for k in range(1, n1):
+        px, py = first[k]
+        if px < fminx:
+            fminx = px
+        elif px > fmaxx:
+            fmaxx = px
+        if py < fminy:
+            fminy = py
+        elif py > fmaxy:
+            fmaxy = py
+    sminx = smaxx = second[0][0]
+    sminy = smaxy = second[0][1]
+    for k in range(1, n2):
+        px, py = second[k]
+        if px < sminx:
+            sminx = px
+        elif px > smaxx:
+            smaxx = px
+        if py < sminy:
+            sminy = py
+        elif py > smaxy:
+            smaxy = py
+    if fmaxx + eps < sminx or smaxx + eps < fminx or fmaxy + eps < sminy or smaxy + eps < fminy:
+        return 0, 0, 0.0
+
+    hits = []
+    overlaps = 0
+    shared = 0.0
+    common = None
+    dist = math.dist
+    for i in range(n1 - 1):
+        a = first[i]
+        b = first[i + 1]
+        ax, ay = a
+        bx, by = b
+        rx, ry = bx - ax, by - ay
+        rr = rx * rx + ry * ry
+        if rr < eps:
             continue
-        for c, d in zip(second, second[1:]):
-            if (max(a[0], b[0])+_EPS < min(c[0], d[0]) or
-                    max(c[0], d[0])+_EPS < min(a[0], b[0]) or
-                    max(a[1], b[1])+_EPS < min(c[1], d[1]) or
-                    max(c[1], d[1])+_EPS < min(a[1], b[1])):
+        ab_minx = ax if ax < bx else bx
+        ab_maxx = bx if bx > ax else ax
+        ab_miny = ay if ay < by else by
+        ab_maxy = by if by > ay else ay
+        for j in range(n2 - 1):
+            c = second[j]
+            d = second[j + 1]
+            cx, cy = c
+            dx, dy = d
+            if (ab_maxx + eps < (cx if cx < dx else dx) or
+                    (cx if cx > dx else dx) + eps < ab_minx or
+                    ab_maxy + eps < (cy if cy < dy else dy) or
+                    (cy if cy > dy else dy) + eps < ab_miny):
                 continue
-            s, ca = _sub(d, c), _sub(c, a)
-            denominator = _cross(r, s)
-            if abs(denominator) < _EPS:
-                if abs(_cross(ca, r)) > _EPS:
+            sx, sy = dx - cx, dy - cy
+            cax, cay = cx - ax, cy - ay
+            denominator = rx * sy - ry * sx
+            if -eps < denominator < eps:
+                if abs(cax * ry - cay * rx) > eps:
                     continue
-                tc = (ca[0]*r[0]+ca[1]*r[1])/rr
-                da = _sub(d, a)
-                td = (da[0]*r[0]+da[1]*r[1])/rr
-                length = (min(1., max(tc, td))-max(0., min(tc, td)))*math.sqrt(rr)
+                tc = (cax * rx + cay * ry) / rr
+                td = ((dx - ax) * rx + (dy - ay) * ry) / rr
+                hi_t = tc if tc > td else td
+                lo_t = tc if tc < td else td
+                length = ((1.0 if 1.0 < hi_t else hi_t) - (0.0 if 0.0 > lo_t else lo_t)) * math.sqrt(rr)
                 if length > 1.e-4:
                     overlaps += 1
                     shared += length
                 continue
-            t, u = _cross(ca, s)/denominator, _cross(ca, r)/denominator
-            if -_EPS <= t <= 1.+_EPS and -_EPS <= u <= 1.+_EPS:
-                point = (a[0]+t*r[0], a[1]+t*r[1])
-                if not any(_same(point, p) for p in common+hits):
-                    hits.append(point)
+            t = (cax * sy - cay * sx) / denominator
+            if -eps <= t <= 1.0 + eps:
+                u = (cax * ry - cay * rx) / denominator
+                if -eps <= u <= 1.0 + eps:
+                    point = (ax + t * rx, ay + t * ry)
+                    if common is None:
+                        s0, s1 = second[0], second[-1]
+                        common = [p for p in (first[0], first[-1])
+                                  if dist(p, s0) < 1.e-5 or dist(p, s1) < 1.e-5]
+                    if not any(dist(point, p) < 1.e-5 for p in common) and not any(dist(point, p) < 1.e-5 for p in hits):
+                        hits.append(point)
     return len(hits), overlaps, shared
 
 

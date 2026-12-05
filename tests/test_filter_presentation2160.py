@@ -60,13 +60,14 @@ class FilterPresentationTests(unittest.TestCase):
         try:
             for base in ('#333333','#eeeeee','#333333'):
                 theme = PluginTheme(base)
+                expected = theme.category(KINDS['hydrophobic'][1])
                 tree.set_theme(theme)
                 tree.set_rows(result,[0])
                 group = tree.topLevelItem(0)
                 for item in (group,group.child(0)):
-                    self.assertEqual(item.foreground(1).color().name(),theme.values['muted'])
+                    self.assertEqual(item.foreground(1).color().name(),expected)
                     icon = item.icon(1).pixmap(7,7).toImage()
-                    self.assertEqual(icon.pixelColor(3,3).name(),theme.values['muted'])
+                    self.assertEqual(icon.pixelColor(3,3).name(),expected)
                 self.assertTrue(tree.select_source(0))
                 self.assertEqual(tree.current_target(),([0],0,False))
                 tree.set_rows(result,[])

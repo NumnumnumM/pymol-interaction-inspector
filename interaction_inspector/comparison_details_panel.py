@@ -1,5 +1,5 @@
 """A paired detail view of the same data shown by the contact matrix."""
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .controls import TargetComboBox
 from .cross_comparison_dialog import _table, _item
@@ -11,6 +11,101 @@ from .theme import PANEL_STYLE, _legible
 
 CHANGES = {'shared': '共同', 'lost': '仅体系 1', 'new': '仅体系 2',
            'unavailable': '需核查 · NA'}
+_CHANGE_ROLE = QtCore.Qt.UserRole + 1
+_TYPE_ROLE = QtCore.Qt.UserRole + 2
+
+
+class _DetailBadgeDelegate(QuietFocusDelegate):
+    """Paint crisp change-status pills (col 0) and semantic type dots (col 3)."""
+
+    def paint(self, painter, option, index):
+        col = index.column()
+        theme = self.theme_getter()
+        if col not in (0, 3) or theme is None:
+            super().paint(painter, option, index)
+            return
+        v = theme.values
+        opt = QtWidgets.QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text = opt.text
+        opt.text = ''
+        opt.state &= ~QtWidgets.QStyle.State_HasFocus
+        style = opt.widget.style() if opt.widget is not None else QtWidgets.QApplication.style()
+        style.drawControl(QtWidgets.QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        selected = bool(option.state & QtWidgets.QStyle.State_Selected)
+        rect = option.rect.adjusted(6, 4, -6, -4)
+        if col == 0:
+            change = index.data(_CHANGE_ROLE)
+            if change == 'shared':
+                fg, bg, bd = v['ok'], v['base'], v['ok']
+            elif change == 'lost':
+                fg, bg, bd = v['side_a'], v['side_a_bg'], v['side_a_border']
+            elif change == 'new':
+                fg, bg, bd = v['side_b'], v['side_b_bg'], v['side_b_border']
+            else:
+                fg, bg, bd = v['warn'], v['warn_bg'], v['warn_border']
+            pill_h = min(22, rect.height())
+            pill = QtCore.QRectF(rect.left(), rect.center().y() - pill_h / 2.0,
+                                 max(48.0, min(rect.width(), 84.0)), pill_h)
+            bg_c = QtGui.QColor(bg)
+            if change == 'shared':
+                bg_c = QtGui.QColor(v['ok']); bg_c.setAlpha(34 if theme.dark else 24)
+            bd_c = QtGui.QColor(bd)
+            if change == 'shared':
+                bd_c.setAlpha(120 if theme.dark else 95)
+            painter.setPen(QtGui.QPen(bd_c, 1.0))
+            painter.setBrush(bg_c)
+            painter.drawRoundedRect(pill, 5.0, 5.0)
+            font = QtGui.QFont(option.font)
+            font.setWeight(QtGui.QFont.DemiBold)
+            font.setPixelSize(11)
+            painter.setFont(font)
+            painter.setPen(QtGui.QColor(v['select_ink'] if selected else fg))
+            from .i18n import tr
+            painter.drawText(pill, QtCore.Qt.AlignCenter, tr(text))
+        elif col == 3:
+            from .i18n import tr
+            kind = index.data(_TYPE_ROLE)
+            lines = text.split('\n', 1)
+            dot_hex = COLORS.get(kind)
+            inner = option.rect.adjusted(8, 0, -6, 0)
+            left_x = inner.left()
+            cy = inner.center().y()
+            if dot_hex:
+                dot_c = QtGui.QColor(_legible(dot_hex, (v['base'], v['surface'], v['selected'])))
+                painter.setPen(QtCore.Qt.NoPen)
+                painter.setBrush(dot_c)
+                painter.drawEllipse(QtCore.QPointF(left_x + 4.0, cy), 3.8, 3.8)
+                left_x += 13
+            font_top = QtGui.QFont(option.font)
+            font_top.setWeight(QtGui.QFont.DemiBold)
+            painter.setFont(font_top)
+            painter.setPen(QtGui.QColor(v['select_ink'] if selected else v['text']))
+            top_label = tr(lines[0])
+            w1 = QtGui.QFontMetrics(font_top).horizontalAdvance(top_label)
+            painter.drawText(QtCore.QRect(left_x, inner.top(), max(0, inner.right() - left_x), inner.height()),
+                             QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter | QtCore.Qt.TextSingleLine, top_label)
+            if len(lines) > 1:
+                suffix = ' · ' + tr('候选' if '候选' in lines[1] else '符合' if '符合' in lines[1] else lines[1])
+                font_sub = QtGui.QFont(option.font)
+                font_sub.setPixelSize(11)
+                painter.setFont(font_sub)
+                sub_color = v['warn'] if '候选' in lines[1] else v['muted']
+                painter.setPen(QtGui.QColor(v['select_ink'] if selected else sub_color))
+                sx = left_x + w1 + 2
+                avail = max(0, inner.right() - sx)
+                if avail > 12:
+                    elided = QtGui.QFontMetrics(font_sub).elidedText(suffix, QtCore.Qt.ElideRight, avail)
+                    painter.drawText(QtCore.QRect(sx, inner.top(), avail, inner.height()),
+                                     QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter | QtCore.Qt.TextSingleLine, elided)
+        if self.tracker.keyboard and option.state & QtWidgets.QStyle.State_HasFocus:
+            painter.setPen(QtGui.QPen(QtGui.QColor(v['focus']), 1))
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.drawRect(QtCore.QRectF(option.rect).adjusted(.5, .5, -.5, -.5))
+        painter.restore()
 
 
 def _label(text=''):
@@ -54,6 +149,7 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         self.setObjectName('iiComparisonDetails')
         self.theme, self.comparison = theme, None
         self._shown, self._pair_text = [], ''
+        self._allowed_kinds = None
         self._embedded = False
         self.setMinimumSize(0, 90)
         outer = QtWidgets.QVBoxLayout(self)
@@ -80,8 +176,8 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         layout.addWidget(self.pair_caption)
         self.toolbar = QtWidgets.QWidget()
         self.toolbar.setObjectName('iiComparisonDetailToolbar')
-        self.toolbar.setStyleSheet('QLineEdit {min-height:0;padding:3px 8px;}'
-                                   'QComboBox {min-height:0;padding:0 28px 0 9px;}')
+        self.toolbar.setStyleSheet('QLineEdit {min-height:0;padding:3px 8px;border-radius:6px;}'
+                                   'QComboBox {min-height:0;padding:0 28px 0 9px;border-radius:6px;}')
         bar = QtWidgets.QHBoxLayout(self.toolbar)
         bar.setContentsMargins(0, 0, 0, 0)
         bar.setSpacing(7)
@@ -105,7 +201,7 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         self.table = _table(['变化', '体系 1 受体', '体系 2 受体', '类型 / 证据',
                              '条数 1 / 2', '距离 1 / 2（Å）'])
         self.table.setMinimumSize(0, 90)
-        self.delegate = QuietFocusDelegate(self.table, lambda: self.theme)
+        self.delegate = _DetailBadgeDelegate(self.table, lambda: self.theme)
         self.table.setItemDelegate(self.delegate)
         self.table.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         self.table.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
@@ -187,6 +283,15 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         self.empty.show()
         self.feature_selected.emit(None)
 
+    def set_allowed_kinds(self, kinds):
+        """Optionally restrict displayed detail rows to active interaction types."""
+        new_kinds = None if kinds is None else set(kinds)
+        if new_kinds == self._allowed_kinds:
+            return
+        self._allowed_kinds = new_kinds
+        if self.comparison is not None:
+            self._fill()
+
     def filter_rows(self, query='', mode='all'):
         index = self.filter.findData(mode)
         if index < 0:
@@ -211,6 +316,8 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
             included = (mode == 'all' or mode == 'different' and change in ('new', 'lost')
                         or mode == 'shared' and change == 'shared'
                         or mode == 'unavailable' and change == 'unavailable')
+            if included and self._allowed_kinds is not None and feature.get('type') is not None:
+                included = feature['type'] in self._allowed_kinds
             keys = [feature.get(side + '_residue') for side in ('reference', 'target')]
             text = ' '.join(' '.join(map(str, key)) + ' ' + str(key[4]) + str(key[3])
                             for key in keys if key)
@@ -221,6 +328,7 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         for view_row, index in enumerate(self._shown):
             feature = features[index]
             self.table.insertRow(view_row)
+            self.table.setRowHeight(view_row, 44)
             kind, status = feature.get('type'), feature.get('status')
             type_text = TYPE_NAMES.get(kind, str(kind)) if kind else '对应位点'
             if status:
@@ -235,6 +343,12 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
             for column, value in enumerate(values):
                 item = _item(value)
                 item.setData(QtCore.Qt.UserRole, index)
+                if column == 0:
+                    item.setData(_CHANGE_ROLE, feature['change'])
+                elif column == 3:
+                    item.setData(_TYPE_ROLE, kind)
+                elif column in (4, 5):
+                    item.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
                 item.setToolTip(tooltip)
                 self.table.setItem(view_row, column, item)
         self._color_items()

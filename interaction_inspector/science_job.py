@@ -1,7 +1,7 @@
 """Small cancellable detached calculation runner for geometry-only functions."""
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
-from pymol.Qt import QtCore
+from .qt_compat import QtCore
 from .engine import AnalysisCancelled
 
 

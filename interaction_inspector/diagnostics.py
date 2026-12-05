@@ -1,6 +1,6 @@
 """Per-selection audit of the atoms used by a completed analysis."""
 
-from pymol.Qt import QtCore, QtWidgets
+from .qt_compat import QtCore, QtWidgets
 
 
 _ROWS = (
@@ -61,6 +61,8 @@ class AtomFilterDialog(QtWidgets.QDialog):
         close.clicked.connect(self.close)
         layout.addWidget(close, 0, QtCore.Qt.AlignRight)
         self.set_result(None)
+        from .i18n import install_live_i18n
+        install_live_i18n(self)
 
     def set_result(self, result):
         result = result or {}

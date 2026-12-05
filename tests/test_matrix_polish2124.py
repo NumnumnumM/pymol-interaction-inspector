@@ -91,7 +91,7 @@ class MatrixPolishTests(unittest.TestCase):
         table.set_compact_system_labels(True)
         table.set_matrix(matrix, [2])
         self.assertEqual(table.item(0, 1).text(), '体系 1')
-        self.assertEqual(table.columnSpan(1, 2), 6)
+        self.assertEqual(table.columnSpan(1, 2), len(KINDS))
         self.assertEqual(table.source_at(1, 7), (2, 1, None))
         self.assertIn('GLU 503', table.item(1, 2).toolTip())
         self.assertIn('候选', table.item(2, 2).toolTip())

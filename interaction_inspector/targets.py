@@ -4,12 +4,13 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from pymol import cmd
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from . import bridge
 from .bridge import _model_selection
 from .controls import TargetComboBox
 from .engine import _WATER
+from .i18n import is_default_language, retranslate_widget_tree, tr
 from .theme import PluginTheme
 
 
@@ -299,7 +300,7 @@ class TargetSelectionComboBox(TargetComboBox):
             else:
                 self._custom_expression = expression
                 self.setCurrentIndex(-1)
-                visible = expression if self._advanced or not expression else '已保留的高级选区'
+                visible = expression if self._advanced or not expression else tr('已保留的高级选区')
                 super().setEditText(visible)
         finally:
             self._setting = False
@@ -315,7 +316,7 @@ class TargetSelectionComboBox(TargetComboBox):
             self.clear()
             for choice in choices:
                 data = dict(choice)
-                self.addItem(str(data['label']), data)
+                self.addItem(tr(str(data['label'])), data)
                 self.setItemData(self.count()-1, str(data['expression']), QtCore.Qt.ToolTipRole)
             self.setEditText(saved)
         finally:
@@ -355,14 +356,18 @@ class TargetSelectionComboBox(TargetComboBox):
         self.search_list.clear()
         for index in range(self.count()):
             choice = self.itemData(index)
-            if not isinstance(choice, dict) or query not in str(choice['label']).casefold():
+            if not isinstance(choice, dict):
                 continue
-            item = QtWidgets.QListWidgetItem(str(choice['label']), self.search_list)
+            raw_label = str(choice['label'])
+            shown_label = tr(raw_label)
+            if query and query not in raw_label.casefold() and query not in shown_label.casefold():
+                continue
+            item = QtWidgets.QListWidgetItem(shown_label, self.search_list)
             item.setData(QtCore.Qt.UserRole, str(choice['expression']))
             item.setToolTip(str(choice['expression']))
         count = self.search_list.count()
         self.search_list.setCurrentRow(0 if count else -1)
-        self.search_message.setText('没有匹配目标，请修改搜索词。' if not count else '')
+        self.search_message.setText(tr('没有匹配目标，请修改搜索词。') if not count else '')
         self.search_message.setVisible(not count)
 
     def _commit_search(self):
@@ -576,6 +581,8 @@ class LigandTargetDialog(QtWidgets.QDialog):
             theme = PluginTheme(palette.color(QtGui.QPalette.Window).name())
         self.apply_theme(theme)
         self._validate()
+        from .i18n import install_live_i18n
+        install_live_i18n(self)
 
     def apply_theme(self, theme):
         self.setPalette(theme.palette(self.palette()))
@@ -590,23 +597,31 @@ class LigandTargetDialog(QtWidgets.QDialog):
           QLabel#iiMuted {color:%(muted)s;}
           QLabel#iiStepTitle {font-weight:600;}
           QListWidget#iiTargetLigands {background:%(surface)s;color:%(text)s;
-            border:1px solid %(border)s;border-radius:2px;
+            border:1px solid %(border)s;border-radius:6px;padding:2px;
             selection-background-color:%(selected)s;selection-color:%(select_ink)s;}
-          QListWidget#iiTargetLigands::item {padding:6px;}
+          QListWidget#iiTargetLigands::item {padding:6px 8px;border-radius:4px;}
           QListWidget#iiTargetLigands::item:selected {background:%(selected)s;color:%(select_ink)s;}
           QComboBox,QLineEdit {background:%(surface)s;color:%(text)s;
-            border:1px solid %(border)s;border-radius:2px;padding:6px 8px;}
-          QComboBox[selectorChrome="true"] {padding:6px 30px 6px 8px;}
+            border:1px solid %(border)s;border-radius:6px;padding:6px 10px;}
+          QComboBox:hover,QLineEdit:hover {border-color:%(border_strong)s;}
+          QComboBox:focus,QLineEdit:focus {border-color:%(focus)s;}
+          QComboBox[selectorChrome="true"] {padding:6px 30px 6px 10px;}
           QComboBox[selectorChrome="true"]::drop-down {width:28px;border:0;background:transparent;}
           QComboBox[selectorChrome="true"]::down-arrow {image:none;width:0;height:0;}
+          QPushButton {background:%(raised)s;color:%(text)s;border:1px solid %(border)s;
+            border-radius:6px;padding:6px 14px;font-weight:500;}
+          QPushButton:hover {background:%(hover)s;border-color:%(accent)s;}
+          QPushButton#iiRun {background:%(primary)s;color:%(button_ink)s;border:1px solid %(primary)s;font-weight:600;}
+          QPushButton#iiRun:hover {background:%(primary_hover)s;border-color:%(primary_hover)s;}
+          QPushButton#iiRun:disabled {background:%(surface)s;color:%(disabled_ink)s;border-color:%(border)s;}
         ''' % theme.values)
         # A native QListWidget nested inside a scroll-area viewport can keep
         # its platform Base brush despite the dialog's descendant selector.
         # Style the list itself so dark/light host themes are both explicit.
         self.ligands.setStyleSheet('''
           QListWidget {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;
-            border-radius:2px;selection-background-color:%(selected)s;selection-color:%(select_ink)s;}
-          QListWidget::item {padding:6px;}
+            border-radius:6px;padding:2px;selection-background-color:%(selected)s;selection-color:%(select_ink)s;}
+          QListWidget::item {padding:6px 8px;border-radius:4px;}
           QListWidget::item:selected {background:%(selected)s;color:%(select_ink)s;}
         ''' % theme.values)
 

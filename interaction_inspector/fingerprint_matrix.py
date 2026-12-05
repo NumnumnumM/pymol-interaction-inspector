@@ -4,19 +4,22 @@ The projection changes presentation only. Every selectable cell keeps its
 original residue, system and interaction type so evidence can be retrieved
 without inferring biological equivalence from colors or empty marks.
 """
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .i18n import tr
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .fingerprint import KINDS, TYPE_NAMES
 from .residue_mapping import residue_label
 from .theme import _legible, _mix
 
 
-COLORS = dict(zip(KINDS, ('#45c6d4', '#efa945', '#bf86d3', '#729de0', '#d77e99', '#4ab3a9')))
+COLORS = dict(zip(KINDS, ('#45c6d4', '#efa945', '#bf86d3', '#729de0', '#d77e99', '#4ab3a9', '#e56b4e', '#86bd42')))
 DISTANCE_LABELS = {
     'donor_acceptor': '供受体间距', 'closest_atom_pair': '最近原子间距',
     'charge_centers': '电荷中心间距', 'ring_centroids': '芳环中心间距',
     'cation_center_ring_centroid': '阳离子–芳环中心间距',
     'endpoint_A_endpoint_B': '两端原子间距',
+    'halogen_acceptor': '卤素–受体间距',
+    'metal_donor': '金属–配位原子间距',
 }
 
 
@@ -84,10 +87,11 @@ class _TypeHeader(QtWidgets.QHeaderView):
         painter.save()
         color = self.table.kind_colors.get(KINDS[logical_index - 2])
         if color:
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
             painter.setPen(QtCore.Qt.NoPen)
             painter.setBrush(QtGui.QColor(color))
-            painter.drawRoundedRect(QtCore.QRectF(rect.center().x() - 11,
-                                                 rect.bottom() - 4, 22, 2), 1, 1)
+            painter.drawRoundedRect(QtCore.QRectF(rect.center().x() - 12,
+                                                 rect.bottom() - 4, 24, 2.6), 1.3, 1.3)
         painter.restore()
 
 
@@ -121,7 +125,7 @@ class _TypeDelegate(QtWidgets.QStyledItemDelegate):
                 # A residue spans its source-system rows. Keep its name in
                 # the visible portion when the first row scrolls offscreen.
                 visible = rect.intersected(QtCore.QRectF(self.table.viewport().rect()))
-                painter.drawText(visible, alignment, index.data(QtCore.Qt.DisplayRole) or '')
+                painter.drawText(visible, alignment, tr(index.data(QtCore.Qt.DisplayRole) or ''))
             else:
                 if self.table._compact_system_labels:
                     font = QtGui.QFont(option.font)
@@ -130,10 +134,10 @@ class _TypeDelegate(QtWidgets.QStyledItemDelegate):
                     painter.setPen(QtGui.QColor(values['muted'] if not selected else values['select_ink']))
                     alignment = QtCore.Qt.AlignCenter
                 painter.drawText(rect, alignment, painter.fontMetrics().elidedText(
-                    index.data(QtCore.Qt.DisplayRole) or '', QtCore.Qt.ElideRight, max(1, int(rect.width()))))
+                    tr(index.data(QtCore.Qt.DisplayRole) or ''), QtCore.Qt.ElideRight, max(1, int(rect.width()))))
         elif data['cell']['state'] == 'unavailable':
             painter.setPen(QtGui.QColor(values['muted']))
-            painter.drawText(rect, QtCore.Qt.AlignCenter, 'NA · 不可比较')
+            painter.drawText(rect, QtCore.Qt.AlignCenter, tr('NA · 不可比较'))
         else:
             features = [f for f in data['cell']['features'] if f['type'] == data['kind']]
             statuses = [status for status in ('matched', 'candidate')
@@ -151,9 +155,9 @@ class _TypeDelegate(QtWidgets.QStyledItemDelegate):
                 total = width * len(statuses) + 6 * (len(statuses) - 1)
                 left = rect.center().x() - total / 2
                 for pos, status in enumerate(statuses):
-                    box = QtCore.QRectF(left + pos * (width + 6), rect.center().y() - 4, width, 8)
+                    box = QtCore.QRectF(left + pos * (width + 6), rect.center().y() - 4.5, width, 9)
                     painter.setBrush(QtGui.QBrush(mark_color) if status == 'matched' else QtCore.Qt.NoBrush)
-                    painter.drawRoundedRect(box, 2, 2)
+                    painter.drawRoundedRect(box, 4.5, 4.5)
         if data['group_end'] or index.column() == 0:
             separator = QtGui.QColor(values['border'])
             separator.setAlpha(80)

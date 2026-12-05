@@ -34,6 +34,8 @@ def read_version():
 def build(output_dir):
     version = read_version()
     modules = sorted(PACKAGE.glob("*.py"))
+    locales_dir = PACKAGE / "locales"
+    locale_files = sorted(locales_dir.glob("*.json")) if locales_dir.is_dir() else []
     if not modules or not (PACKAGE / "__init__.py").is_file():
         raise ValueError("Plugin package is missing")
     if not LICENSE.is_file() or not LICENSE.read_bytes().strip():
@@ -47,13 +49,16 @@ def build(output_dir):
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for module in modules:
                 archive.write(module, arcname="interaction_inspector/" + module.name)
+            for locale in locale_files:
+                archive.write(locale, arcname="interaction_inspector/locales/" + locale.name)
             archive.write(LICENSE, arcname="interaction_inspector/LICENSE")
         os.replace(temporary, target)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    print("Built {} ({} modules)".format(target, len(modules)))
+    extra = " + {} locale(s)".format(len(locale_files)) if locale_files else ""
+    print("Built {} ({} modules{})".format(target, len(modules), extra))
     print("SHA-256: " + digest)
     return target
 

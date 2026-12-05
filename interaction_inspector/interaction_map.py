@@ -2,8 +2,12 @@
 
 from collections import Counter, defaultdict
 from html import escape
+from importlib import import_module
+from pathlib import Path
+import re
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .i18n import tr
+from .qt_compat import QAction, QtCore, QtGui, QtWidgets
 
 from .bridge import COLORS
 from .evidence import _NAMES
@@ -13,6 +17,24 @@ from .theme import _legible
 _QT = QtCore.Qt
 _ORDER = {kind: index for index, kind in enumerate(COLORS)}
 _DISCLAIMER = "拓扑示意，节点位置不代表空间坐标。"
+_RESI_RE = re.compile(r"(-?\d+)(.*)")
+_SORT_MODES = (
+    ("crossing", "减少交叉（默认）"),
+    ("residue", "按残基编号"),
+    ("contacts", "按接触数降序"),
+)
+
+
+def _residue_sort_key(residue):
+    model, segi, chain, label = residue.rsplit("/", 3)
+    parts = label.split()
+    resi = parts[-1] if parts else ""
+    match = _RESI_RE.match(resi)
+    if match:
+        num, ins = int(match.group(1)), match.group(2)
+    else:
+        num, ins = 10**9, resi
+    return (model, segi, chain, num, ins, residue)
 
 
 def _short(residue):
@@ -42,16 +64,28 @@ class _ResidueItem(QtWidgets.QGraphicsItem):
         v = self.owner.theme.values
         fill = v["selected"] if self.highlighted else v["surface"]
         border = v["accent"] if self.highlighted else v["border"]
+        side_tone = v["side_a"] if self.key[0] == "A" else v["side_b"]
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtGui.QPen(QtGui.QColor(border), 1))
-        painter.setBrush(QtGui.QColor(fill))
-        painter.drawRoundedRect(self.bounds, 2, 2)
+        clip = QtGui.QPainterPath()
+        clip.addRoundedRect(self.bounds, 6, 6)
+        painter.save()
+        painter.setClipPath(clip)
+        painter.fillPath(clip, QtGui.QColor(fill))
+        stripe_x = self.bounds.left() if self.key[0] == "A" else self.bounds.right() - 3.5
+        painter.fillRect(QtCore.QRectF(stripe_x, self.bounds.top(), 3.5, self.bounds.height()),
+                         QtGui.QColor(side_tone))
+        painter.restore()
+        painter.setPen(QtGui.QPen(QtGui.QColor(border), 1.2 if self.highlighted else 1.0))
+        painter.setBrush(QtCore.Qt.NoBrush)
+        painter.drawRoundedRect(self.bounds, 6, 6)
         font = QtGui.QFont(self.owner.font())
         font.setPixelSize(12)
+        if self.highlighted:
+            font.setWeight(QtGui.QFont.DemiBold)
         painter.setFont(font)
         painter.setPen(QtGui.QColor(v["text"]))
-        text = QtGui.QFontMetrics(font).elidedText(self.caption, _QT.ElideMiddle, round(self.bounds.width())-12)
-        painter.drawText(self.bounds.adjusted(6, 0, -6, 0), _QT.AlignCenter, text)
+        text = QtGui.QFontMetrics(font).elidedText(self.caption, _QT.ElideMiddle, round(self.bounds.width())-16)
+        painter.drawText(self.bounds.adjusted(8, 0, -8, 0), _QT.AlignCenter, text)
 
     def mousePressEvent(self, event):
         event.accept()
@@ -191,7 +225,7 @@ class _Legend(QtWidgets.QWidget):
         metric = QtGui.QFontMetrics(font)
         x, y, entries = 0, 0, []
         for kind in self._entries():
-            size = 24 + metric.horizontalAdvance(_NAMES[kind]) + 16
+            size = 24 + metric.horizontalAdvance(tr(_NAMES[kind])) + 16
             if x and x+size > width:
                 x, y = 0, y+22
             entries.append((kind, x, y))
@@ -206,10 +240,12 @@ class _Legend(QtWidgets.QWidget):
         font, entries, _ = self._layout_entries(max(40, self.width()))
         painter.setFont(font)
         for kind, x, y in entries:
-            painter.setPen(QtGui.QPen(self.owner.kind_color(kind), 2))
+            pen = QtGui.QPen(self.owner.kind_color(kind), 2.4)
+            pen.setCapStyle(_QT.RoundCap)
+            painter.setPen(pen)
             painter.drawLine(QtCore.QPointF(x, y+11), QtCore.QPointF(x+16, y+11))
             painter.setPen(QtGui.QColor(self.owner.theme.values["muted"]))
-            painter.drawText(QtCore.QRectF(x+23, y, 100, 22), _QT.AlignLeft | _QT.AlignVCenter, _NAMES[kind])
+            painter.drawText(QtCore.QRectF(x+23, y, 120, 22), _QT.AlignLeft | _QT.AlignVCenter, tr(_NAMES[kind]))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -235,6 +271,7 @@ class InteractionMap(QtWidgets.QWidget):
         self._selected_members = []
         self._as_pair = True
         self._manual_zoom = False
+        self._sort_mode = "crossing"
         self._building = False
         self._resize_timer = QtCore.QTimer(self)
         self._resize_timer.setSingleShot(True)
@@ -244,20 +281,28 @@ class InteractionMap(QtWidgets.QWidget):
         layout.setSpacing(4)
         toolbar = QtWidgets.QHBoxLayout()
         toolbar.setContentsMargins(0, 0, 0, 0)
-        toolbar.setSpacing(3)
+        toolbar.setSpacing(4)
         self.count_label = QtWidgets.QLabel("暂无接触")
         toolbar.addWidget(self.count_label, 1)
-        self.fit_button = QtWidgets.QPushButton("适应宽度")
-        self.fit_button.setAccessibleName("二维图适应宽度")
-        self.fit_button.setToolTip("恢复可读大小，按宽度排列；大量节点可纵向滚动。")
-        self.fit_button.clicked.connect(self.fit_width)
-        toolbar.addWidget(self.fit_button)
-        self.zoom_out, self.zoom_in = QtWidgets.QPushButton("−"), QtWidgets.QPushButton("+")
-        for button, direction in ((self.zoom_out, -1), (self.zoom_in, 1)):
-            button.setFixedWidth(27)
-            button.setAccessibleName("缩小二维图" if direction < 0 else "放大二维图")
-            button.clicked.connect(lambda _checked=False, d=direction: self.zoom(1.2 if d > 0 else 1/1.2))
-            toolbar.addWidget(button)
+        self.sort_button = QtWidgets.QPushButton("排序")
+        self.sort_button.setAccessibleName("二维图节点排序方式")
+        self.sort_button.setToolTip("切换节点排序：减少交叉、按残基编号或按接触数降序")
+        self._sort_menu = QtWidgets.QMenu(self.sort_button)
+        self._sort_actions = {}
+        for mode, label in _SORT_MODES:
+            action = QAction(label, self._sort_menu)
+            action.setCheckable(True)
+            action.setChecked(mode == self._sort_mode)
+            action.triggered.connect(lambda _checked=False, m=mode: self.set_sort_mode(m))
+            self._sort_menu.addAction(action)
+            self._sort_actions[mode] = action
+        self.sort_button.setMenu(self._sort_menu)
+        toolbar.addWidget(self.sort_button)
+        self.copy_button = QtWidgets.QPushButton("复制")
+        self.copy_button.setAccessibleName("复制二维关系图到剪贴板")
+        self.copy_button.setToolTip("将当前筛选的二维残基关系图高清复制到剪贴板，可直接粘贴至 PPT / Word")
+        self.copy_button.clicked.connect(self.copy_image_to_clipboard)
+        toolbar.addWidget(self.copy_button)
         layout.addLayout(toolbar)
         self.legend = _Legend(self)
         layout.addWidget(self.legend)
@@ -266,7 +311,38 @@ class InteractionMap(QtWidgets.QWidget):
         self.scene = QtWidgets.QGraphicsScene(self)
         self.view = _MapView(self)
         self.view.setScene(self.scene)
+        self.view.viewport().installEventFilter(self)
         layout.addWidget(self.view, 1)
+        # Floating zoom pill inside the viewport frees horizontal width in narrow docks.
+        self.zoom_pill = QtWidgets.QFrame(self.view.viewport())
+        self.zoom_pill.setObjectName("iiZoomPill")
+        pill_layout = QtWidgets.QHBoxLayout(self.zoom_pill)
+        pill_layout.setContentsMargins(6, 3, 6, 3)
+        pill_layout.setSpacing(3)
+        self.zoom_out = QtWidgets.QPushButton("−", self.zoom_pill)
+        self.zoom_out.setObjectName("iiZoomBtn")
+        self.zoom_out.setFixedSize(24, 22)
+        self.zoom_out.setAccessibleName("缩小二维图")
+        self.zoom_out.clicked.connect(lambda _checked=False: self.zoom(1/1.2))
+        pill_layout.addWidget(self.zoom_out)
+        self.zoom_label = QtWidgets.QLabel("100%", self.zoom_pill)
+        self.zoom_label.setObjectName("iiZoomPct")
+        self.zoom_label.setAlignment(_QT.AlignCenter)
+        self.zoom_label.setMinimumWidth(36)
+        pill_layout.addWidget(self.zoom_label)
+        self.zoom_in = QtWidgets.QPushButton("+", self.zoom_pill)
+        self.zoom_in.setObjectName("iiZoomBtn")
+        self.zoom_in.setFixedSize(24, 22)
+        self.zoom_in.setAccessibleName("放大二维图")
+        self.zoom_in.clicked.connect(lambda _checked=False: self.zoom(1.2))
+        pill_layout.addWidget(self.zoom_in)
+        self.fit_button = QtWidgets.QPushButton("适应", self.zoom_pill)
+        self.fit_button.setObjectName("iiZoomFit")
+        self.fit_button.setAccessibleName("二维图适应宽度")
+        self.fit_button.setToolTip("恢复可读大小，按宽度排列；大量节点可纵向滚动。")
+        self.fit_button.clicked.connect(self.fit_width)
+        pill_layout.addWidget(self.fit_button)
+        self.zoom_pill.hide()
         self.hint = QtWidgets.QLabel("点击连线联动三维；Ctrl＋滚轮缩放。")
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
@@ -289,12 +365,60 @@ class InteractionMap(QtWidgets.QWidget):
         self.setStyleSheet("""
           QWidget#iiInteractionMap {background:%(base)s; color:%(text)s;}
           QWidget#iiInteractionMap QLabel {background:transparent; color:%(muted)s; font-size:12px;}
-          QWidget#iiInteractionMap QPushButton {font-size:12px; padding:3px 6px; min-height:20px;}
+          QWidget#iiInteractionMap QPushButton {background:%(surface)s; color:%(text)s;
+            border:1px solid %(border)s; border-radius:6px; font-size:12px;
+            padding:3px 8px; min-height:22px;}
+          QWidget#iiInteractionMap QPushButton:hover {background:%(hover)s; border-color:%(accent)s;}
+          QWidget#iiInteractionMap QPushButton:disabled {color:%(disabled_ink)s; background:%(base)s;}
           QWidget#iiInteractionMap QGraphicsView {background:%(base)s; border:0;}
+          QFrame#iiZoomPill {background:%(surface)s; border:1px solid %(border)s; border-radius:14px;}
+          QWidget#iiInteractionMap QPushButton#iiZoomBtn {background:transparent; border:none; border-radius:10px;
+            padding:0; min-height:20px; font-weight:600;}
+          QWidget#iiInteractionMap QPushButton#iiZoomBtn:hover {background:%(hover)s;}
+          QWidget#iiInteractionMap QPushButton#iiZoomFit {background:%(base)s; border:1px solid %(border)s;
+            border-radius:10px; padding:1px 7px; min-height:20px; font-size:11px;}
+          QWidget#iiInteractionMap QPushButton#iiZoomFit:hover {background:%(hover)s; border-color:%(accent)s;}
+          QWidget#iiInteractionMap QLabel#iiZoomPct {color:%(muted)s; font-size:11px; font-weight:600;}
         """ % v)
         self.scene.setBackgroundBrush(QtGui.QColor(v["base"]))
         self._rebuild()
         self.legend.update()
+        self._position_zoom_pill()
+
+    @property
+    def sort_mode(self):
+        return self._sort_mode
+
+    def set_sort_mode(self, mode):
+        valid = {key for key, _label in _SORT_MODES}
+        if mode not in valid:
+            raise ValueError("不支持的排序方式：" + str(mode))
+        if self._sort_mode == mode:
+            return
+        self._sort_mode = mode
+        for key, action in self._sort_actions.items():
+            action.setChecked(key == mode)
+        self._rebuild()
+
+    def eventFilter(self, obj, event):
+        if obj is self.view.viewport() and event.type() in (QtCore.QEvent.Resize, QtCore.QEvent.Show):
+            self._position_zoom_pill()
+        return super().eventFilter(obj, event)
+
+    def _position_zoom_pill(self):
+        if not hasattr(self, "zoom_pill"):
+            return
+        self.zoom_pill.adjustSize()
+        vp = self.view.viewport().rect()
+        pill = self.zoom_pill.sizeHint()
+        x = max(6, vp.width() - pill.width() - 8)
+        y = max(6, vp.height() - pill.height() - 8)
+        self.zoom_pill.move(x, y)
+        self.zoom_pill.raise_()
+
+    def _update_zoom_label(self):
+        pct = max(10, round(self.view.transform().m11() * 100))
+        self.zoom_label.setText("{}%".format(pct))
 
     def set_rows(self, result, visible_indices):
         indices = list(dict.fromkeys(visible_indices))
@@ -345,8 +469,9 @@ class InteractionMap(QtWidgets.QWidget):
             self.count_label.setToolTip("目标 A {} 个残基，目标 B {} 个残基；{} 对接触、{} 条记录。".format(
                 counts["A"], counts["B"], len(grouped), len(self.visible_indices)))
             self.count_label.setAccessibleName(self.count_label.toolTip())
-            for button in (self.fit_button, self.zoom_in, self.zoom_out):
+            for button in (self.fit_button, self.zoom_in, self.zoom_out, self.sort_button, self.copy_button):
                 button.setEnabled(bool(grouped))
+            self.zoom_pill.setVisible(bool(grouped))
             self.legend.setFixedHeight(self.legend._layout_entries(max(40, self.legend.width()))[2])
             self.legend.setVisible(bool(grouped))
             self.status_legend.setVisible(bool(grouped))
@@ -354,6 +479,8 @@ class InteractionMap(QtWidgets.QWidget):
                 self.view.centerOn(center)
             else:
                 self.view.resetTransform()
+            self._update_zoom_label()
+            self._position_zoom_pill()
             self.legend.update()
         finally:
             self._building = False
@@ -367,14 +494,24 @@ class InteractionMap(QtWidgets.QWidget):
         node_width = min(142, max(94, width*.31))
         column_x = (8, width-8-node_width)
         sides = [[residue for residue in sorted({p[side] for p in grouped})] for side in (0, 1)]
-        # Barycentric ordering reduces crossings while retaining deterministic IDs.
-        for _ in range(3):
-            for side in (1, 0):
-                ranks = {name: i for i, name in enumerate(sides[1-side])}
-                scores = defaultdict(list)
-                for pair in grouped:
-                    scores[pair[side]].append(ranks[pair[1-side]])
-                sides[side].sort(key=lambda name: (sum(scores[name])/len(scores[name]), name))
+        if self._sort_mode == "residue":
+            for side in (0, 1):
+                sides[side].sort(key=_residue_sort_key)
+        elif self._sort_mode == "contacts":
+            for side in (0, 1):
+                counts_map = Counter()
+                for pair, indices in grouped.items():
+                    counts_map[pair[side]] += len(indices)
+                sides[side].sort(key=lambda name: (-counts_map[name], _residue_sort_key(name)))
+        else:
+            # Barycentric ordering reduces crossings while retaining deterministic IDs.
+            for _ in range(3):
+                for side in (1, 0):
+                    ranks = {name: i for i, name in enumerate(sides[1-side])}
+                    scores = defaultdict(list)
+                    for pair in grouped:
+                        scores[pair[side]].append(ranks[pair[1-side]])
+                    sides[side].sort(key=lambda name: (sum(scores[name])/len(scores[name]), name))
         count = max([len(side) for side in sides]+[1])
         graph_height = max(40, (count-1)*42)
         font = QtGui.QFont(self.font())
@@ -437,7 +574,7 @@ class InteractionMap(QtWidgets.QWidget):
             empty = self.scene.addSimpleText("当前筛选没有可显示的接触。", font)
             empty.setBrush(QtGui.QColor(values["muted"]))
             empty.setPos(12, 40)
-        self.scene.setSceneRect(0, 0, width, graph_height+86 if grouped else 110)
+        self.scene.setSceneRect(0, 0, width, graph_height+124 if grouped else 110)
 
     def _update_highlights(self):
         if self._building:
@@ -554,6 +691,8 @@ class InteractionMap(QtWidgets.QWidget):
         self.view.resetTransform()
         self._rebuild()
         self.view.horizontalScrollBar().setValue(0)
+        self._update_zoom_label()
+        self._position_zoom_pill()
 
     def zoom(self, factor):
         current = self.view.transform().m11()
@@ -561,12 +700,16 @@ class InteractionMap(QtWidgets.QWidget):
         self._manual_zoom = True
         self.view.setHorizontalScrollBarPolicy(_QT.ScrollBarAsNeeded)
         self.view.scale(target/current, target/current)
+        self._update_zoom_label()
+        self._position_zoom_pill()
 
-    def export_image(self, path):
-        """Export every visible pair, including legend and the topology caveat."""
+    def _export_layout(self):
         if self.theme is None or not self.pair_indices:
             raise ValueError("当前没有可导出的二维关系图。")
         bounds = self.scene.sceneRect()
+        # Trim extra bottom scroll cushion meant for the floating zoom pill.
+        if bounds.height() > 120:
+            bounds = QtCore.QRectF(bounds.x(), bounds.y(), bounds.width(), bounds.height() - 36)
         logical_width = max(480, bounds.width()+32)
         font = QtGui.QFont(self.font())
         font.setPixelSize(12)
@@ -583,45 +726,34 @@ class InteractionMap(QtWidgets.QWidget):
             x += size
         header = y+50
         total_height = bounds.height()+header+16
-        scale = 2
-        if (max(logical_width, total_height)*scale > 16000
-                or logical_width*total_height*scale*scale > 32000000):
-            raise ValueError("二维图过大，超过 PNG 图片上限；请先缩小筛选范围后再导出。")
-        image = QtGui.QImage(max(1, round(logical_width*scale)), max(1, round(total_height*scale)),
-                             QtGui.QImage.Format_ARGB32_Premultiplied)
-        if image.isNull():
-            raise ValueError("二维图过大，无法创建图片；请先缩小筛选范围。")
-        image.setText("Selection A", str(self.result.get("selection_a", "")))
-        image.setText("Selection B", str(self.result.get("selection_b", "")))
-        validation = self.result.get("source_validation", {})
-        image.setText("Source status", validation.get("status", "unknown"))
-        image.setText("Source validation reason", validation.get("reason", ""))
-        image.setText("Description", _DISCLAIMER + " 仅包含当前筛选记录。")
-        image.fill(QtGui.QColor(self.theme.values["base"]))
-        painter = QtGui.QPainter(image)
+        validation = self.result.get("source_validation", {}) if self.result else {}
+        return bounds, logical_width, header, total_height, entries, validation
+
+    def _paint_export(self, painter, bounds, logical_width, header, entries, validation, *, scale=1.0):
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.setRenderHint(QtGui.QPainter.TextAntialiasing)
         painter.scale(scale, scale)
+        painter.fillRect(QtCore.QRectF(0, 0, logical_width, bounds.height()+header+16),
+                         QtGui.QColor(self.theme.values["base"]))
         font = QtGui.QFont(self.font())
         font.setPixelSize(14)
         font.setWeight(QtGui.QFont.DemiBold)
         painter.setFont(font)
         painter.setPen(QtGui.QColor(self.theme.values["text"]))
-        title = ("旧快照 · " if validation.get("status") == "changed" else "") + "二维残基接触关系图 · {} 对 / {} 条".format(len(self.pair_indices), len(self.visible_indices))
+        title = tr(("旧快照 · " if validation.get("status") == "changed" else "") + "二维残基接触关系图 · {} 对 / {} 条".format(len(self.pair_indices), len(self.visible_indices)))
         painter.drawText(QtCore.QRectF(16, 10, logical_width-32, 24), _QT.AlignLeft | _QT.AlignVCenter, title)
         font.setPixelSize(12)
         font.setWeight(QtGui.QFont.Normal)
         painter.setFont(font)
         painter.setPen(QtGui.QColor(self.theme.values["muted"]))
-        painter.drawText(QtCore.QRectF(16, 34, logical_width-32, 20), _QT.AlignLeft | _QT.AlignVCenter, _DISCLAIMER)
+        painter.drawText(QtCore.QRectF(16, 34, logical_width-32, 20), _QT.AlignLeft | _QT.AlignVCenter, tr(_DISCLAIMER))
         for kind, x, y, size in entries:
             painter.setPen(QtGui.QPen(self.kind_color(kind), 2))
             painter.drawLine(QtCore.QPointF(x, y+10), QtCore.QPointF(x+16, y+10))
             painter.setPen(QtGui.QColor(self.theme.values["muted"]))
-            painter.drawText(QtCore.QRectF(x+23, y, size-23, 20), _QT.AlignLeft | _QT.AlignVCenter, _NAMES[kind])
+            painter.drawText(QtCore.QRectF(x+23, y, size-23, 20), _QT.AlignLeft | _QT.AlignVCenter, tr(_NAMES[kind]))
         painter.drawText(QtCore.QRectF(16, header-23, logical_width-32, 20), _QT.AlignLeft | _QT.AlignVCenter,
-                         "实线：符合判据　虚线：候选　·　仅包含当前筛选记录")
-        # Preserve source units and readable type while centering narrow panels.
+                         tr("实线：符合判据\u3000虚线：候选\u3000·\u3000仅包含当前筛选记录"))
         hover_states = []
         for edges in self.pair_edges.values():
             for edge in edges:
@@ -637,5 +769,79 @@ class InteractionMap(QtWidgets.QWidget):
             for edge, hovered in hover_states:
                 edge.hovered = hovered
             self._update_highlights()
-        painter.end()
-        return image.save(str(path), "PNG")
+
+    def render_export_image(self, scale=2):
+        """Render the complete filtered bipartite map to a high-DPI QImage."""
+        bounds, logical_width, header, total_height, entries, validation = self._export_layout()
+        if (max(logical_width, total_height)*scale > 16000
+                or logical_width*total_height*scale*scale > 32000000):
+            raise ValueError("二维图过大，超过 PNG 图片上限；请先缩小筛选范围后再导出。")
+        image = QtGui.QImage(max(1, round(logical_width*scale)), max(1, round(total_height*scale)),
+                             QtGui.QImage.Format_ARGB32_Premultiplied)
+        if image.isNull():
+            raise ValueError("二维图过大，无法创建图片；请先缩小筛选范围。")
+        image.setText("Selection A", str(self.result.get("selection_a", "")))
+        image.setText("Selection B", str(self.result.get("selection_b", "")))
+        image.setText("Source status", validation.get("status", "unknown"))
+        image.setText("Source validation reason", validation.get("reason", ""))
+        image.setText("Description", _DISCLAIMER + " 仅包含当前筛选记录。")
+        image.fill(QtGui.QColor(self.theme.values["base"]))
+        painter = QtGui.QPainter(image)
+        try:
+            self._paint_export(painter, bounds, logical_width, header, entries, validation, scale=scale)
+        finally:
+            painter.end()
+        return image
+
+    def copy_image_to_clipboard(self):
+        """Copy the rendered 2D contact network image directly to the OS clipboard."""
+        image = self.render_export_image(scale=2)
+        clipboard = QtWidgets.QApplication.clipboard()
+        if clipboard is None:
+            return False
+        clipboard.setImage(image)
+        QtWidgets.QToolTip.showText(
+            self.copy_button.mapToGlobal(QtCore.QPoint(0, -8)),
+            tr("已复制高清二维关系图到剪贴板（{} × {} px）".format(image.width(), image.height())),
+            self.copy_button, QtCore.QRect(), 2500,
+        )
+        return True
+
+    def export_image(self, path):
+        """Export every visible pair as PNG or vector SVG, including legend and caveat."""
+        suffix = Path(str(path)).suffix.lower()
+        if suffix == ".png":
+            image = self.render_export_image(scale=2)
+            return image.save(str(path), "PNG")
+        if suffix == ".svg":
+            bounds, logical_width, header, total_height, entries, validation = self._export_layout()
+            w_px, h_px = max(1, round(logical_width)), max(1, round(total_height))
+            QtSvg = import_module(QtCore.__name__.split('.')[0] + '.QtSvg')
+            buffer = QtCore.QBuffer()
+            buffer.open(QtCore.QIODevice.WriteOnly)
+            device = QtSvg.QSvgGenerator()
+            device.setOutputDevice(buffer)
+            device.setSize(QtCore.QSize(w_px, h_px))
+            device.setViewBox(QtCore.QRect(0, 0, w_px, h_px))
+            device.setResolution(96)
+            device.setTitle("二维残基接触关系图")
+            device.setDescription(_DISCLAIMER + " 仅包含当前筛选记录。")
+            painter = QtGui.QPainter(device)
+            if not painter.isActive():
+                raise ValueError("无法创建 SVG 二维关系图。")
+            try:
+                self._paint_export(painter, bounds, logical_width, header, entries, validation, scale=1.0)
+            finally:
+                painter.end()
+            data = buffer.data()
+            buffer.close()
+            output = QtCore.QSaveFile(str(path))
+            if not output.open(QtCore.QIODevice.WriteOnly):
+                raise ValueError("无法保存 SVG：" + output.errorString())
+            if output.write(data) != data.size():
+                output.cancelWriting()
+                raise ValueError("SVG 写入不完整。")
+            if not output.commit():
+                raise ValueError("无法保存 SVG：" + output.errorString())
+            return True
+        raise ValueError("二维关系图支持导出 PNG 或 SVG 格式。")

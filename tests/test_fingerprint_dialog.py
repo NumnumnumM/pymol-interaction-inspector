@@ -64,7 +64,7 @@ class FingerprintDialogTests(unittest.TestCase):
         d = self.dialog
         self.assertIsNotNone(d.matrix, d.status.text())
         self.assertEqual(len(d.matrix['columns']), 2)
-        self.assertEqual(d.matrix_table.columnCount(), 8)
+        self.assertEqual(d.matrix_table.columnCount(), len(KINDS) + 2)
         self.assertEqual(d.matrix_table.rowCount(), 4)
         self.assertEqual(d.mapping_table.rowCount(), 1)
         self.assertFalse(d.mapping_dialog.isVisible())
@@ -201,7 +201,7 @@ class FingerprintDialogTests(unittest.TestCase):
         self.assertEqual(cell['features'], [])
         self.assertIn('NA', d.cell_caption.text())
         self.assertFalse(d.locate_button.isEnabled())
-        self.assertEqual(d.matrix_table.columnSpan(1, 2), 6)
+        self.assertEqual(d.matrix_table.columnSpan(1, 2), len(KINDS))
 
     def test_unmapped_insertion_is_inspectable_and_locates_its_original_record(self):
         target = record('target', 'X', SEQUENCE[:5] + ['ALA'] + SEQUENCE[5:], start=101)

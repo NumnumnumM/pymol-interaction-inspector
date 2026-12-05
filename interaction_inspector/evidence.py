@@ -3,15 +3,58 @@
 from html import escape
 from math import cos, radians, sin
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
+from .i18n import is_default_language, language_bus, retranslate_widget_tree, tr
 from .theme import EVIDENCE_STYLE, PluginTheme, host_background
 
 
 _NAMES = {
     "hbond": "氢键", "hydrophobic": "疏水接触", "salt_bridge": "盐桥",
     "pi_stacking": "π–π 堆积", "cation_pi": "阳离子–π", "water_bridge": "水桥",
+    "halogen_bond": "卤键", "metal_coordination": "金属配位",
 }
+
+_CITATION_NAMES = {
+    "hbond": "H-bond", "hydrophobic": "Hydrophobic", "salt_bridge": "Salt bridge",
+    "pi_stacking": "π–π stacking", "cation_pi": "Cation–π", "water_bridge": "Water bridge",
+    "halogen_bond": "Halogen bond", "metal_coordination": "Metal coordination",
+}
+
+
+def format_contact_citation(result, row):
+    """Build a concise publication-ready single-line summary for clipboard copy."""
+    atoms = (result or {}).get("atoms") or {}
+    def fmt_side(side_key):
+        ids = row.get(side_key + "_ids") or ()
+        if ids and ids[0] in atoms:
+            a0 = atoms[ids[0]]
+            ch = (a0.get("chain") or "-")
+            names = "/".join(atoms[i]["name"] for i in ids if i in atoms)
+            return "{}:{}{}({})".format(ch, a0.get("resn", ""), a0.get("resi", ""), names)
+        return str(row.get(side_key + "_residue") or "")
+    kind = row.get("type", "")
+    zh = _NAMES.get(kind, kind)
+    en = _CITATION_NAMES.get(kind, kind)
+    status = "candidate" if row.get("status") == "candidate" else "matched"
+    parts = [
+        "{} ··· {}".format(fmt_side("a"), fmt_side("b")),
+        "{} / {} ({})".format(zh, en, status),
+        "d = {:.2f} Å".format(float(row["distance"])),
+    ]
+    if row.get("angle") is not None:
+        angle_label = "∠C–X···Y" if kind == "halogen_bond" else "∠D–H···A"
+        parts.append("{} = {:.1f}°".format(angle_label, float(row["angle"])))
+    if kind == "water_bridge":
+        g = row.get("geometry") or {}
+        if "leg_a" in g and "leg_b" in g:
+            parts.append("A–Ow {:.2f} Å, B–Ow {:.2f} Å".format(
+                float(g["leg_a"]["distance"]), float(g["leg_b"]["distance"])))
+    elif kind == "pi_stacking":
+        g = row.get("geometry") or {}
+        if "ring_angle_deg" in g:
+            parts.append("ring angle {:.1f}°".format(float(g["ring_angle_deg"])))
+    return " | ".join(parts)
 
 _SALT_GROUP_NAMES = {
     ("ASP", frozenset(("OD1", "OD2")), -1): "羧酸根⁻",
@@ -62,6 +105,13 @@ def _measurements(row):
     if k == "salt_bridge":
         return [("电荷中心距", _number(row["distance"])),
                 ("A 侧 / B 侧", " / ".join("正" if row[s+"_charge_sign"] > 0 else "负" for s in ("a", "b")))]
+    if k == "halogen_bond":
+        return [("X···Y 间距", _number(row["distance"])), ("C–X···Y", _number(row["angle"], True)),
+                ("卤素供体", ("目标 "+row["donor_side"]) if row["donor_side"] else "未定")]
+    if k == "metal_coordination":
+        return [("配位间距", _number(row["distance"])),
+                ("金属", str(g.get("metal_element", "M"))),
+                ("配位原子", str(g.get("ligand_element", "L")))]
     return [("供受体间距", _number(row["distance"])), ("D–H···A", _number(row["angle"], True)),
             ("供体", ("目标 "+row["donor_side"]) if row["donor_side"] else "未定")]
 
@@ -87,6 +137,10 @@ def _details(result, row, nearest=None):
             role = "正电基团" if row[key+"_charge_sign"] > 0 else "负电基团"
         elif kind == "hbond" and row["donor_side"]:
             role = "供体" if row["donor_side"] == side else "受体"
+        elif kind == "halogen_bond" and row["donor_side"]:
+            role = "卤素供体" if row["donor_side"] == side else "路易斯碱受体"
+        elif kind == "metal_coordination" and row["donor_side"]:
+            role = "金属中心" if row["donor_side"] == side else "配位供体"
         ids = row[key+"_ids"]
         details.append(("目标 {}  {}".format(side, role).rstrip(), row[key+"_residue"] + "\n" +
                         "  ·  ".join(atoms[i]["name"] for i in ids)))
@@ -119,6 +173,8 @@ def _details(result, row, nearest=None):
         "pi_stacking": "环中心距 2.50–{ring_distance:.2f} Å，取向容差 {ring_angle:g}°，较小偏移 ≤ {ring_offset:.2f} Å，至少一侧垂直高度 ≥ 2.00 Å",
         "cation_pi": "中心距 2.50–{cation_pi_distance:.2f} Å，垂直高度 ≥ 2.00 Å，横向偏移 ≤ {cation_pi_offset:.2f} Å",
         "water_bridge": "单段 2.40–{water_distance:.2f} Å，A–Ow–B 角为 {water_min_angle:g}°–{water_max_angle:g}°，供体氢角 ≥ {hbond_angle:g}°",
+        "halogen_bond": "X···Y ≤ {halogen_distance:.2f} Å（X=Cl/Br/I，Y=O/N/S），C–X···Y ≥ {halogen_angle:g}°",
+        "metal_coordination": "金属中心至配位原子（N/O/S/Se）间距 ≤ {metal_distance:.2f} Å",
     }
     details.append(("本次阈值", rules[kind].format(**limits)))
     if row["notes"]:
@@ -275,9 +331,9 @@ class EvidenceSummary(QtWidgets.QWidget):
           QLabel {background:transparent; border:0;
             font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
             font-size:14px; font-weight:400;}
-          QLabel#summaryValue {font-size:20px; font-weight:400;}
+          QLabel#summaryValue {font-size:21px; font-weight:600;}
           QLabel#summaryCaption {font-size:12px; font-weight:400;}
-          QLabel#summaryEndpoint {font-size:14px; font-weight:400;}
+          QLabel#summaryEndpoint {font-size:13px; font-weight:500;}
         """)
         for label in self.findChildren(QtWidgets.QLabel):
             ink = "muted" if label.objectName() == "summaryCaption" else "text"
@@ -329,6 +385,13 @@ class EvidenceSummary(QtWidgets.QWidget):
         elif kind == "cation_pi":
             caption = "阳离子–环中心距 · 阳离子 " + row["cation_side"]
             secondary = "高度 {} · 偏移 {}".format(_number(geo["height_A"]), _number(geo["offset_A"]))
+        elif kind == "halogen_bond":
+            donor = "目标 " + row["donor_side"] if row.get("donor_side") else "未定"
+            secondary = "C–X···Y {} · 卤素供体 {}".format(_number(row.get("angle"), True), donor)
+        elif kind == "metal_coordination":
+            metal = str(geo.get("metal_element") or "金属")
+            lig = str(geo.get("ligand_element") or "配位原子")
+            secondary = "{} – {} 配位 · 判据 ≤ {}".format(metal, lig, _number(limits.get("metal_distance", 2.8)))
         else:
             water = result["atoms"][row["water_id"]]
             caption = "A 至水氧 · {}{}".format(water["resn"], water["resi"])
@@ -354,6 +417,8 @@ class EvidenceSummary(QtWidgets.QWidget):
         self.endpoints.show()
         self.setAccessibleName(_kind(row) + " · 几何证据摘要")
         self.setAccessibleDescription(self._text)
+        if not is_default_language():
+            retranslate_widget_tree(self)
         self.updateGeometry()
         self.layout_changed.emit()
 
@@ -380,21 +445,25 @@ class _GeometryView(QtWidgets.QWidget):
         p.setFont(annotation_font)
         c, pt = QtGui.QColor, QtCore.QPointF
         colors = self.colors
+        w, h = self.width(), self.height()
+        p.setPen(QtGui.QPen(c(colors["border"]), 1.0))
+        p.setBrush(c(colors["surface"]))
+        p.drawRoundedRect(QtCore.QRectF(1, 1, max(2, w - 2), max(2, h - 2)), 8, 8)
         def line(a, b, ink=colors["accent"], dashed=False):
-            pen = QtGui.QPen(c(ink), 1.7)
+            pen = QtGui.QPen(c(ink), 2.0)
+            pen.setCapStyle(QtCore.Qt.RoundCap)
             if dashed:
                 pen.setStyle(QtCore.Qt.DashLine)
             p.setPen(pen)
             p.drawLine(pt(*a), pt(*b))
         def dot(point, ink):
-            p.setPen(QtCore.Qt.NoPen)
+            p.setPen(QtGui.QPen(c(colors["surface"]), 1.6))
             p.setBrush(c(ink))
-            p.drawEllipse(pt(*point), 3.7, 3.7)
+            p.drawEllipse(pt(*point), 4.2, 4.2)
         def label(x, y, value, align=QtCore.Qt.AlignLeft, width=100):
             p.setPen(c(colors["muted"]))
-            p.drawText(QtCore.QRectF(x,y,width,20), int(align | QtCore.Qt.AlignVCenter), value)
+            p.drawText(QtCore.QRectF(x,y,width,20), int(align | QtCore.Qt.AlignVCenter), tr(value))
 
-        w, h = self.width(), self.height()
         g, kind = self.row["geometry"], self.row["type"]
         side_colors = {"A": colors["side_a"], "B": colors["side_b"]}
         if kind == "cation_pi":
@@ -459,7 +528,7 @@ class _ResponsiveColumns(QtWidgets.QWidget):
         self._arrange(self.width())
 
     def _arrange(self, width):
-        side_by_side = width >= 380
+        side_by_side = width >= 255
         if side_by_side == self.side_by_side:
             return
         self.side_by_side = side_by_side
@@ -484,12 +553,14 @@ class _Endpoints(_ResponsiveColumns):
 
     def __init__(self):
         self.labels = []
+        self.cards = []
         columns = []
-        for _ in range(2):
-            column = QtWidgets.QWidget()
+        for idx in range(2):
+            column = QtWidgets.QFrame()
+            column.setObjectName("evidenceSideA" if idx == 0 else "evidenceSideB")
             layout = QtWidgets.QVBoxLayout(column)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(4)
+            layout.setContentsMargins(10, 6, 8, 6)
+            layout.setSpacing(3)
             labels = []
             for name in ("evidenceCaption", "evidenceEndpoint", "evidenceAtoms"):
                 label = QtWidgets.QLabel()
@@ -503,15 +574,37 @@ class _Endpoints(_ResponsiveColumns):
                 labels.append(label)
             layout.addStretch(1)
             self.labels.append(labels)
+            self.cards.append(column)
             columns.append(column)
         super().__init__(columns)
+        self.grid.setHorizontalSpacing(10)
+        self.grid.setVerticalSpacing(8)
         self.setObjectName("evidenceEndpoints")
+
+    def set_theme(self, theme):
+        v = theme.values
+        self.setStyleSheet(
+            "QFrame#evidenceSideA {background:%(base)s; border:1px solid %(divider)s;"
+            " border-left:3px solid %(side_a)s; border-radius:6px;}"
+            "QFrame#evidenceSideB {background:%(base)s; border:1px solid %(divider)s;"
+            " border-left:3px solid %(side_b)s; border-radius:6px;}" % v
+        )
+        for idx, (caption, residue, names) in enumerate(self.labels):
+            _label_ink(caption, v["side_a" if idx == 0 else "side_b"])
+            _label_ink(residue, v["text"])
+            _label_ink(names, v["muted"])
 
     def show_row(self, result, row):
         for side, labels in zip(("a", "b"), self.labels):
             role = ""
-            if row["type"] == "hbond" and row["donor_side"]:
+            if row["type"] == "hbond" and row.get("donor_side"):
                 role = "供体" if row["donor_side"] == side.upper() else "受体"
+            elif row["type"] == "halogen_bond" and row.get("donor_side"):
+                role = "卤素供体" if row["donor_side"] == side.upper() else "卤键受体"
+            elif row["type"] == "metal_coordination":
+                metal_side = row.get("donor_side") or (row.get("geometry") or {}).get("metal_side")
+                if metal_side:
+                    role = "金属中心" if metal_side == side.upper() else "配位原子"
             elif row["type"] in ("pi_stacking", "cation_pi"):
                 role = "阳离子" if row.get("cation_side") == side.upper() else "芳香环"
             members = [result["atoms"][i] for i in row[side + "_ids"]]
@@ -706,6 +799,7 @@ class EvidencePanel(QtWidgets.QWidget):
         self.scroll.setWidget(body)
         self.clear()
         self.set_theme(PluginTheme(host_background()))
+        language_bus().changed.connect(lambda _lang: self.diagram.update(), owner=self.diagram)
 
     def set_theme(self, theme):
         self.theme = theme
@@ -720,22 +814,22 @@ class EvidencePanel(QtWidgets.QWidget):
           QLabel#evidenceTitle {font-size:20px; font-weight:600;}
           QLabel#evidenceValue {font-size:22px; font-weight:600;}
           QLabel#evidenceKind, QLabel#evidenceCaption {color:%(muted)s; font-size:12px; font-weight:400;}
-          QToolButton {background:transparent; color:%(text)s; border:0; border-radius:2px;
-            padding:4px 8px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:14px; font-weight:400;}
-          QToolButton:hover {background:%(hover)s; color:%(text)s;}
-          QComboBox {background:%(surface)s; color:%(text)s; border:1px solid %(border)s; border-radius:2px;
-            padding:4px 8px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+          QToolButton {background:transparent; color:%(text)s; border:1px solid transparent; border-radius:6px;
+            padding:4px 10px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+            font-size:13px; font-weight:500;}
+          QToolButton:hover {background:%(hover)s; border-color:%(border)s; color:%(text)s;}
+          QComboBox {background:%(surface)s; color:%(text)s; border:1px solid %(border)s; border-radius:6px;
+            padding:5px 10px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
             font-size:14px; font-weight:400;}
         """ % theme.values
         if self.compact:
             style += """
               QLabel#evidenceValue {font-size:16px; font-weight:600;}
-              QLabel#evidenceValue[primaryMetric="true"] {font-size:20px; font-weight:400;}
+              QLabel#evidenceValue[primaryMetric="true"] {font-size:21px; font-weight:600;}
               QLabel#evidenceValue[missingMetric="true"] {color:%(muted)s; font-size:14px; font-weight:400;}
               QLabel#evidenceEndpoint {font-size:14px; font-weight:600;}
               QLabel#evidenceAtoms {color:%(muted)s; font-size:12px; font-weight:400;}
-              QToolButton {color:%(muted)s; padding:4px; font-size:12px;}
+              QToolButton {color:%(muted)s; padding:4px 8px; font-size:12px;}
               QToolButton:hover {color:%(text)s;}
             """ % theme.values
         self.setStyleSheet(style)
@@ -753,6 +847,8 @@ class EvidencePanel(QtWidgets.QWidget):
             _label_ink(label, theme.values["muted" if muted else "text"])
         if self.salt_card is not None:
             self.salt_card.set_theme(theme)
+        if self.endpoints is not None:
+            self.endpoints.set_theme(theme)
         if self.current_index is not None:
             scroll = self.scroll.verticalScrollBar()
             position = scroll.value()
@@ -857,13 +953,22 @@ class EvidencePanel(QtWidgets.QWidget):
                                       colors["muted"], escape(record["atoms"][a_id]["name"]),
                                       escape(record["atoms"][b_id]["name"]), _number(distance)))
         else:
+            colors = self.theme.values
+            is_candidate = row.get("status") == "candidate"
+            badge_ink = colors["warn"] if is_candidate else colors["ok"]
+            badge_text = "候选 · 建议结合加氢/几何复核" if is_candidate else "符合几何判据 ✓"
+            paragraphs.append(
+                '<p style="margin:2px 0 8px"><span style="color:{}; font-size:12px; font-weight:600">{}</span></p>'.format(
+                    badge_ink, escape(badge_text)))
             visible_sections = _compact_details(record, row)[2:] if self.compact else sections
             for name,value in visible_sections:
                 content = escape(value).replace("\n","<br>")
                 paragraphs.append('<p style="margin:4px 0 8px"><span style="color:{}; font-size:12px">{}</span><br>{}</p>'.format(
-                    self.theme.values["muted"],escape(name),content))
+                    colors["muted"],escape(name),content))
         self.details.setText("".join(paragraphs))
         self._text = _evidence_text(record, row, measures, sections)
         self.scroll.verticalScrollBar().setValue(0)
+        if not is_default_language():
+            retranslate_widget_tree(self)
         if self.compact:
             self.layout_changed.emit()

@@ -9,7 +9,7 @@ race or a blocking wait in the GUI thread.
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
 
-from pymol.Qt import QtCore, QtWidgets
+from .qt_compat import QtCore, QtWidgets
 
 from .bridge import compute_analysis
 from .engine import AnalysisCancelled

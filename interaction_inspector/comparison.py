@@ -21,6 +21,7 @@ DISTANCE_DEFINITIONS = {
     "hbond": "donor_acceptor", "hydrophobic": "closest_atom_pair",
     "salt_bridge": "charge_centers", "pi_stacking": "ring_centroids",
     "cation_pi": "cation_center_ring_centroid", "water_bridge": "endpoint_A_endpoint_B",
+    "halogen_bond": "halogen_acceptor", "metal_coordination": "metal_donor",
 }
 
 

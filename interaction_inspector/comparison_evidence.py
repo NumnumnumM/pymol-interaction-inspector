@@ -1,7 +1,7 @@
 """Compact source evidence with its measurement kept beside the selection."""
 from math import isfinite
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .comparison import DISTANCE_DEFINITIONS
 from .controls import TargetComboBox
@@ -155,14 +155,14 @@ QWidget#iiComparisonEvidence {background:%(base)s; border:0;}
 QLabel#iiEvidenceHeading {font-size:14px; font-weight:600; color:%(text)s;}
 QLabel#iiEvidenceCaption, QLabel#iiEvidenceMeasure {font-size:12px; color:%(muted)s;}
 QLabel#iiEvidenceKind {font-size:12px; font-weight:600;}
-QLabel#iiEvidenceMetric {font-size:21px; font-weight:600; color:%(text)s;}
+QLabel#iiEvidenceMetric {font-size:22px; font-weight:600; color:%(text)s;}
 QLabel#iiEvidencePair {font-size:13px; color:%(text)s;}
-QTableWidget#iiComparisonEvidenceTable {font-size:13px; background:%(base)s; border:0;}
-QTableWidget#iiComparisonEvidenceTable::item {padding:3px 6px; border:0;}
-QPushButton#iiComparisonLocate {font-size:12px; padding:6px 10px; background:%(raised)s;
-    color:%(text)s; border:1px solid %(border)s; border-radius:2px;}
-QPushButton#iiComparisonLocate:hover {background:%(hover)s;}
-QPushButton#iiComparisonLocate:disabled {color:%(disabled_ink)s;}
+QTableWidget#iiComparisonEvidenceTable {font-size:13px; background:%(surface)s; border:1px solid %(border)s; border-radius:6px;}
+QTableWidget#iiComparisonEvidenceTable::item {padding:4px 6px; border:0;}
+QPushButton#iiComparisonLocate {font-size:12px; font-weight:500; padding:6px 12px; background:%(raised)s;
+    color:%(text)s; border:1px solid %(border)s; border-radius:6px;}
+QPushButton#iiComparisonLocate:hover {background:%(hover)s; border-color:%(accent)s;}
+QPushButton#iiComparisonLocate:disabled {color:%(disabled_ink)s; background:%(base)s;}
 ''' % values)
         self.table.setPalette(theme.palette(self.table.palette()))
         self.table.viewport().setPalette(theme.palette(self.table.viewport().palette()))

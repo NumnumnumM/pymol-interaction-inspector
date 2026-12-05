@@ -1,7 +1,7 @@
 """Small native entry points; analysis tools stay in dedicated modeless windows."""
 from copy import deepcopy
 
-from pymol.Qt import QtWidgets
+from .qt_compat import QtWidgets
 
 from . import bridge
 
@@ -18,7 +18,7 @@ class AnalysisToolsMixin:
         self.analysis_tools_menu = tools
         tools.setToolTipsVisible(True)
         self.comparison_action = tools.addAction("配体接触对比…", self.open_fingerprint)
-        self.comparison_action.setToolTip("比较不同配体或复合物的已分析结果：矩阵总览看分布，差异明细看体系 1 / 2 的接触、条数与距离。")
+        self.comparison_action.setToolTip("比较不同配体或对接 Pose：可在窗口内一键批量分析多配体，矩阵总览看分布，差异明细看接触与距离。")
         # Public action names continue to resolve to one menu item and window.
         self.cross_comparison_action = self.fingerprint_action = self.comparison_action
         self.ensemble_action = tools.addAction("多构象接触统计…", self.open_ensemble)
@@ -36,10 +36,16 @@ class AnalysisToolsMixin:
         self.project_open_action.setEnabled(idle)
         self.project_save_action.setEnabled(idle and bool(entries) and diagram_ready)
         self.project_report_action.setEnabled(idle and bool(entries) and diagram_ready)
-        self.comparison_action.setEnabled(idle and bool(entries))
+        self.comparison_action.setEnabled(idle)
         self.interface_area_action.setEnabled(idle and self.result is not None)
         # Opening this tool requires a completed, interpretable target pair.
         self.ensemble_action.setEnabled(idle and self.result is not None)
+        if hasattr(self, "project_button"):
+            self.project_button.setEnabled(idle)
+        if hasattr(self, "compare_tool_button"):
+            self.compare_tool_button.setEnabled(self.comparison_action.isEnabled())
+            self.ensemble_tool_button.setEnabled(self.ensemble_action.isEnabled())
+            self.area_tool_button.setEnabled(self.interface_area_action.isEnabled())
 
     def _show_tool(self, key, factory, *, replace=False):
         old = self._tool_dialogs.get(key)
@@ -58,6 +64,52 @@ class AnalysisToolsMixin:
         old.activateWindow()
         return old
 
+    def open_batch_screening(self, _checked=False):
+        from .batch_dialog import BatchScreeningDialog
+        if self._busy:
+            return
+        settings = self._settings_values() if hasattr(self, "_settings_values") else {}
+        water = self.water_selection.text().strip() if hasattr(self, "water_selection") else None
+        def build():
+            dialog = BatchScreeningDialog(
+                self, settings=settings, water_selection=water or None, theme=self.theme)
+            dialog.batch_completed.connect(self._on_batch_screening_completed)
+            return dialog
+        dlg = self._show_tool("batch", build)
+        dlg.settings = dict(settings)
+        dlg.water_selection = water or None
+        dlg.refresh_candidates()
+        return dlg
+
+    def _on_batch_screening_completed(self, payload):
+        items = payload.get("items") or ()
+        if not items:
+            return
+        last_result = None
+        for prepared, computed, label in items:
+            try:
+                result = bridge.publish_analysis(
+                    prepared, computed, radius=self.line_width.value(),
+                    label_mode=self.label_mode.currentData(),
+                    focus_mode=self.focus_mode.currentData(),
+                    focus_radius=self.focus_radius.value(),
+                    lock_camera=self.lock_camera.isChecked(),
+                    atom_labels=self.atom_label_mode.currentData(),
+                )
+                result["label"] = label
+                self._commit_result(result)
+                if result["name"] in self._workspaces:
+                    self._workspaces[result["name"]]["title"] = label
+                last_result = result
+            except Exception:
+                bridge.discard_analysis(prepared)
+        if last_result is not None:
+            self._sync_workspace_selector()
+            self._sync_extended_actions()
+            self._notice("批量分析已入库 {} 个体系。".format(len(items)))
+            if payload.get("open_comparison") or self._tool_dialogs.get("fingerprint") is not None:
+                self.open_fingerprint()
+
     def open_cross_comparison(self, _checked=False):
         return self.open_fingerprint(_checked, view='details')
 
@@ -65,15 +117,13 @@ class AnalysisToolsMixin:
         from .fingerprint_dialog import FingerprintDialog
         if self._busy:
             return
-        if len(self._workspaces) < 2:
-            self._notice("请先分别分析至少两个复合物并保留体系，再打开配体接触对比。矩阵总览与差异明细共用这些分析结果；仅载入结构不会生成对比数据。")
-            return
         records = [entry["result"] for entry in self._workspaces.values()]
         def build():
             # set_records below is the single source update on both first open
             # and reuse; auto-generation must not run twice on construction.
             dialog = FingerprintDialog(self, theme=self.theme)
             dialog.contact_requested.connect(self._cross_contact_requested)
+            dialog.batch_requested.connect(self.open_batch_screening)
             return dialog
         dialog = self._show_tool("fingerprint", build)
         dialog.set_records(records)

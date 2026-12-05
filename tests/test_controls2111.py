@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 try:
-    from pymol.Qt import QtCore, QtGui, QtWidgets
-    from PyQt5 import QtTest
+    from interaction_inspector.qt_compat import QtCore, QtGui, QtWidgets, import_qt_submodule
+    QtTest = import_qt_submodule('QtTest')
     from interaction_inspector import controls
     from interaction_inspector.theme import PluginTheme, PANEL_STYLE
     from interaction_inspector.ensemble_dialog import EnsembleDialog

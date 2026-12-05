@@ -1,13 +1,14 @@
 """Direct system comparison with typed cells and inspectable correspondence."""
 import json
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .comparison import ComparisonError
 from .cross_comparison import comparison_blocker, comparison_label
 from .cross_comparison_dialog import _table, _item, _STATES
 from .fingerprint import KINDS, TYPE_NAMES, build_fingerprint, export_fingerprint, select_rows
 from .fingerprint_matrix import TypedFingerprintTable, COLORS, DISTANCE_LABELS
+from .ensemble_chart_data import kind_color
 from .comparison_details import build_pair_details, export_pair_details
 from .comparison_details_panel import ComparisonDetailsPanel
 from .comparison_evidence import ComparisonEvidencePane
@@ -37,6 +38,7 @@ class _ViewTools(QtWidgets.QStackedWidget):
 
 class FingerprintDialog(QtWidgets.QDialog):
     contact_requested = QtCore.Signal(object)
+    batch_requested = QtCore.Signal()
 
     def __init__(self, parent=None, records=(), theme=None):
         super().__init__(parent)
@@ -57,19 +59,47 @@ class FingerprintDialog(QtWidgets.QDialog):
         self._generation_timer.timeout.connect(self.generate)
 
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(9)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
         heading = QtWidgets.QHBoxLayout()
+        heading.setSpacing(7)
+        brand_dot = QtWidgets.QLabel()
+        brand_dot.setObjectName('iiBrandDot')
+        heading.addWidget(brand_dot)
         title = _label('配体接触对比')
         title.setObjectName('iiHeading')
+        title.setWordWrap(False)
         heading.addWidget(title)
         self.summary = _label('', True)
         self.summary.setWordWrap(False)
         self.summary.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         heading.addWidget(self.summary, 1)
-        heading.addStretch(1)
+
+        # Compact clickable KPI pills (shared / only-1 / only-2 / NA)
+        self.kpi_pills = {}
+        for key, text, role, mode in (
+            ('shared', '共同 0', 'ok', 'shared'),
+            ('lost', '仅体系1 0', 'side_a', 'different'),
+            ('new', '仅体系2 0', 'side_b', 'different'),
+            ('unavailable', 'NA 0', 'warn', 'unavailable'),
+        ):
+            pill = QtWidgets.QPushButton(text)
+            pill.setObjectName('iiCmpKpi_' + role)
+            pill.setCursor(QtCore.Qt.PointingHandCursor)
+            pill.setToolTip('点击切换到“差异明细”并筛选此类记录')
+            pill.clicked.connect(lambda _c=False, m=mode: self._jump_detail_filter(m))
+            pill.hide()
+            heading.addWidget(pill)
+            self.kpi_pills[key] = pill
+
+        self.batch_button = QtWidgets.QPushButton('批量添加配体…')
+        self.batch_button.setObjectName('iiSecondaryBtn')
+        self.batch_button.setToolTip('选定 1 个受体并勾选多个配体或对接 Pose，后台依次分析后直接加入本对比矩阵')
+        self.batch_button.clicked.connect(self.batch_requested.emit)
+        heading.addWidget(self.batch_button)
         self.issues_button = QtWidgets.QPushButton('对应检查')
-        self.issues_button.setObjectName('iiComparisonQuiet')
+        self.issues_button.setObjectName('iiWarnPill')
+        self.issues_button.setProperty('hasWarnings', True)
         self.issues_button.clicked.connect(self.open_issues)
         heading.addWidget(self.issues_button)
         self.settings_button = QtWidgets.QPushButton('对应设置')
@@ -90,13 +120,20 @@ class FingerprintDialog(QtWidgets.QDialog):
         layout.addLayout(heading)
 
         selection = QtWidgets.QHBoxLayout()
-        selection.setSpacing(10)
+        selection.setSpacing(8)
         self.primary = [TargetComboBox(), TargetComboBox()]
-        for column, box in enumerate(self.primary):
-            selection.addWidget(_label('体系 ' + str(column + 1), True))
+        for column, (box, badge_id) in enumerate(zip(self.primary, ('iiA', 'iiB'))):
+            if column == 1:
+                arrow = _label('↔', True)
+                arrow.setWordWrap(False)
+                selection.addWidget(arrow)
+            badge = _label('体系 ' + str(column + 1))
+            badge.setObjectName(badge_id)
+            badge.setWordWrap(False)
+            selection.addWidget(badge)
             box.setMinimumWidth(0)
             box.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-            box.setMinimumHeight(36)
+            box.setMinimumHeight(34)
             selection.addWidget(box, 1)
             box.currentIndexChanged.connect(self._primary_changed)
         layout.addLayout(selection)
@@ -136,8 +173,31 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.splitter.setChildrenCollapsible(False)
         matrix_pane = QtWidgets.QWidget()
         ml = QtWidgets.QVBoxLayout(matrix_pane)
-        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setContentsMargins(0, 4, 0, 0)
         ml.setSpacing(5)
+        # Compact 8-type semantic toggle bar synced across Matrix & Details
+        chip_bar = QtWidgets.QHBoxLayout()
+        chip_bar.setContentsMargins(0, 0, 0, 0)
+        chip_bar.setSpacing(5)
+        self.type_chips = {}
+        for kind in KINDS:
+            chip = QtWidgets.QPushButton(TYPE_NAMES[kind])
+            chip.setObjectName('iiCmpTypeChip')
+            chip.setProperty('kind', kind)
+            chip.setCheckable(True)
+            chip.setChecked(True)
+            chip.setCursor(QtCore.Qt.PointingHandCursor)
+            chip.setToolTip('显示 / 隐藏“{}”列及差异明细'.format(TYPE_NAMES[kind]))
+            chip.toggled.connect(self._sync_type_filters)
+            chip_bar.addWidget(chip)
+            self.type_chips[kind] = chip
+        chip_bar.addStretch(1)
+        self.type_reset_button = QtWidgets.QPushButton('全部类型')
+        self.type_reset_button.setObjectName('iiComparisonQuiet')
+        self.type_reset_button.setEnabled(False)
+        self.type_reset_button.clicked.connect(self._reset_type_filters)
+        chip_bar.addWidget(self.type_reset_button)
+        ml.addLayout(chip_bar)
         self.empty = _label('准备对比中。')
         self.empty.setAlignment(QtCore.Qt.AlignCenter)
         ml.addWidget(self.empty)
@@ -211,6 +271,9 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.set_theme(self.theme)
         self.set_records(records)
         self._sync_splitter()
+        from .i18n import install_live_i18n
+        install_live_i18n(self)
+        install_live_i18n(self.mapping_dialog)
 
     def _setup_mapping_dialog(self):
         self.mapping_dialog = QtWidgets.QDialog(self)
@@ -261,21 +324,40 @@ class FingerprintDialog(QtWidgets.QDialog):
 
     def set_theme(self, theme):
         self.theme = theme
+        chip_css = []
+        for kind in KINDS:
+            fg, bg, border = theme.category_tint(kind_color(kind, theme.dark))
+            chip_css.append(
+                'QPushButton#iiCmpTypeChip[kind="{k}"]:checked {{color:{fg}; background:{bg}; border:1px solid {bd};}}'
+                .format(k=kind, fg=fg, bg=bg, bd=border)
+            )
         style = PANEL_STYLE.substitute(theme.values) + (
-            'QListWidget#iiFingerprintSystems {background:' + theme.values['base'] +
-            ';color:' + theme.values['text'] + ';border:1px solid ' + theme.values['border'] + ';}'
-            'QListWidget#iiFingerprintSystems::item {padding:3px 7px;}'
-            'QListWidget#iiFingerprintSystems::item:selected {background:' + theme.values['selected'] +
-            ';color:' + theme.values['select_ink'] + ';}'
-            'QSplitter::handle {background:' + theme.values['border'] + ';width:1px;height:1px;}'
+            'QListWidget#iiFingerprintSystems {background:%(surface)s;color:%(text)s;'
+            'border:1px solid %(border)s;border-radius:6px;padding:2px;}'
+            'QListWidget#iiFingerprintSystems::item {padding:4px 8px;border-radius:4px;}'
+            'QListWidget#iiFingerprintSystems::item:selected {background:%(selected)s;color:%(select_ink)s;}'
+            'QSplitter::handle {background:%(border)s;width:1px;height:1px;}'
             'QTabWidget::pane {border:0;}'
-            'QPushButton#iiComparisonQuiet {background:transparent;border:0;color:' + theme.values['muted'] + ';font-size:12px;padding:5px 7px;}'
-            'QPushButton#iiComparisonQuiet:hover {background:' + theme.values['hover'] + ';color:' + theme.values['text'] + ';}'
-            'QPushButton#iiComparisonQuiet:disabled {background:transparent;color:' + theme.values['disabled_ink'] + ';}'
-            'QPushButton#iiComparisonQuiet:checked {background:' + theme.values['surface'] + ';color:' + theme.values['text'] + ';}'
+            'QPushButton#iiComparisonQuiet {background:transparent;border:1px solid transparent;'
+            'border-radius:6px;color:%(muted)s;font-size:12px;font-weight:500;padding:4px 8px;}'
+            'QPushButton#iiComparisonQuiet:hover {background:%(hover)s;border-color:%(border)s;color:%(text)s;}'
+            'QPushButton#iiComparisonQuiet:disabled {background:transparent;border-color:transparent;color:%(disabled_ink)s;}'
+            'QPushButton#iiComparisonQuiet:checked {background:%(selected)s;border-color:%(accent)s;color:%(select_ink)s;}'
+            'QPushButton#iiCmpTypeChip {background:%(base)s;color:%(muted)s;border:1px solid %(divider)s;'
+            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
+            'QPushButton#iiCmpTypeChip:hover {border-color:%(border_strong)s;color:%(text)s;}'
+            'QPushButton#iiCmpKpi_ok {background:%(surface)s;color:%(ok)s;border:1px solid %(divider)s;'
+            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
+            'QPushButton#iiCmpKpi_side_a {background:%(side_a_bg)s;color:%(side_a)s;border:1px solid %(side_a_border)s;'
+            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
+            'QPushButton#iiCmpKpi_side_b {background:%(side_b_bg)s;color:%(side_b)s;border:1px solid %(side_b_border)s;'
+            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
+            'QPushButton#iiCmpKpi_warn {background:%(warn_bg)s;color:%(warn)s;border:1px solid %(warn_border)s;'
+            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
             'QStackedWidget#iiComparisonViewTools {background:transparent;}'
-            'QStackedWidget#iiComparisonViewTools QLineEdit {font-size:12px;padding:4px 7px;}'
-            'QStackedWidget#iiComparisonViewTools QComboBox {font-size:12px;min-height:28px;}')
+            'QStackedWidget#iiComparisonViewTools QLineEdit {font-size:12px;padding:4px 8px;border-radius:6px;}'
+            'QStackedWidget#iiComparisonViewTools QComboBox {font-size:12px;min-height:28px;border-radius:6px;}'
+            % theme.values) + ''.join(chip_css)
         for window in (self, self.mapping_dialog):
             window.setPalette(theme.palette(window.palette()))
             window.setStyleSheet(style)
@@ -420,6 +502,8 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.issues_button.setText('对应检查')
         self.issues_button.setEnabled(False)
         self.issues_button.hide()
+        for pill in self.kpi_pills.values():
+            pill.hide()
         self.export_button.setEnabled(False)
         for button in (self.csv_button, self.json_button, self.locate_button):
             button.setEnabled(False)
@@ -427,7 +511,7 @@ class FingerprintDialog(QtWidgets.QDialog):
     def _selection_error(self):
         first, second = (box.currentData() for box in self.primary)
         if first is None or second is None or len(self.records) < 2:
-            return '请先分别分析至少两个复合物并保留体系；仅载入结构不会生成分析结果。'
+            return '当前不足两个已分析体系；请点击右上角「批量添加配体…」一键批量分析多配体／对接 Pose，或在主面板分别分析后保留体系。'
         if first == second:
             return '体系 1 和体系 2 相同，请选择两个不同的已分析体系。'
         return ''
@@ -581,7 +665,9 @@ class FingerprintDialog(QtWidgets.QDialog):
             self.issues_button.setVisible(bool(na_count or unmapped))
             self.issues_button.setEnabled(True)
             self.issues_button.setToolTip('不可比较 {} 个受体位点；未对应接触 {} 处。点击查看原因和原始证据。'.format(na_count, unmapped))
+            self._update_kpi_pills()
             self._fill_matrix()
+            self._sync_type_filters()
             self._view_changed(self.result_views.currentIndex())
             if self.mapping_dialog.isVisible() and self.tabs.currentIndex() == 2:
                 self._fill_issues()
@@ -679,6 +765,44 @@ class FingerprintDialog(QtWidgets.QDialog):
                 self._show_cell(row, column)
             else:
                 self.cell_caption.setText('当前矩阵筛选没有位点。可清空搜索或切换“全部受体位点”。')
+
+    def _update_kpi_pills(self):
+        if self.pair_comparison is None:
+            for pill in self.kpi_pills.values():
+                pill.hide()
+            return
+        counts = self.pair_comparison.get('counts') or {}
+        specs = (
+            ('shared', '共同 {}', counts.get('shared', 0), True),
+            ('lost', '仅体系1 {}', counts.get('lost', 0), True),
+            ('new', '仅体系2 {}', counts.get('new', 0), True),
+            ('unavailable', 'NA {}', counts.get('unavailable', 0), bool(counts.get('unavailable', 0))),
+        )
+        for key, template, number, visible in specs:
+            pill = self.kpi_pills[key]
+            pill.setText(template.format(number))
+            pill.setVisible(visible)
+
+    def _jump_detail_filter(self, mode):
+        if self.pair_comparison is None:
+            return
+        self.set_view('details')
+        self.details_panel.filter_rows(self.details_panel.search.text(), mode)
+
+    def _sync_type_filters(self, *_):
+        active = [kind for kind in KINDS if self.type_chips[kind].isChecked()]
+        all_checked = len(active) == len(KINDS)
+        self.type_reset_button.setEnabled(not all_checked)
+        for offset, kind in enumerate(KINDS):
+            self.matrix_table.setColumnHidden(2 + offset, not self.type_chips[kind].isChecked())
+        self.details_panel.set_allowed_kinds(None if all_checked else active)
+
+    def _reset_type_filters(self):
+        for chip in self.type_chips.values():
+            chip.blockSignals(True)
+            chip.setChecked(True)
+            chip.blockSignals(False)
+        self._sync_type_filters()
 
     def _update_heading_summary(self):
         if self.matrix is None:
@@ -894,8 +1018,9 @@ class FingerprintDialog(QtWidgets.QDialog):
         details = self.result_views.currentIndex() == 1
         if details and self.pair_comparison is None:
             return
+        from .i18n import tr
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self,
-            '导出体系 1 / 2 完整差异明细' if details else '导出完整接触矩阵',
+            tr('导出体系 1 / 2 完整差异明细' if details else '导出完整接触矩阵'),
             ('ligand-contact-differences.' if details else 'ligand-contact-fingerprint.') + suffix,
             suffix.upper() + ' (*.' + suffix + ')')
         if path:
@@ -904,7 +1029,7 @@ class FingerprintDialog(QtWidgets.QDialog):
                 exporter(self.pair_comparison if details else self.matrix,
                          path if path.lower().endswith('.' + suffix) else path + '.' + suffix)
             except (OSError, ValueError, TypeError) as error:
-                QtWidgets.QMessageBox.warning(self, '无法导出', str(error))
+                QtWidgets.QMessageBox.warning(self, tr('无法导出'), tr(str(error)))
 
     def _sync_splitter(self):
         if not hasattr(self, 'splitter'):

@@ -32,7 +32,7 @@ _QUANTUM = 15
 
 def _qt_context():
     try:
-        from pymol.Qt import QtGui, QtCore
+        from .qt_compat import QtGui, QtCore
         app = QtGui.QGuiApplication.instance()
         if app is not None:
             return QtGui, QtCore

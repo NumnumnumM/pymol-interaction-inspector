@@ -148,7 +148,7 @@ class EnsembleChartTests(unittest.TestCase):
                 self.canvas.set_data(build_chart_data(result))
                 target = Path(directory)/('invalid.svg' if invalid else 'zero.svg')
                 self.canvas.export(target)
-                text = ''.join(ET.fromstring(target.read_bytes()).itertext())
+                text = ' '.join(''.join(ET.fromstring(target.read_bytes()).itertext()).split())
                 self.assertIn('没有有效构象；接触统计为 NA。' if invalid else '当前筛选范围无接触。',text)
                 if invalid:
                     self.assertNotIn('当前筛选范围无接触。',text)
@@ -171,7 +171,7 @@ class EnsembleChartTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory)/'time.svg'
             self.canvas.export(path)
-            text = ''.join(ET.fromstring(path.read_bytes()).itertext())
+            text = ' '.join(''.join(ET.fromstring(path.read_bytes()).itertext()).split())
             self.assertIn('时间 / ns', text)
             self.assertIn('0.01 ns', text)
             self.assertEqual(model['x'], (2., 2.03, 2.16, 102.))
@@ -249,7 +249,7 @@ class EnsembleChartTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory)/'long.svg'
             self.canvas.export(path)
-            text = ''.join(ET.fromstring(path.read_bytes()).itertext())
+            text = ' '.join(''.join(ET.fromstring(path.read_bytes()).itertext()).split())
             self.assertGreaterEqual(text.count('受体与配体的完整名称'), 18)
 
 

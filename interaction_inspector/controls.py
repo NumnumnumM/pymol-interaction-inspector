@@ -2,7 +2,7 @@
 
 import weakref
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 
 def paint_chevron(painter, rect, direction, color):
@@ -218,7 +218,9 @@ class ChevronStyle(QtWidgets.QProxyStyle):
     def pixelMetric(self, metric, option=None, widget=None):
         if metric == QtWidgets.QStyle.PM_MenuButtonIndicator:
             return 14
-        if metric == QtWidgets.QStyle.PM_SmallIconSize:
+        if metric in (QtWidgets.QStyle.PM_SmallIconSize,
+                      QtWidgets.QStyle.PM_IndicatorWidth,
+                      QtWidgets.QStyle.PM_IndicatorHeight):
             return 16
         return super().pixelMetric(metric, option, widget)
 
@@ -230,6 +232,62 @@ class ChevronStyle(QtWidgets.QProxyStyle):
         return option.palette.color(group, role)
 
     def drawPrimitive(self, element, option, painter, widget=None):
+        if element in (QtWidgets.QStyle.PE_IndicatorCheckBox,
+                       QtWidgets.QStyle.PE_IndicatorItemViewItemCheck):
+            rect = QtCore.QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -0.5)
+            side = min(rect.width(), rect.height())
+            box = QtCore.QRectF(rect.center().x() - side / 2.0,
+                                rect.center().y() - side / 2.0, side, side)
+            checked = bool(option.state & QtWidgets.QStyle.State_On)
+            indeterminate = bool(option.state & QtWidgets.QStyle.State_NoChange)
+            enabled = bool(option.state & QtWidgets.QStyle.State_Enabled)
+            hovered = bool(option.state & QtWidgets.QStyle.State_MouseOver)
+            base_color = option.palette.color(QtGui.QPalette.Window)
+            dark = base_color.lightness() < 128
+            primary = QtGui.QColor("#3394f0" if hovered else "#1f85e5") if dark else QtGui.QColor("#0550ae" if hovered else "#0969da")
+            if not enabled:
+                primary = option.palette.color(QtGui.QPalette.Disabled, QtGui.QPalette.ButtonText)
+            painter.save()
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            if checked or indeterminate:
+                painter.setPen(QtCore.Qt.NoPen)
+                painter.setBrush(primary)
+                painter.drawRoundedRect(box, 4.0, 4.0)
+                check_pen = QtGui.QPen(QtGui.QColor("#ffffff"), 1.8)
+                check_pen.setCapStyle(QtCore.Qt.RoundCap)
+                check_pen.setJoinStyle(QtCore.Qt.RoundJoin)
+                painter.setPen(check_pen)
+                if indeterminate:
+                    cy = box.center().y()
+                    painter.drawLine(QtCore.QPointF(box.left() + side * 0.25, cy),
+                                     QtCore.QPointF(box.right() - side * 0.25, cy))
+                else:
+                    pts = QtGui.QPolygonF([
+                        QtCore.QPointF(box.left() + side * 0.24, box.top() + side * 0.52),
+                        QtCore.QPointF(box.left() + side * 0.43, box.top() + side * 0.72),
+                        QtCore.QPointF(box.left() + side * 0.78, box.top() + side * 0.30),
+                    ])
+                    painter.drawPolyline(pts)
+            else:
+                fill = option.palette.color(QtGui.QPalette.AlternateBase if enabled else QtGui.QPalette.Window)
+                if hovered and enabled:
+                    border = primary
+                else:
+                    text_c = option.palette.color(
+                        QtGui.QPalette.Active if enabled else QtGui.QPalette.Disabled,
+                        QtGui.QPalette.WindowText,
+                    )
+                    weight = 0.34 if enabled else 0.22
+                    border = QtGui.QColor(
+                        round(base_color.red() + (text_c.red() - base_color.red()) * weight),
+                        round(base_color.green() + (text_c.green() - base_color.green()) * weight),
+                        round(base_color.blue() + (text_c.blue() - base_color.blue()) * weight),
+                    )
+                painter.setPen(QtGui.QPen(border, 1.2))
+                painter.setBrush(fill)
+                painter.drawRoundedRect(box, 4.0, 4.0)
+            painter.restore()
+            return
         direction = self._arrows.get(element)
         if direction is not None:
             if widget is not None and widget.property("hideMenuIndicator"):
@@ -355,10 +413,108 @@ def line_icon(name, color, size=16):
             path.lineTo(3, 13)
             path.lineTo(13, 13)
             path.lineTo(13, 10)
+        elif name == "more":
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(color))
+            for cx in (3.5, 8.0, 12.5):
+                painter.drawEllipse(QtCore.QPointF(cx, 8.0), 1.35, 1.35)
+        elif name == "close":
+            path.moveTo(4.2, 4.2)
+            path.lineTo(11.8, 11.8)
+            path.moveTo(11.8, 4.2)
+            path.lineTo(4.2, 11.8)
+        elif name == "float":
+            path.addRoundedRect(QtCore.QRectF(3.0, 5.2, 7.8, 7.8), 1.5, 1.5)
+            path.moveTo(7.8, 3.0)
+            path.lineTo(13.0, 3.0)
+            path.lineTo(13.0, 8.2)
+            path.moveTo(13.0, 3.0)
+            path.lineTo(8.2, 7.8)
+        elif name == "dock":
+            path.addRoundedRect(QtCore.QRectF(2.8, 3.2, 10.4, 9.6), 1.5, 1.5)
+            path.moveTo(9.2, 3.4)
+            path.lineTo(9.2, 12.6)
+        elif name == "project":
+            path.moveTo(2.4, 4.8)
+            path.quadTo(2.4, 3.5, 3.7, 3.5)
+            path.lineTo(6.5, 3.5)
+            path.lineTo(7.9, 5.0)
+            path.lineTo(12.3, 5.0)
+            path.quadTo(13.6, 5.0, 13.6, 6.3)
+            path.lineTo(13.6, 11.7)
+            path.quadTo(13.6, 13.0, 12.3, 13.0)
+            path.lineTo(3.7, 13.0)
+            path.quadTo(2.4, 13.0, 2.4, 11.7)
+            path.closeSubpath()
+        elif name == "settings":
+            path.addEllipse(QtCore.QPointF(8.0, 8.0), 2.3, 2.3)
+            for x1, y1, x2, y2 in (
+                (8.0, 2.2, 8.0, 4.0), (8.0, 12.0, 8.0, 13.8),
+                (2.2, 8.0, 4.0, 8.0), (12.0, 8.0, 13.8, 8.0),
+                (3.9, 3.9, 5.2, 5.2), (10.8, 10.8, 12.1, 12.1),
+                (12.1, 3.9, 10.8, 5.2), (5.2, 10.8, 3.9, 12.1),
+            ):
+                path.moveTo(x1, y1)
+                path.lineTo(x2, y2)
+        elif name == "compare":
+            path.addRoundedRect(QtCore.QRectF(2.2, 3.0, 4.8, 10.0), 1.2, 1.2)
+            path.addRoundedRect(QtCore.QRectF(9.0, 3.0, 4.8, 10.0), 1.2, 1.2)
+            path.moveTo(7.0, 8.0)
+            path.lineTo(9.0, 8.0)
+        elif name == "ensemble":
+            path.moveTo(2.2, 12.8)
+            path.lineTo(13.8, 12.8)
+            path.moveTo(3.0, 10.2)
+            path.lineTo(6.0, 6.6)
+            path.lineTo(9.0, 8.6)
+            path.lineTo(13.0, 3.6)
+        elif name == "area":
+            poly = QtGui.QPolygonF([
+                QtCore.QPointF(8.0, 2.3), QtCore.QPointF(13.0, 5.15),
+                QtCore.QPointF(13.0, 10.85), QtCore.QPointF(8.0, 13.7),
+                QtCore.QPointF(3.0, 10.85), QtCore.QPointF(3.0, 5.15),
+                QtCore.QPointF(8.0, 2.3),
+            ])
+            path.addPolygon(poly)
+        elif name == "warning":
+            path.moveTo(8.0, 2.8)
+            path.lineTo(13.6, 12.8)
+            path.lineTo(2.4, 12.8)
+            path.closeSubpath()
+            path.moveTo(8.0, 6.4)
+            path.lineTo(8.0, 9.4)
+            path.moveTo(8.0, 11.1)
+            path.lineTo(8.0, 11.3)
+        elif name == "filter":
+            path.moveTo(2.4, 3.4)
+            path.lineTo(13.6, 3.4)
+            path.lineTo(9.4, 8.2)
+            path.lineTo(9.4, 12.8)
+            path.lineTo(6.6, 11.4)
+            path.lineTo(6.6, 8.2)
+            path.closeSubpath()
+        elif name == "locate":
+            path.addEllipse(QtCore.QPointF(8.0, 8.0), 4.0, 4.0)
+            path.moveTo(8.0, 2.2)
+            path.lineTo(8.0, 4.2)
+            path.moveTo(8.0, 11.8)
+            path.lineTo(8.0, 13.8)
+            path.moveTo(2.2, 8.0)
+            path.lineTo(4.2, 8.0)
+            path.moveTo(11.8, 8.0)
+            path.lineTo(13.8, 8.0)
+        elif name == "popout":
+            path.addRoundedRect(QtCore.QRectF(2.6, 5.2, 7.6, 8.0), 1.4, 1.4)
+            path.moveTo(8.2, 2.8)
+            path.lineTo(13.2, 2.8)
+            path.lineTo(13.2, 7.8)
+            path.moveTo(13.2, 2.8)
+            path.lineTo(7.8, 8.2)
         else:
             painter.end()
             raise ValueError("不支持的线形图标：" + str(name))
-        painter.drawPath(path)
+        if not path.isEmpty():
+            painter.drawPath(path)
         painter.end()
         icon.addPixmap(pixmap)
     return icon
@@ -382,8 +538,8 @@ class DiagramBackButton(ActionButton):
         self.setIcon(line_icon("back", theme.values["select_ink"]))
         self.setStyleSheet("""
           QPushButton#iiDiagramBack {background:%(selected)s;color:%(select_ink)s;
-            border:1px solid %(accent)s;border-radius:2px;padding:4px 10px;
-            min-height:24px;font-size:12px;font-weight:600;}
+            border:1px solid %(accent)s;border-radius:6px;padding:4px 12px;
+            min-height:26px;font-size:12px;font-weight:600;}
           QPushButton#iiDiagramBack:hover {background:%(hover)s;}
           QPushButton#iiDiagramBack:pressed {background:%(surface)s;}
           QPushButton#iiDiagramBack:focus {border-color:%(focus)s;}

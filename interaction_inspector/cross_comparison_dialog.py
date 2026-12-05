@@ -1,7 +1,7 @@
 """Reviewable, source-linked comparison of independently loaded complexes."""
 import re
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .comparison import ComparisonError
 from .cross_comparison import build_cross_comparison, export_cross_comparison, comparison_blocker, comparison_label
@@ -11,7 +11,8 @@ from .controls import install_control_style, TargetComboBox
 from .fluent import install_fluent
 
 _CHANGES={'shared':'共有','new':'新增','lost':'丢失','unavailable':'不可比较 / NA'}
-_TYPES={'hbond':'氢键','hydrophobic':'疏水','salt_bridge':'盐桥','pi_stacking':'π–π','cation_pi':'阳离子–π','water_bridge':'水桥'}
+_TYPES={'hbond':'氢键','hydrophobic':'疏水','salt_bridge':'盐桥','pi_stacking':'π–π',
+        'cation_pi':'阳离子–π','water_bridge':'水桥','halogen_bond':'卤键','metal_coordination':'金属配位'}
 _STATES={'same':'可比较','mutation':'突变','variant':'残基变体不同','partial_scope':'原子范围不同',
          'chemistry':'化学信息不同',
          'ambiguous':'对应不唯一','unsupported':'不支持','missing_reference':'参考缺失',
@@ -98,6 +99,8 @@ class CrossComparisonDialog(QtWidgets.QDialog):
         install_control_style(self);install_fluent(self)
         self.set_theme(theme or PluginTheme(host_background()))
         self.set_records(records)
+        from .i18n import install_live_i18n
+        install_live_i18n(self)
 
     @staticmethod
     def _label(record):
@@ -258,10 +261,11 @@ class CrossComparisonDialog(QtWidgets.QDialog):
 
     def _export(self,extension):
         if self.comparison is None:return
+        from .i18n import tr
         stem=re.sub(r'[^\w.\-]+','_',self.comparison['reference_label']+'_'+self.comparison['target_label'])+'_接触差异'
-        path,_=QtWidgets.QFileDialog.getSaveFileName(self,'导出同受体配体接触对比',stem+'.'+extension,
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,tr('导出同受体配体接触对比'),stem+'.'+extension,
                                                    extension.upper()+' (*.'+extension+')')
         if path:
             try:export_cross_comparison(self.comparison,path)
             except (OSError,ComparisonError,ValueError) as error:
-                QtWidgets.QMessageBox.warning(self,'无法导出',str(error))
+                QtWidgets.QMessageBox.warning(self,tr('无法导出'),tr(str(error)))

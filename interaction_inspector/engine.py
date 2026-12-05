@@ -44,6 +44,9 @@ DEFAULTS = {
     "water_distance": 3.5,
     "water_min_angle": 75.0,
     "water_max_angle": 140.0,
+    "halogen_distance": 3.7,
+    "halogen_angle": 140.0,
+    "metal_distance": 2.8,
 }
 
 _AA = set("ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR TRP TYR VAL HID HIE HIP HSD HSE HSP ASH GLH LYN CYX CYM".split())
@@ -52,6 +55,14 @@ _WATER = {"HOH", "WAT", "SOL", "DOD", "H2O", "TIP3", "TIP3P"}
 MIN_WATER_DISTANCE = 2.4
 _H = {"H", "D", "T"}
 _NB_ELEMENTS = {"C", "N", "O", "P", "S", "F", "CL", "BR", "I", "B", "SE"}
+_HALOGENS = frozenset({"CL", "BR", "I"})
+_HALOGEN_ACCEPTORS = frozenset({"O", "N", "S"})
+_METALS = frozenset({
+    "ZN", "MG", "FE", "CA", "MN", "CU", "CO", "NI", "CD", "HG", "PT", "AU",
+    "RU", "OS", "IR", "RH", "PD", "MO", "W", "V", "CR", "AL", "GA", "IN",
+    "SR", "BA", "NA", "K",
+})
+_METAL_DONORS = frozenset({"N", "O", "S", "SE"})
 _OFFSETS = tuple(product((-1, 0, 1), repeat=3))
 _SIDE_DONORS = {
     "ARG": {"NE", "NH1", "NH2"}, "ASN": {"ND2"}, "GLN": {"NE2"},
@@ -114,58 +125,93 @@ def _protein_chain(atom):
 
 def _prepare(atoms, bonds, a, b, warnings, policy, nonzero_scopes, filter_counts=None):
     by_id = {}
+    reskeys = {}
     # The bridge includes evidence from unselected atoms in the same object.
     # Standalone callers may supply the complete structure directly in atoms.
     nonzero = set(nonzero_scopes or ())
     alternatives = defaultdict(lambda: defaultdict(list))
     selected_alts = defaultdict(set)
     water_scope_alts = defaultdict(set)
+    isfinite = math.isfinite
+    water_resn = _WATER
+    aa_resn = _AA
     for n, raw in enumerate(atoms):
-        if n % 256 == 0:
+        if n & 255 == 0:
             _check_cancel()
         atom = dict(raw)
         i = atom["id"]
         if i in by_id:
             raise ValueError("原子 ID 重复：" + str(i))
-        for key in ("object", "segi", "chain", "resn", "resi", "name", "elem", "alt"):
-            atom[key] = str(atom.get(key) or "").strip()
-        for key in ("elem", "resn", "name"):
-            atom[key] = atom[key].upper()
-        atom["coord"] = tuple(float(x) for x in atom["coord"])
-        if len(atom["coord"]) != 3 or not all(math.isfinite(x) for x in atom["coord"]):
+        raw_obj = atom.get("object")
+        obj = raw_obj.strip() if type(raw_obj) is str else (str(raw_obj).strip() if raw_obj else "")
+        raw_segi = atom.get("segi")
+        segi = raw_segi.strip() if type(raw_segi) is str else (str(raw_segi).strip() if raw_segi else "")
+        raw_chain = atom.get("chain")
+        chain = raw_chain.strip() if type(raw_chain) is str else (str(raw_chain).strip() if raw_chain else "")
+        raw_resi = atom.get("resi")
+        resi = raw_resi.strip() if type(raw_resi) is str else (str(raw_resi).strip() if raw_resi else "")
+        raw_alt = atom.get("alt")
+        alt = raw_alt.strip() if type(raw_alt) is str else (str(raw_alt).strip() if raw_alt else "")
+        raw_resn = atom.get("resn")
+        resn = raw_resn.strip().upper() if type(raw_resn) is str else (str(raw_resn).strip().upper() if raw_resn else "")
+        raw_name = atom.get("name")
+        name = raw_name.strip().upper() if type(raw_name) is str else (str(raw_name).strip().upper() if raw_name else "")
+        raw_elem = atom.get("elem")
+        elem = raw_elem.strip().upper() if type(raw_elem) is str else (str(raw_elem).strip().upper() if raw_elem else "")
+        atom["object"] = obj
+        atom["segi"] = segi
+        atom["chain"] = chain
+        atom["resn"] = resn
+        atom["resi"] = resi
+        atom["name"] = name
+        atom["elem"] = elem
+        atom["alt"] = alt
+        raw_coord = atom["coord"]
+        if len(raw_coord) != 3:
             raise ValueError("原子坐标无效：" + str(i))
-        atom["formal_charge"] = int(atom.get("formal_charge") or 0)
+        cx = float(raw_coord[0])
+        cy = float(raw_coord[1])
+        cz = float(raw_coord[2])
+        if not (isfinite(cx) and isfinite(cy) and isfinite(cz)):
+            raise ValueError("原子坐标无效：" + str(i))
+        atom["coord"] = (cx, cy, cz)
+        fc = atom.get("formal_charge")
+        atom["formal_charge"] = int(fc) if fc else 0
         occupancy = atom.get("occupancy", 1)
-        atom["occupancy"] = 1.0 if occupancy is None else float(occupancy)
-        if not math.isfinite(atom["occupancy"]):
+        occ = 1.0 if occupancy is None else float(occupancy)
+        if not isfinite(occ):
             raise ValueError("原子占有率无效：" + str(i))
+        atom["occupancy"] = occ
         by_id[i] = atom
-        if atom["alt"] and atom.get("water_scope_selected") and atom["resn"] in _WATER:
-            water_scope_alts[_reskey(atom)].add(atom["alt"])
-        if atom["occupancy"] != 0:
-            nonzero.add((atom["object"],))
-            chain = _protein_chain(atom)
-            if chain is not None:
-                nonzero.add(chain)
+        rkey = (obj, segi, chain, resi, resn)
+        reskeys[i] = rkey
+        if alt and atom.get("water_scope_selected") and resn in water_resn:
+            water_scope_alts[rkey].add(alt)
+        if occ != 0.0:
+            nonzero.add((obj,))
+            if atom.get("is_protein", resn in aa_resn):
+                nonzero.add((obj, segi, chain))
     eligible = {}
     fallback = {}
     for n, (i, atom) in enumerate(by_id.items()):
-        if n % 256 == 0:
+        if n & 255 == 0:
             _check_cancel()
-        if atom["occupancy"] <= 0:
-            if policy == "strict" or atom["occupancy"] != 0:
+        occ = atom["occupancy"]
+        if occ <= 0.0:
+            if policy == "strict" or occ != 0.0:
                 continue
-            obj = (atom["object"],)
-            scope = obj if obj not in nonzero else _protein_chain(atom)
+            obj_scope = (atom["object"],)
+            scope = obj_scope if obj_scope not in nonzero else _protein_chain(atom)
             if scope is None or scope in nonzero:
                 continue
             fallback[i] = scope
         eligible[i] = atom
-        if atom["alt"]:
-            key = _reskey(atom)
-            alternatives[key][atom["alt"]].append(atom["occupancy"])
+        alt = atom["alt"]
+        if alt:
+            key = reskeys[i]
+            alternatives[key][alt].append(occ)
             if i in a or i in b:
-                selected_alts[key].add(atom["alt"])
+                selected_alts[key].add(alt)
     if (a | b) - by_id.keys():
         raise ValueError("选择包含当前结构中不存在的原子。")
     keep_alt = {}
@@ -178,10 +224,13 @@ def _prepare(atoms, bonds, a, b, warnings, policy, nonzero_scopes, filter_counts
             labels = selected_alts[key] or options.keys()
         if labels:
             keep_alt[key] = min(labels, key=lambda x: (-sum(options[x]) / len(options[x]), x != "A", x))
-    active = {
-        i: atom for i, atom in eligible.items()
-        if not atom["alt"] or atom["alt"] == keep_alt.get(_reskey(atom))
-    }
+    if keep_alt:
+        active = {
+            i: atom for i, atom in eligible.items()
+            if not atom["alt"] or atom["alt"] == keep_alt.get(reskeys[i])
+        }
+    else:
+        active = {i: atom for i, atom in eligible.items() if not atom["alt"]}
     if filter_counts is not None:
         for side, selected in (("A", a), ("B", b)):
             filter_counts[side] = {
@@ -203,7 +252,7 @@ def _prepare(atoms, bonds, a, b, warnings, policy, nonzero_scopes, filter_counts
         warnings.append("选择中有 {} 个原子因替代构象或非正占有率被排除。".format(removed))
     graph = {i: {} for i in active}
     for n, (i, j, order) in enumerate(bonds):
-        if n % 256 == 0:
+        if n & 255 == 0:
             _check_cancel()
         if i in active and j in active and i != j:
             graph[i][j] = graph[j][i] = order
@@ -289,11 +338,13 @@ def _acid_hydroxyl(i, atoms, graph):
 
 def _roles(i, atoms, graph, histidines):
     atom = atoms[i]
-    name, resn, elem = atom["name"], atom["resn"], atom["elem"]
-    hydrogens = [j for j in graph[i] if atoms[j]["elem"] in _H]
-    charge = atom["formal_charge"]
-    if elem not in {"N", "O", "S"}:
+    elem = atom["elem"]
+    if elem not in ("N", "O", "S"):
         return False, False, [], False
+    name, resn = atom["name"], atom["resn"]
+    neighbors = graph[i]
+    hydrogens = [j for j in neighbors if atoms[j]["elem"] in _H]
+    charge = atom["formal_charge"]
     if i in histidines:
         donor, acceptor, ambiguous = histidines[i]
         return donor, acceptor, hydrogens, ambiguous
@@ -306,36 +357,47 @@ def _roles(i, atoms, graph, histidines):
                     j != i and atoms[j]["elem"] == "O" and _acid_hydroxyl(j, atoms, graph)
                     for j in graph[c]
                 )
-                for c in graph[i]
+                for c in neighbors
             )
             donor = bool(hydrogens) or (not other_oh and name.endswith("2"))
             acceptor = not donor
     else:
         # PyMOL chemical typing, if supplied, takes precedence over conservative
         # fallbacks. Missing hydrogens on a ligand N do not establish amine type.
-        heavy = [j for j in graph[i] if atoms[j]["elem"] not in _H]
         donor = bool(hydrogens) or bool(atom.get("donor"))
         if atom.get("acceptor") is not None:
             acceptor = bool(atom["acceptor"])
         else:
-            acceptor = charge < 0 or (elem == "O" and bool(heavy) and charge == 0)
+            has_heavy = any(atoms[j]["elem"] not in _H for j in neighbors)
+            acceptor = charge < 0 or (elem == "O" and has_heavy and charge == 0)
     return donor, acceptor and charge <= 0 and not _acid_hydroxyl(i, atoms, graph), hydrogens, False
 
 
 def _hydrophobic(i, atoms, graph):
     atom = atoms[i]
+    if atom["elem"] != "C" or atom["formal_charge"]:
+        return False
     neighbors = graph[i]
-    return (atom["elem"] == "C" and not atom["formal_charge"] and bool(neighbors)
-            and all(atoms[j]["elem"] in (_H | {"C"}) for j in neighbors))
+    if not neighbors:
+        return False
+    for j in neighbors:
+        el = atoms[j]["elem"]
+        if el != "C" and el not in _H:
+            return False
+    return True
 
 
 def _angle(d, h, a):
-    v = [x - y for x, y in zip(d, h)]
-    w = [x - y for x, y in zip(a, h)]
-    denominator = math.sqrt(sum(x * x for x in v) * sum(x * x for x in w))
+    vx = d[0] - h[0]
+    vy = d[1] - h[1]
+    vz = d[2] - h[2]
+    wx = a[0] - h[0]
+    wy = a[1] - h[1]
+    wz = a[2] - h[2]
+    denominator = math.sqrt((vx * vx + vy * vy + vz * vz) * (wx * wx + wy * wy + wz * wz))
     if not denominator:
         return None
-    cosine = sum(x * y for x, y in zip(v, w)) / denominator
+    cosine = (vx * wx + vy * wy + vz * wz) / denominator
     return math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
 
 
@@ -384,6 +446,63 @@ def _hbonds(i, j, distance, roles, atoms, min_angle):
     if side is None:
         note += "两种供受方向均可能。"
     return [_row("hbond", "candidate", [i], [j], atoms, distance, note, [[i, j, distance]], side=side)]
+
+
+def _halogen_bonds(i, j, distance, atoms, graph, min_angle):
+    """Detect C–X···Y (X=Cl/Br/I, Y=O/N/S) sigma-hole halogen bonds."""
+    found = []
+    for x, y, side in ((i, j, "A"), (j, i, "B")):
+        elem_x = atoms[x]["elem"]
+        elem_y = atoms[y]["elem"]
+        if elem_x not in _HALOGENS or elem_y not in _HALOGEN_ACCEPTORS:
+            continue
+        if atoms[y]["resn"] in _WATER:
+            continue
+        carbons = [c for c in graph[x] if atoms[c]["elem"] == "C"]
+        if carbons:
+            best = None
+            for c in carbons:
+                theta = _angle(atoms[c]["coord"], atoms[x]["coord"], atoms[y]["coord"])
+                if theta is not None and (best is None or theta > best[0]):
+                    best = (theta, c)
+            if best and best[0] >= min_angle:
+                note = "C–{}···{} 卤键，∠C–X···Y 使用碳原子 {}。".format(elem_x, elem_y, best[1])
+                row = _row("halogen_bond", "matched", [i], [j], atoms,
+                           distance, note, [[i, j, distance]], best[0], side)
+                row["geometry"] = {"cx_angle": best[0], "halogen": elem_x, "carbon_id": best[1]}
+                found.append(row)
+        elif not graph[x]:
+            note = "卤素原子 {} 缺少键连接，无法验证 C–X···Y 角。".format(elem_x)
+            row = _row("halogen_bond", "candidate", [i], [j], atoms,
+                       distance, note, [[i, j, distance]], side=side)
+            row["geometry"] = {"halogen": elem_x}
+            found.append(row)
+    return found
+
+
+def _metal_coordinations(metals, donors, metal_side, atoms, coordinate, max_distance):
+    """Detect metal-ion coordination bonds M···(N/O/S/Se)."""
+    if not metals or not donors:
+        return []
+    m_points = [(m, coordinate(m)) for m in sorted(metals)]
+    d_points = [(d, coordinate(d)) for d in sorted(donors)]
+    found = []
+    for m, d, distance in _nearby(m_points, d_points, max_distance):
+        if m == d:
+            continue
+        a_ids, b_ids = ([m], [d]) if metal_side == "A" else ([d], [m])
+        pairs = [[m, d, distance]] if metal_side == "A" else [[d, m, distance]]
+        note = "金属 {} 与配位原子 {} 距离 {:.2f} Å。".format(
+            atoms[m]["elem"], atoms[d]["name"], distance)
+        row = _row("metal_coordination", "matched", a_ids, b_ids, atoms,
+                   distance, note, pairs, side=metal_side)
+        row["geometry"] = {
+            "metal_side": metal_side,
+            "metal_element": atoms[m]["elem"],
+            "ligand_element": atoms[d]["elem"],
+        }
+        found.append(row)
+    return found
 
 
 def _resonance_group(i, atoms, graph):
@@ -463,7 +582,8 @@ def summarize(interactions):
             totals[key] = {"a_residue": key[0], "b_residue": key[1], "hbond": 0,
                            "hbond_candidate": 0, "hydrophobic": 0, "salt_bridge": 0,
                            "pi_stacking": 0, "cation_pi": 0, "water_bridge": 0,
-                           "water_bridge_candidate": 0,
+                           "water_bridge_candidate": 0, "halogen_bond": 0,
+                           "halogen_bond_candidate": 0, "metal_coordination": 0,
                            "hydrophobic_atom_pairs": 0, "min_distance": row["distance"]}
         totals[key]["min_distance"] = min(totals[key]["min_distance"], row["distance"])
         kind = row["type"]
@@ -474,9 +594,10 @@ def summarize(interactions):
     return [totals[key] for key in sorted(totals)]
 
 
-def _applicability(rows, selected_residues, uncharged, waters):
+def _applicability(rows, selected_residues, uncharged, waters, metals_present=False):
     """Report input limitations independently of the evidence observed in any row."""
-    kinds = ("hbond", "hydrophobic", "salt_bridge", "pi_stacking", "cation_pi", "water_bridge")
+    kinds = ("hbond", "hydrophobic", "salt_bridge", "pi_stacking", "cation_pi",
+             "water_bridge", "halogen_bond", "metal_coordination")
     result = {kind: {"status": "available", "matched": 0, "candidate": 0, "reasons": []}
               for kind in kinds}
     for row in rows:
@@ -485,7 +606,9 @@ def _applicability(rows, selected_residues, uncharged, waters):
         if not keys:
             reason = {"code": "no_active_target_atoms", "side": side,
                       "message": "目标 {} 在本次过滤后没有可分析的重原子。".format(side)}
-            for entry in result.values():
+            for kind, entry in result.items():
+                if kind == "metal_coordination" and metals_present:
+                    continue
                 entry["status"] = "unavailable"
                 entry["reasons"].append(dict(reason))
         residues = [_label(key) for key in sorted(keys & uncharged)]
@@ -508,6 +631,10 @@ def _applicability(rows, selected_residues, uncharged, waters):
         result["water_bridge"]["status"] = "unavailable"
         result["water_bridge"]["reasons"].append({
             "code": "no_water_oxygen", "message": "本次水分子范围内没有可用水氧坐标。"})
+    if not metals_present:
+        result["metal_coordination"]["status"] = "unavailable"
+        result["metal_coordination"]["reasons"].append({
+            "code": "no_metal_ion", "message": "所选目标中不包含配位金属离子。"})
     return result
 
 
@@ -537,16 +664,26 @@ def _chemical_plan(atoms, bonds, a, b, p, nonzero_scopes):
     filter_counts = {}
     atoms, graph = _prepare(atoms, bonds, a, b, warnings, p["occupancy_policy"], nonzero_scopes, filter_counts)
     _report(15, "识别化学角色")
-    a = _selected_endpoints(a, atoms, filter_counts["A"])
-    b = _selected_endpoints(b, atoms, filter_counts["B"])
-    if not a or not b:
-        warnings.append("过滤水、氢、无机金属及不可用构象后，至少一侧无可分析的重原子。")
+    raw_a, raw_b = a, b
+    metals_a = {i for i in raw_a.intersection(atoms) if atoms[i]["elem"] in _METALS}
+    metals_b = {i for i in raw_b.intersection(atoms) if atoms[i]["elem"] in _METALS}
+    a = _selected_endpoints(raw_a, atoms, filter_counts["A"])
+    b = _selected_endpoints(raw_b, atoms, filter_counts["B"])
+    if not (a or metals_a) or not (b or metals_b):
+        warnings.append("过滤水、氢及不可用构象后，至少一侧无可分析的重原子或金属离子。")
+    metal_donors_a = {i for i in a if atoms[i]["elem"] in _METAL_DONORS}
+    metal_donors_b = {i for i in b if atoms[i]["elem"] in _METAL_DONORS}
     residues = defaultdict(list)
+    reskeys = {}
+    objects = {}
     for n, (i, atom) in enumerate(atoms.items()):
-        if n % 256 == 0:
+        if n & 255 == 0:
             _check_cancel()
-        residues[_reskey(atom)].append(i)
-    selected_residues = {side: {_reskey(atoms[i]) for i in ids} for side, ids in (("A", a), ("B", b))}
+        rk = (atom["object"], atom["segi"], atom["chain"], atom["resi"], atom["resn"])
+        reskeys[i] = rk
+        objects[i] = atom["object"]
+        residues[rk].append(i)
+    selected_residues = {"A": {reskeys[i] for i in a}, "B": {reskeys[i] for i in b}}
     nonstandard = {key for key in selected_residues["A"] | selected_residues["B"] if key[-1] not in _AA}
     uncharged = {key for key in nonstandard if not any(atoms[i]["formal_charge"] for i in residues[key])}
     if nonstandard:
@@ -560,7 +697,7 @@ def _chemical_plan(atoms, bonds, a, b, p, nonzero_scopes):
     histidines = _histidine_roles(atoms, graph, residues)
     roles, hydrophobic = {}, set()
     for n, i in enumerate(a | b):
-        if n % 256 == 0:
+        if n & 255 == 0:
             _check_cancel()
         roles[i] = _roles(i, atoms, graph, histidines)
         if _hydrophobic(i, atoms, graph):
@@ -570,11 +707,12 @@ def _chemical_plan(atoms, bonds, a, b, p, nonzero_scopes):
     ga = _charge_groups(atoms, graph, a, residues, group_warnings)
     gb = _charge_groups(atoms, graph, b, residues, group_warnings)
     from .water import water_oxygens
-    ring_specs = (_ring_specs(atoms, graph, a), _ring_specs(atoms, graph, b))
+    ring_specs = (_ring_specs(atoms, graph, a, residues=residues),
+                  _ring_specs(atoms, graph, b, residues=residues))
     return dict(atoms=atoms, graph=graph, a=a, b=b, warnings=warnings,
                 ordered_a=tuple(sorted(a)), ordered_b=tuple(sorted(b)),
-                objects={i: atom['object'] for i, atom in atoms.items()},
-                reskeys={i: _reskey(atom) for i, atom in atoms.items()},
+                objects=objects,
+                reskeys=reskeys,
                 water_ids=tuple(i for i, _ in water_oxygens(atoms)),
                 filter_counts=filter_counts, selected_residues=selected_residues,
                 uncharged=uncharged, roles=roles, hydrophobic=hydrophobic,
@@ -583,7 +721,9 @@ def _chemical_plan(atoms, bonds, a, b, p, nonzero_scopes):
                 charge_b=[(tuple(ids), sign, note) for ids, sign, _, note in gb],
                 ring_specs=ring_specs,
                 pi_members=(_pi_members(ring_specs[0], ga, atoms),
-                            _pi_members(ring_specs[1], gb, atoms)))
+                            _pi_members(ring_specs[1], gb, atoms)),
+                metals_a=metals_a, metals_b=metals_b,
+                metal_donors_a=metal_donors_a, metal_donors_b=metal_donors_b)
 
 
 def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
@@ -629,19 +769,31 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
     else:
         first = points(plan['ordered_a'], plan.get('indices_a'))
         second = points(plan['ordered_b'], plan.get('indices_b'))
-    cutoff = max(p["hbond_distance"], p["hydrophobic_distance"])
+    cutoff = max(p["hbond_distance"], p["hydrophobic_distance"], p["halogen_distance"])
     very_close = 0
-    _report(25, "计算氢键与疏水接触")
+    clashes = []
+    _report(25, "计算氢键、卤键与疏水接触")
     for i, j, distance in _nearby(first, second, cutoff,
-                                 lambda fraction: _report(25 + 35*fraction, "计算氢键与疏水接触")):
+                                 lambda fraction: _report(25 + 35*fraction, "计算氢键、卤键与疏水接触")):
         if excluded(i, j):
             continue
         if distance < 1.5:
             very_close += 1
+            clashes.append({
+                "a_id": i, "b_id": j,
+                "a_residue": _label(reskeys[i]), "b_residue": _label(reskeys[j]),
+                "a_atom": atoms[i]["name"], "b_atom": atoms[j]["name"],
+                "a_elem": atoms[i]["elem"], "b_elem": atoms[j]["elem"],
+                "distance": round(distance, 3),
+                "a_point": list(coordinate(i)), "b_point": list(coordinate(j)),
+            })
         if i in hydrophobic and j in hydrophobic and distance <= p["hydrophobic_distance"]:
             contacts[(reskeys[i], reskeys[j])].append([i, j, distance])
         if distance <= p["hbond_distance"]:
             rows.extend(_hbonds(i, j, distance, roles, atoms, p["hbond_angle"]))
+        if distance <= p["halogen_distance"]:
+            rows.extend(_halogen_bonds(i, j, distance, atoms, graph, p["halogen_angle"]))
+    clashes.sort(key=lambda item: (item["distance"], item["a_id"], item["b_id"]))
     if very_close:
         warnings.append("有 {} 对非共价重原子距离小于 1.5 Å；请检查对象叠合、键连接及异常坐标。".format(very_close))
     for pairs in contacts.values():
@@ -675,13 +827,35 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
     _report(74, "计算芳香环相互作用")
     rows.extend(aromatic_interactions(atoms, graph, a, b, ga, gb, p, excluded, warnings,
                                       ring_specs=plan["ring_specs"], pi_members=plan['pi_members']))
-    _report(88, "计算单水桥")
+    _report(88, "计算单水桥与金属配位")
     rows.extend(water_interactions(atoms, graph, a, b, roles, p, excluded, warnings, waters=waters))
+    metals_a, metals_b = plan.get("metals_a", ()), plan.get("metals_b", ())
+    rows.extend(_metal_coordinations(metals_a, plan.get("metal_donors_b", ()), "A", atoms, coordinate, p["metal_distance"]))
+    rows.extend(_metal_coordinations(metals_b, plan.get("metal_donors_a", ()), "B", atoms, coordinate, p["metal_distance"]))
     _report(98, "汇总接触与证据")
+    covalent_bonds = []
+    seen_cov = set()
+    for i in sorted(a):
+        for j, order in graph[i].items():
+            if j in b and (i, j) not in seen_cov:
+                seen_cov.add((i, j))
+                dist = math.dist(coordinate(i), coordinate(j))
+                is_ss = atoms[i]["elem"] == "S" and atoms[j]["elem"] == "S"
+                covalent_bonds.append({
+                    "a_id": i, "b_id": j,
+                    "a_residue": _label(reskeys[i]), "b_residue": _label(reskeys[j]),
+                    "a_atom": atoms[i]["name"], "b_atom": atoms[j]["name"],
+                    "a_elem": atoms[i]["elem"], "b_elem": atoms[j]["elem"],
+                    "order": order,
+                    "kind": "二硫键" if is_ss else "共价键",
+                    "distance": round(dist, 3),
+                    "a_point": list(coordinate(i)), "b_point": list(coordinate(j)),
+                })
+    covalent_bonds.sort(key=lambda item: (item["distance"], item["a_id"], item["b_id"]))
     rows.sort(key=lambda r: (r["a_residue"], r["b_residue"], r["type"], r["status"],
                              r["distance"], r["a_ids"], r["b_ids"], r.get("water_id", "")))
     result = {"interactions": rows, "summary": summarize(rows), "warnings": warnings, "parameters": p,
-            "applicability": _applicability(rows, selected_residues, uncharged, waters),
-            "atom_filter": filter_counts}
+            "applicability": _applicability(rows, selected_residues, uncharged, waters, bool(metals_a or metals_b)),
+            "atom_filter": filter_counts, "clashes": clashes, "covalent_bonds": covalent_bonds}
     _report(100, "计算完成")
     return result

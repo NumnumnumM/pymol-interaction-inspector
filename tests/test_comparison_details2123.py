@@ -54,7 +54,7 @@ class PairDetailTests(unittest.TestCase):
             add_contact(first, 3, kind, 'matched', 3.0 + i / 10)
             add_contact(second, 103, kind, 'matched', 3.2 + i / 10)
         details, _ = self.build([first, second])
-        self.assertEqual(details['counts']['shared'], 6)
+        self.assertEqual(details['counts']['shared'], len(KINDS))
         self.assertEqual({f['type'] for f in details['features']}, set(KINDS))
         for feature in details['features']:
             self.assertEqual(feature['distance_definition'], DISTANCE_DEFINITIONS[feature['type']])

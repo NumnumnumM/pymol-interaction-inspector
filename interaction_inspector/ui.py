@@ -8,12 +8,15 @@ from time import monotonic
 import weakref
 
 from pymol import cmd
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets, exec_dialog
 
 from . import bridge
+from .i18n import (available_languages, get_language, install_live_i18n,
+                   is_default_language, retranslate_widget_tree, set_language, tr)
 from .engine import DEFAULTS
 from .compact_cards import CompactCards
-from .evidence import EvidencePanel, EvidenceSummary
+from .evidence import EvidencePanel, EvidenceSummary, format_contact_citation
+from .stage_controls import PocketSurfaceController, WhiteStageController
 from .pair_tree import PairTree
 from .interaction_map import InteractionMap
 from .ligand_diagram import LigandDiagram
@@ -33,16 +36,24 @@ from .theme import DOCK_STYLE, PANEL_STYLE, PluginTheme, host_background
 from .about import AboutDialog
 from .project_ui import ProjectMixin
 from .advanced_tools import AnalysisToolsMixin
+from .export_ui import ExportMixin
+from .focus_ui import FocusMixin
+from .settings_ui import SettingsMixin
+from .ui_widgets import (
+    KINDS,
+    _ElidedBannerButton,
+    _ResultCaption,
+    _RowNavigation,
+    _StatusLabel,
+    _color_dot,
+    _fill,
+    _matches_residue,
+    _quoted,
+    _readings,
+    _short_residue,
+    _table,
+)
 
-
-KINDS = {
-    "hbond": ("氢键", "#4CC9DC"),
-    "hydrophobic": ("疏水接触", "#EAA94C"),
-    "salt_bridge": ("盐桥", "#C18AD9"),
-    "pi_stacking": ("π–π 堆积", "#5889D8"),
-    "cation_pi": ("阳离子–π", "#C45D78"),
-    "water_bridge": ("水桥", "#329F85"),
-}
 _window = None
 
 
@@ -50,242 +61,7 @@ def _release_uncommitted(prepared):
     bridge.discard_analysis(prepared)
 
 
-def _table(columns):
-    table = QtWidgets.QTableWidget(0, len(columns))
-    table.setHorizontalHeaderLabels(columns)
-    table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-    table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
-    table.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
-    table.setShowGrid(False)
-    table.setWordWrap(False)
-    table.setAlternatingRowColors(True)
-    table.verticalHeader().setMinimumSectionSize(21)
-    table.verticalHeader().setDefaultSectionSize(24)
-    table.verticalHeader().hide()
-    table.horizontalHeader().setStretchLastSection(False)
-    table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-    for i in range(1, len(columns)):
-        table.horizontalHeader().setSectionResizeMode(i, QtWidgets.QHeaderView.ResizeToContents)
-    table.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
-    table.setMinimumHeight(65)
-    return table
-
-
-def _fill(table, rows, theme=None):
-    table.blockSignals(True)
-    table.setUpdatesEnabled(False)
-    try:
-        table.clearContents()
-        table.setRowCount(len(rows))
-        table.setCurrentCell(-1, -1)
-        for i, (cells, tooltip, color) in enumerate(rows):
-            for j, value in enumerate(cells):
-                item = QtWidgets.QTableWidgetItem(str(value))
-                item.setToolTip(tooltip)
-                if j == 1 and color:
-                    item.setData(QtCore.Qt.UserRole, color)
-                    item.setForeground(QtGui.QColor(theme.category(color)))
-                if j == len(cells) - 1:
-                    item.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-                table.setItem(i, j, item)
-    finally:
-        table.setUpdatesEnabled(True)
-        table.blockSignals(False)
-
-
-def _short_residue(value):
-    _model, _segi, chain, residue = value.rsplit("/", 3)
-    return (chain + ":" if chain != "-" else "") + residue.replace(" ", "")
-
-
-def _matches_residue(value, query):
-    """Match a chain, residue name, residue number (including insertion code), or combination."""
-    _model, _segi, chain, residue = value.casefold().rsplit("/", 3)
-    resn, _, resi = residue.rpartition(" ")
-    prefix, separator, term = query.partition(":")
-    if separator:
-        if prefix != chain:
-            return False
-        if not term:
-            return True
-    else:
-        term = prefix
-        if term == chain:
-            return True
-    return term in (resn, resi, resn + resi)
-
-
-_TOKEN = r'(?:"([^"\\]*)"|([\w.-]+))'
-_MODEL_CHAIN = re.compile(r'(?:model\s+)?' + _TOKEN + r'\s+and\s+chain\s+' + _TOKEN, re.I)
-
-
-class _ResultCaption(QtWidgets.QLabel):
-    """Keep the saved result identifiable, including arbitrary PyMOL expressions."""
-    def __init__(self):
-        super().__init__()
-        self.parts = []
-        self.setTextFormat(QtCore.Qt.RichText)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        self.setMinimumHeight(28)
-
-    def show_result(self, result, theme):
-        a, b = (result.get("requested_selection_"+side, result["selection_"+side]) for side in ("a", "b"))
-        parsed = [_MODEL_CHAIN.fullmatch(expr) for expr in (a, b)]
-        self.parts = []
-        labels = result.get("target_labels")
-        if labels:
-            a, b = labels
-            prefix_a, separator_a, short_a = a.partition(" / ")
-            prefix_b, separator_b, short_b = b.partition(" / ")
-            if separator_a and separator_b and prefix_a == prefix_b:
-                self.parts.append((prefix_a, "text"))
-                a, b = short_a, short_b
-        elif all(parsed):
-            targets = [(m[1] or m[2], m[3] if m[3] is not None else m[4]) for m in parsed]
-            if targets[0][0] == targets[1][0]:
-                self.parts.append((targets[0][0], "text"))
-                a, b = [chain + " 链" if chain else "空链" for _, chain in targets]
-            else:
-                a, b = [obj + "/" + (chain or "空链") for obj, chain in targets]
-        self.parts.extend([(a, "side_a"), ("↔", "muted"), (b, "side_b")])
-        resolution = result.get("selection_resolution", {})
-        if resolution.get("active"):
-            self.parts.append(("· A 排除 {} 残基".format(resolution["excluded_residue_count"]), "muted"))
-        self.parts.append(("·  构象 {}".format(result["state"]), "muted"))
-        self.colors = theme.values
-        full = "A · {}\nB · {}\n构象 {}".format(result["selection_a"], result["selection_b"], result["state"])
-        if resolution.get("active"):
-            full += "\n" + resolution["reason"]
-        self.setToolTip(full)
-        self.setAccessibleName(full.replace("\n", "  "))
-        self._fit()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._fit()
-
-    def _fit(self):
-        if not self.parts:
-            return
-        metrics = self.fontMetrics()
-        words = [word for word, _ in self.parts]
-        title_font = QtGui.QFont(self.font())
-        title_font.setPixelSize(14)
-        title_font.setWeight(QtGui.QFont.DemiBold)
-        fonts = [QtGui.QFontMetrics(title_font) if role == "text" else metrics for _, role in self.parts]
-        budget = self.width() - metrics.horizontalAdvance(" ") * (len(words) - 1) - 2
-        widths = [font.horizontalAdvance(word) + 1 for font, word in zip(fonts, words)]
-        if sum(widths) > budget:
-            words = [w[:-2] if w.endswith(" 链") else w for w in words]
-            words[-1] = words[-1].replace("·  ", "")
-            widths = [font.horizontalAdvance(word) + 1 for font, word in zip(fonts, words)]
-        # Reserve the state, and divide the remaining width among long expressions.
-        remaining = max(0, budget - widths[-1])
-        ordered = sorted(range(len(words) - 1), key=widths.__getitem__)
-        for n, index in enumerate(ordered):
-            widths[index] = min(widths[index], max(0, remaining // (len(ordered) - n)))
-            remaining -= widths[index]
-        chunks = []
-        for word, (_, role), width, font in zip(words, self.parts, widths, fonts):
-            text = escape(font.elidedText(word, QtCore.Qt.ElideMiddle, width))
-            style = ";font-size:14px;font-weight:600" if role == "text" else ""
-            color = self.colors["muted"] if role in ("side_a", "side_b") else self.colors[role]
-            chunks.append('<span style="color:{}{}">{}</span>'.format(color, style, text))
-        self.setText("&nbsp;".join(chunks))
-
-
-class _StatusLabel(QtWidgets.QLabel):
-    """Keep the status slot stable while retaining the complete message."""
-
-    def __init__(self, text=""):
-        super().__init__(text)
-        self.setObjectName("iiMuted")
-        self.setTextFormat(QtCore.Qt.PlainText)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        self.setMinimumWidth(0)
-
-    def setText(self, text):
-        super().setText(text)
-        self.setToolTip(text)
-        self.setAccessibleDescription(text)
-
-    def minimumSizeHint(self):
-        return QtCore.QSize(0, self.fontMetrics().height())
-
-    def paintEvent(self, event):
-        painter = QtGui.QPainter(self)
-        painter.setFont(self.font())
-        painter.setPen(self.palette().color(self.foregroundRole()))
-        text = self.fontMetrics().elidedText(self.text(), QtCore.Qt.ElideRight, max(0, self.width()))
-        painter.drawText(self.rect(), QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, text)
-
-
-class _RowNavigation(QtCore.QObject):
-    """Handle a physical click once, even if it also changes the current row."""
-    def __init__(self, view, choose):
-        super().__init__(view)
-        self.view = view
-        self.viewport = view.viewport()
-        self.choose = choose
-        self.pressed = None
-        self.viewport.installEventFilter(self)
-        view.installEventFilter(self)
-        view.selectionModel().currentRowChanged.connect(self._changed)
-
-    def _changed(self, current, previous):
-        if current.isValid() and self.pressed is None and not self.view.signalsBlocked():
-            self.choose(current.row(), False)
-
-    def eventFilter(self, obj, event):
-        kind = event.type()
-        if obj is self.viewport:
-            if kind in (QtCore.QEvent.MouseButtonPress, QtCore.QEvent.MouseButtonDblClick):
-                if event.button() == QtCore.Qt.LeftButton:
-                    self.pressed = self.view.indexAt(event.pos()).row()
-            elif kind == QtCore.QEvent.MouseButtonRelease and event.button() == QtCore.Qt.LeftButton:
-                row = self.pressed
-                self.pressed = None
-                if row is not None and row >= 0 and row == self.view.indexAt(event.pos()).row():
-                    self.choose(row, True)
-            elif kind in (QtCore.QEvent.Hide, QtCore.QEvent.UngrabMouse):
-                self.pressed = None
-        elif kind == QtCore.QEvent.KeyPress and event.key() in (
-                QtCore.Qt.Key_Space, QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
-            index = self.view.currentIndex()
-            if index.isValid() and not event.isAutoRepeat():
-                self.choose(index.row(), True)
-            return True
-        return False
-
-
-def _quoted(text):
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def _readings(row):
-    """Label each measurement according to its endpoints and its vertex."""
-    kind = row["type"]
-    geometry = row.get("geometry", {})
-    distance = "{:.2f}".format(row["distance"])
-    if kind == "pi_stacking":
-        subtype = {"parallel": "平行", "t_shaped": "T 形"}[row["subtype"]]
-        return "环心 " + distance, "{} · 环面夹角 {:.1f}°".format(subtype, geometry["ring_angle_deg"])
-    if kind == "cation_pi":
-        return "中心 " + distance, "阳离子在 {} · 偏移 {:.2f} Å".format(
-            row["cation_side"], geometry["offset_A"])
-    if kind == "water_bridge":
-        return "端点 " + distance, "A–Ow–B {:.1f}°".format(geometry["water_angle"])
-    if kind == "hbond":
-        angle = "未测" if row["angle"] is None else '{:.1f}°'.format(row["angle"])
-        side = row["donor_side"] or "未定"
-        return "D···A " + distance, "供体 {} · D–H···A {}".format(side, angle)
-    if kind == "salt_bridge":
-        return "中心 " + distance, "异号电荷基团"
-    return "最近 " + distance, "{} 对疏水原子".format(len(row["atom_pairs"]))
-
-
-
-class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWidget):
+class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("iiPanel")
@@ -375,70 +151,127 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
         self.panel_scroll.setWidget(self.panel_content)
         outer.addWidget(self.panel_scroll)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(7)
         self.title_actions = QtWidgets.QWidget()
         actions = QtWidgets.QHBoxLayout(self.title_actions)
         actions.setContentsMargins(0, 0, 0, 0)
-        actions.setSpacing(4)
+        actions.setSpacing(3)
         self.advanced = QtWidgets.QAction("分析与显示设置…", self)
         self.advanced.setToolTip("分析判据、线半径和总览标签")
-        self.more = QtWidgets.QPushButton("···")
+        self.project_button = QtWidgets.QPushButton("")
+        self.project_button.setObjectName("iiHeaderIcon")
+        self.project_button.setProperty("hideMenuIndicator", True)
+        self.project_button.setAccessibleName("项目与离线报告")
+        self.project_button.setToolTip("打开／保存分析项目（.iiproj）或导出离线 HTML 报告")
+        self.project_button.setFixedSize(28, 26)
+        self.project_button.setIconSize(QtCore.QSize(15, 15))
+        self.settings_button = QtWidgets.QPushButton("")
+        self.settings_button.setObjectName("iiHeaderIcon")
+        self.settings_button.setAccessibleName("分析与显示设置")
+        self.settings_button.setToolTip("分析判据、占有率策略与三维显示设置")
+        self.settings_button.setFixedSize(28, 26)
+        self.settings_button.setIconSize(QtCore.QSize(15, 15))
+        self.settings_button.clicked.connect(self.advanced.trigger)
+        self.more = QtWidgets.QPushButton("")
+        self.more.setObjectName("iiMoreButton")
         self.more.setProperty("hideMenuIndicator", True)
         self.more.setAccessibleName("更多操作")
-        self.more.setFixedWidth(29)
+        self.more.setToolTip("更多操作、诊断明细、清除与关于")
+        self.more.setFixedSize(28, 26)
+        self.more.setIconSize(QtCore.QSize(16, 16))
         options = self.options_menu = QtWidgets.QMenu(self.more)
         self.change_targets = options.addAction("更改分析目标…")
         self.change_targets.setCheckable(True)
         self.change_targets.toggled.connect(self._edit_targets)
         options.addAction(self.advanced)
         self._setup_extended_actions(options)
+        self.project_menu = QtWidgets.QMenu(self.project_button)
+        self.project_menu.addAction(self.project_open_action)
+        self.project_menu.addAction(self.project_save_action)
+        self.project_menu.addSeparator()
+        self.project_menu.addAction(self.project_report_action)
+        self.project_button.setMenu(self.project_menu)
         self.atom_details = options.addAction("A/B 原子过滤明细…", self.show_atom_details)
         self.atom_details.setEnabled(False)
         self.enlarge = options.addAction("放大审阅当前接触…", self.open_review)
         self.enlarge.setEnabled(False)
         options.addSeparator()
+        self.language_menu = options.addMenu("语言 / Language")
+        self.language_menu.setProperty("_ii_skip_i18n", True)
+        if self.language_menu.menuAction() is not None:
+            self.language_menu.menuAction().setProperty("_ii_skip_i18n", True)
+        self._language_group = QtWidgets.QActionGroup(self)
+        self._language_group.setExclusive(True)
+        self._language_actions = {}
+        cur_lang = get_language()
+        for code, label in available_languages():
+            act = self.language_menu.addAction(label)
+            act.setProperty("_ii_skip_i18n", True)
+            act.setCheckable(True)
+            act.setChecked(code == cur_lang)
+            act.setData(code)
+            act.triggered.connect(lambda checked=False, c=code: set_language(c))
+            self._language_group.addAction(act)
+            self._language_actions[code] = act
+        options.addSeparator()
         self.clean = QtWidgets.QAction("清除本次", self)
         self.clean.triggered.connect(self.clear)
         self.more.setMenu(options)
+        actions.addWidget(self.project_button)
+        actions.addWidget(self.settings_button)
         actions.addWidget(self.more)
         self.local_title = QtWidgets.QWidget()
         local = QtWidgets.QHBoxLayout(self.local_title)
-        local.setContentsMargins(0, 0, 0, 0)
-        local.addWidget(QtWidgets.QLabel("相互作用分析"), 1)
+        local.setContentsMargins(0, 0, 0, 2)
+        local.setSpacing(6)
+        local_dot = QtWidgets.QLabel()
+        local_dot.setObjectName("iiBrandDot")
+        local.addWidget(local_dot)
+        local_heading = QtWidgets.QLabel("相互作用分析")
+        local_heading.setObjectName("iiPanelTitle")
+        local.addWidget(local_heading, 1)
         local.addWidget(self.title_actions)
         layout.addWidget(self.local_title)
 
         self.context_area = QtWidgets.QWidget()
         context = QtWidgets.QVBoxLayout(self.context_area)
         context.setContentsMargins(0, 0, 0, 0)
-        context.setSpacing(4)
+        context.setSpacing(6)
         layout.addWidget(self.context_area)
         workspace_row = QtWidgets.QHBoxLayout()
-        workspace_row.setSpacing(8)
-        workspace_row.addWidget(QtWidgets.QLabel("体系"))
+        workspace_row.setSpacing(6)
+        self.workspace_count_badge = QtWidgets.QLabel("")
+        self.workspace_count_badge.setObjectName("iiWsBadge")
+        self.workspace_count_badge.hide()
+        workspace_row.addWidget(self.workspace_count_badge)
         self.workspace_selector = TargetComboBox()
         self.workspace_selector.setObjectName("iiWorkspaceSelector")
         self.workspace_selector.setMinimumContentsLength(6)
-        self.workspace_selector.setMinimumHeight(34)
+        self.workspace_selector.setMinimumHeight(30)
         self.workspace_selector.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self.workspace_selector.setAccessibleName("切换已分析体系")
         self.workspace_selector.setToolTip("保留各体系的结果、筛选和三维视角；切回时核对结构来源。")
         self.workspace_selector.addItem("新体系 · 选择分析目标", None)
         self.workspace_selector.currentIndexChanged[int].connect(self._workspace_selected)
         workspace_row.addWidget(self.workspace_selector, 1)
-        self.new_workspace_button = QtWidgets.QPushButton("新体系")
-        self.new_workspace_button.setObjectName("iiTextAction")
+        self.new_workspace_button = QtWidgets.QPushButton("+ 新体系")
+        self.new_workspace_button.setObjectName("iiSecondaryBtn")
+        self.new_workspace_button.setMinimumHeight(30)
         self.new_workspace_button.setToolTip("保留当前记录，为另一个复合物选择分析目标")
         self.new_workspace_button.clicked.connect(self.new_workspace)
         workspace_row.addWidget(self.new_workspace_button)
         context.addLayout(workspace_row)
-        self.source_row = QtWidgets.QWidget()
-        source = QtWidgets.QHBoxLayout(self.source_row)
+        self.source_row = QtWidgets.QFrame()
+        self.source_row.setObjectName("iiContextCard")
+        source_box = QtWidgets.QVBoxLayout(self.source_row)
+        source_box.setContentsMargins(10, 7, 10, 7)
+        source_box.setSpacing(4)
+        source = QtWidgets.QHBoxLayout()
         source.setContentsMargins(0, 0, 0, 0)
-        source.setSpacing(8)
+        source.setSpacing(6)
         self.source_caption = _ResultCaption()
-        self.source_caption.setMinimumHeight(24)
+        self.source_caption.setMinimumHeight(22)
         source.addWidget(self.source_caption, 1)
         self.source_status = QtWidgets.QLabel()
         self.source_status.setObjectName("iiMuted")
@@ -449,12 +282,23 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.edit_targets_button.setFixedHeight(22)
         self.edit_targets_button.clicked.connect(lambda: self.change_targets.setChecked(not self.change_targets.isChecked()))
         source.addWidget(self.edit_targets_button)
+        source_box.addLayout(source)
+        meta_row = QtWidgets.QHBoxLayout()
+        meta_row.setContentsMargins(0, 0, 0, 0)
+        meta_row.setSpacing(8)
+        self.context_meta_label = _StatusLabel("")
+        meta_row.addWidget(self.context_meta_label, 1)
+        self.result_label = QtWidgets.QLabel()
+        self.result_label.setObjectName("iiMuted")
+        meta_row.addWidget(self.result_label)
+        source_box.addLayout(meta_row)
         context.addWidget(self.source_row)
         self.source_row.hide()
-        self.target_editor = QtWidgets.QWidget()
+        self.target_editor = QtWidgets.QFrame()
+        self.target_editor.setObjectName("iiTargetCard")
         editor = QtWidgets.QVBoxLayout(self.target_editor)
-        editor.setContentsMargins(0, 0, 0, 0)
-        editor.setSpacing(4)
+        editor.setContentsMargins(12, 10, 12, 10)
+        editor.setSpacing(6)
         header = QtWidgets.QHBoxLayout()
         header.setSpacing(8)
         heading = QtWidgets.QLabel("分析目标")
@@ -593,18 +437,34 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self._evidence_filter = None
         self._temporarily_enabled_kind = None
         self.scope_dialog = None
+        self._pocket_stage = PocketSurfaceController()
+        self._white_stage = WhiteStageController()
         self.cards = CompactCards(KINDS, self.filter, self._choose_evidence_filter, self._show_scope,
-                                  parent=self, on_all=self.show_all_types, popup_only=True)
+                                  parent=self, on_all=self.show_all_types, popup_only=False)
         self.filters = self.cards.filters
         self.evidence_buttons = self.cards.evidence_buttons
         self.scope_buttons = self.cards.scope_buttons
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setObjectName("iiResultPages")
         self.contacts = _table(("A ↔ B", "类型", "距离 / Å"))
+        self.contacts.setIconSize(QtCore.QSize(9, 9))
+        self.contacts.horizontalHeader().setSortIndicator(-1, QtCore.Qt.AscendingOrder)
+        self.contacts.setSortingEnabled(True)
+        self.contacts.horizontalHeader().setSortIndicatorShown(True)
+        self.contacts.horizontalHeader().setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+        if self.contacts.horizontalHeaderItem(2) is not None:
+            self.contacts.horizontalHeaderItem(2).setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.contacts.horizontalHeader().setToolTip("单击表头按残基对、类型或距离排序")
+        self.contacts.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.contacts.customContextMenuRequested.connect(self._show_contacts_context_menu)
         self.summary = PairTree()
-        self.warnings = QtWidgets.QPlainTextEdit()
+        self.summary.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.summary.customContextMenuRequested.connect(self._show_tree_context_menu)
+        self.warnings = QtWidgets.QTextBrowser()
         self.warnings.setObjectName("iiWarnings")
         self.warnings.setReadOnly(True)
+        self.warnings.setOpenLinks(False)
+        self.warnings.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.tabs.addTab(self.summary, "残基对")
         self.tabs.addTab(self.contacts, "接触")
         self.tabs.addTab(self.warnings, "提示")
@@ -660,7 +520,9 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.selection_button.setEnabled(False)
         self.filter_button = QtWidgets.QToolButton()
         self.filter_button.setObjectName("iiFilterButton")
-        self.filter_button.setText("筛选")
+        self.filter_button.setText("证据/选区")
+        self.filter_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        self.filter_button.setIconSize(QtCore.QSize(13, 13))
         self.filter_button.setAccessibleName("筛选类型、证据和PyMOL选区")
         self.filter_button.setToolTip("按相互作用类型、符合/候选证据或 PyMOL 选区筛选。")
         self.filter_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
@@ -673,9 +535,9 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.results_region = QtWidgets.QWidget()
         results_layout = QtWidgets.QVBoxLayout(self.results_region)
         results_layout.setContentsMargins(0, 0, 0, 0)
-        results_layout.setSpacing(8)
+        results_layout.setSpacing(6)
         results_layout.addLayout(search)
-        self.cards.hide()
+        results_layout.addWidget(self.cards)
         self.selection_bar = QtWidgets.QWidget()
         bar = QtWidgets.QHBoxLayout(self.selection_bar)
         bar.setContentsMargins(0, 0, 0, 0)
@@ -689,18 +551,52 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         results_layout.addWidget(self.selection_bar)
         self.selection_bar.hide()
         list_header = QtWidgets.QHBoxLayout()
-        list_header.setSpacing(8)
+        list_header.setSpacing(6)
         self.view_navigation = ViewNavigation()
         self.view_button = self.view_navigation.compact_button
         self.view_navigation.changed.connect(self._navigate_view)
         list_header.addWidget(self.view_navigation, 1)
-        self.result_label = QtWidgets.QLabel()
-        self.result_label.setObjectName("iiMuted")
-        list_header.addWidget(self.result_label)
+        self.status_button = QtWidgets.QPushButton("0")
+        self.status_button.setObjectName("iiWarnPill")
+        self.status_button.setProperty("hasWarnings", False)
+        self.status_button.setIconSize(QtCore.QSize(13, 13))
+        self.status_button.setAccessibleName("结构提示")
+        self.status_button.setToolTip("查看本次分析的结构提示与注意事项")
+        self.status_button.clicked.connect(lambda: self.tabs.setCurrentWidget(self.warnings))
+        self.status_button.setEnabled(False)
+        list_header.addWidget(self.status_button)
         self.filter_summary = FilterSummary()
         self.filter_summary.reset_requested.connect(self.reset_filters)
         results_layout.addWidget(self.filter_summary)
+
+        # Clickable covalent warhead / disulfide indicator (only shown when A–B shares direct 1–2 covalent bonds)
+        self.covalent_banner = _ElidedBannerButton("")
+        self.covalent_banner.setObjectName("iiWarnPill")
+        self.covalent_banner.setProperty("hasWarnings", True)
+        self.covalent_banner.setCursor(QtCore.Qt.PointingHandCursor)
+        self.covalent_banner.clicked.connect(self._focus_next_covalent)
+        self.covalent_banner.hide()
+        self._covalent_index = 0
+        results_layout.addWidget(self.covalent_banner)
+
         results_layout.addLayout(list_header)
+
+        # Interactive steric clash list (shown when Warnings tab active and clashes < 1.5 Å exist)
+        self.clash_panel = QtWidgets.QFrame()
+        self.clash_panel.setObjectName("iiContextCard")
+        clash_layout = QtWidgets.QVBoxLayout(self.clash_panel)
+        clash_layout.setContentsMargins(8, 6, 8, 6)
+        clash_layout.setSpacing(4)
+        self.clash_title = QtWidgets.QLabel("空间冲突 / 异常近距（< 1.5 Å · 单击在三维中定位）")
+        self.clash_title.setObjectName("iiStepTitle")
+        clash_layout.addWidget(self.clash_title)
+        self.clash_table = _table(("A 原子", "B 原子", "距离 / Å"))
+        self.clash_table.setMaximumHeight(130)
+        self.clash_table.cellClicked.connect(self._focus_clash_row)
+        self.clash_table.cellDoubleClicked.connect(self._focus_clash_row)
+        clash_layout.addWidget(self.clash_table)
+        self.clash_panel.hide()
+        results_layout.addWidget(self.clash_panel)
         self.split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
         self.split.setHandleWidth(2)
         self.split.setChildrenCollapsible(False)
@@ -714,7 +610,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         zone_layout.addWidget(self.evidence_card, 1)
         zone_layout.addStretch(0)
         evidence_layout = QtWidgets.QVBoxLayout(self.evidence_card)
-        evidence_layout.setContentsMargins(0, 12, 0, 0)
+        evidence_layout.setContentsMargins(12, 10, 12, 10)
         evidence_layout.setSpacing(8)
         evidence_header = QtWidgets.QHBoxLayout()
         evidence_header.setSpacing(8)
@@ -738,8 +634,13 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.copy_button = QtWidgets.QPushButton("复制")
         self.copy_button.setObjectName("iiDisclosure")
         self.copy_button.setToolTip("复制当前接触的完整几何证据与原子标识")
-        self.copy_button.clicked.connect(lambda: QtWidgets.QApplication.clipboard().setText(self.detail.toPlainText()))
+        self.copy_button.clicked.connect(self.copy_current_evidence)
         evidence_header.addWidget(self.copy_button)
+        self.copy_citation_button = QtWidgets.QPushButton("引用")
+        self.copy_citation_button.setObjectName("iiDisclosure")
+        self.copy_citation_button.setToolTip("复制单行论文级接触描述（Ctrl+Shift+C）")
+        self.copy_citation_button.clicked.connect(self.copy_current_citation)
+        evidence_header.addWidget(self.copy_citation_button)
         evidence_layout.addLayout(evidence_header)
         self.summary_detail = EvidenceSummary(evidence_zone)
         self.summary_detail.layout_changed.connect(lambda: self.reflow.start(0))
@@ -770,21 +671,89 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.summary.reconciled.connect(self._tree_reconciled)
         self.tabs.currentChanged.connect(self._tab_changed)
 
-        self.footer_widget = QtWidgets.QWidget()
-        footer = QtWidgets.QHBoxLayout(self.footer_widget)
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.setSpacing(8)
-        self.status_button = QtWidgets.QPushButton("结构提示")
-        self.status_button.setObjectName("iiTextAction")
-        self.status_button.clicked.connect(lambda: self.tabs.setCurrentWidget(self.warnings))
-        self.status_button.setEnabled(False)
-        footer.addWidget(self.status_button)
+        self.footer_widget = QtWidgets.QFrame()
+        self.footer_widget.setObjectName("iiFooterBar")
+        self.footer_layout = footer = QtWidgets.QHBoxLayout(self.footer_widget)
+        footer.setContentsMargins(0, 8, 0, 0)
+        footer.setSpacing(5)
+        self._compact_footer = None
+        self.compare_tool_button = QtWidgets.QPushButton("对比")
+        self.ensemble_tool_button = QtWidgets.QPushButton("多构象")
+        self.area_tool_button = QtWidgets.QPushButton("面积")
+        for btn, tip, action in (
+            (self.compare_tool_button, "配体接触对比：矩阵总览与双体系差异明细", self.comparison_action),
+            (self.ensemble_tool_button, "多构象接触统计：汇报画板、出现率与热图", self.ensemble_action),
+            (self.area_tool_button, "界面埋藏面积（SASA）与三维表面着色", self.interface_area_action),
+        ):
+            btn.setObjectName("iiToolPill")
+            btn.setIconSize(QtCore.QSize(13, 13))
+            btn.setMinimumHeight(28)
+            btn.setToolTip(tip)
+            btn.setCursor(QtCore.Qt.PointingHandCursor)
+            btn.clicked.connect(action.trigger)
+            footer.addWidget(btn)
+        self.stage_tool_button = QtWidgets.QPushButton("舞台")
+        self.stage_tool_button.setObjectName("iiToolPill")
+        self.stage_tool_button.setMinimumHeight(28)
+        self.stage_tool_button.setToolTip("可逆三维舞台：开关半透明结合口袋表面与白底汇报预览（绝不改动原结构）")
+        self.stage_tool_button.setCursor(QtCore.Qt.PointingHandCursor)
+        self.stage_menu = QtWidgets.QMenu(self.stage_tool_button)
+        self.pocket_surface_action = self.stage_menu.addAction("半透明结合口袋表面（5 Å）")
+        self.pocket_surface_action.setCheckable(True)
+        self.pocket_surface_action.toggled.connect(self.toggle_pocket_surface)
+        # Inline live transparency slider inside the Stage menu (0% opaque – 85% transparent, default 40%)
+        slider_action = QtWidgets.QWidgetAction(self.stage_menu)
+        slider_box = QtWidgets.QWidget(self.stage_menu)
+        slider_box.setObjectName("iiStageSliderBox")
+        sb_layout = QtWidgets.QHBoxLayout(slider_box)
+        sb_layout.setContentsMargins(14, 4, 12, 6)
+        sb_layout.setSpacing(8)
+        sb_lbl = QtWidgets.QLabel("口袋透明度", slider_box)
+        sb_lbl.setObjectName("iiMuted")
+        sb_layout.addWidget(sb_lbl)
+        self.pocket_transparency_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal, slider_box)
+        self.pocket_transparency_slider.setRange(0, 85)
+        self.pocket_transparency_slider.setSingleStep(5)
+        self.pocket_transparency_slider.setPageStep(10)
+        self.pocket_transparency_slider.setValue(int(round(self._pocket_stage.transparency * 100)))
+        self.pocket_transparency_slider.setFixedWidth(104)
+        self.pocket_transparency_slider.setToolTip("实时调节结合口袋表面的透明度（0% 不透明 — 85% 极透明，默认 40%）")
+        sb_layout.addWidget(self.pocket_transparency_slider)
+        self.pocket_transparency_value = QtWidgets.QLabel(
+            "{}%".format(self.pocket_transparency_slider.value()), slider_box)
+        self.pocket_transparency_value.setObjectName("iiMuted")
+        self.pocket_transparency_value.setFixedWidth(32)
+        self.pocket_transparency_value.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        sb_layout.addWidget(self.pocket_transparency_value)
+        self.pocket_transparency_slider.valueChanged.connect(self._on_pocket_transparency_changed)
+        if self._persistence_enabled():
+            saved_pt = self._preferences_store().value("preferences/display/pocket_transparency")
+            if saved_pt is not None:
+                try:
+                    pct = max(0, min(85, int(saved_pt)))
+                    blocked = self.pocket_transparency_slider.blockSignals(True)
+                    self.pocket_transparency_slider.setValue(pct)
+                    self.pocket_transparency_slider.blockSignals(blocked)
+                    self.pocket_transparency_value.setText("{}%".format(pct))
+                    self._pocket_stage.set_transparency(pct / 100.0)
+                except (TypeError, ValueError):
+                    pass
+        slider_action.setDefaultWidget(slider_box)
+        self.stage_menu.addAction(slider_action)
+        self.stage_menu.addSeparator()
+        self.white_stage_action = self.stage_menu.addAction("白底汇报舞台（可逆）")
+        self.white_stage_action.setCheckable(True)
+        self.white_stage_action.toggled.connect(self.toggle_white_stage)
+        self.stage_menu.addSeparator()
+        self.reset_stage_action = self.stage_menu.addAction("还原全部舞台效果", self.reset_stage_effects)
+        self.stage_tool_button.setMenu(self.stage_menu)
+        footer.addWidget(self.stage_tool_button)
         footer.addStretch()
         self.save = ActionButton("导出")
         self.save.setObjectName("iiExport")
         self.save.setProperty("monochromeIcon", True)
-        self.save.setIconSize(QtCore.QSize(16, 16))
-        self.save.setFixedSize(108, 34)
+        self.save.setIconSize(QtCore.QSize(15, 15))
+        self.save.setFixedSize(96, 30)
         self.export_menu = QtWidgets.QMenu(self.save)
         self.detailed_export_menu = QtWidgets.QMenu("完整 CSV（含分析参数）", self.export_menu)
         self.save.setMenu(self.export_menu)
@@ -812,12 +781,45 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self._fluent = install_fluent(self)
         self._sync_workspace_selector()
 
+        # Productivity keyboard shortcuts scoped to this dock widget
+        self._shortcut_search = QtWidgets.QShortcut(QtGui.QKeySequence("Ctrl+F"), self)
+        self._shortcut_search.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+        self._shortcut_search.activated.connect(self._focus_search_box)
+        self._shortcut_escape = QtWidgets.QShortcut(QtGui.QKeySequence("Esc"), self)
+        self._shortcut_escape.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+        self._shortcut_escape.activated.connect(self._escape_focus)
+        self._shortcut_citation = QtWidgets.QShortcut(QtGui.QKeySequence("Ctrl+Shift+C"), self)
+        self._shortcut_citation.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+        self._shortcut_citation.activated.connect(self.copy_current_citation)
+
         # When PyMOL opens its terminal it can make the dock much shorter.
         # Keep controls at their measured minimum and scroll the body instead
         # of imposing that height on the host window or crushing the diagram.
         self.panel_content.installEventFilter(self)
         self.panel_scroll.viewport().installEventFilter(self)
         self.reflow.start(0)
+        install_live_i18n(self, self._on_language_changed)
+
+    def _on_language_changed(self):
+        cur = get_language()
+        for code, act in getattr(self, "_language_actions", {}).items():
+            act.setChecked(code == cur)
+        if self.result is not None:
+            if self.theme is not None:
+                self.source_caption.show_result(self.result, self.theme)
+            self._render_warnings(self.result)
+            self.refresh_results()
+            if hasattr(self, "ligand_diagram") and self.ligand_diagram.result is not None:
+                self.ligand_diagram._rebuild()
+            if hasattr(self, "interaction_map") and getattr(self.interaction_map, "result", None) is not None:
+                self.interaction_map._rebuild()
+        self._sync_workspace_selector()
+        self._sync_status()
+        self._update_dirty()
+        self._compact_footer = None
+        self._sync_footer_density()
+        if not is_default_language():
+            retranslate_widget_tree(self)
 
     def _build_empty_state(self):
         state = QtWidgets.QWidget()
@@ -842,8 +844,8 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
                 ("查看接触", "点击残基对定位三维并核对证据，也可切换二维关系图。"))):
             number = QtWidgets.QLabel(str(row + 1).zfill(2))
             number.setObjectName("iiStepNumber")
-            number.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
-            steps.addWidget(number, row, 0)
+            number.setAlignment(QtCore.Qt.AlignCenter)
+            steps.addWidget(number, row, 0, QtCore.Qt.AlignTop)
             copy = QtWidgets.QVBoxLayout()
             copy.setSpacing(3)
             heading = QtWidgets.QLabel(title)
@@ -886,14 +888,16 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             self._commit_result(result)
         except Exception as error:
             bridge.discard_analysis(prepared)
-            QtWidgets.QMessageBox.warning(self, "无法定位对比结果", str(error))
+            QtWidgets.QMessageBox.warning(self, tr("无法定位对比结果"), tr(str(error)))
             return
         index = payload.get("contact_index")
         if index is not None and index in self.visible_indices:
             self.tabs.setCurrentWidget(self.contacts)
-            self.contacts.blockSignals(True)
-            self.contacts.setCurrentCell(self.visible_indices.index(index), 0)
-            self.contacts.blockSignals(False)
+            row = self._contact_source_row(index)
+            if row >= 0:
+                self.contacts.blockSignals(True)
+                self.contacts.setCurrentCell(row, 0)
+                self.contacts.blockSignals(False)
             self._set_evidence([index], index)
             self._locate(toggle=False)
 
@@ -947,7 +951,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             return
         menu = QtWidgets.QMenu(self.residue_search)
         self._populate_selection_menu(menu)
-        menu.exec_(self.residue_search.mapToGlobal(QtCore.QPoint(0, self.residue_search.height())))
+        exec_dialog(menu, self.residue_search.mapToGlobal(QtCore.QPoint(0, self.residue_search.height())))
         menu.deleteLater()
 
     def _populate_scope_menu(self):
@@ -1026,8 +1030,13 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         if not editing and self.result is not None:
             counts = self.result.get("atom_filter", {})
             if "selected" in counts.get("A", {}) and "selected" in counts.get("B", {}):
-                self.preview.setText("A {} 原子 · B {} 原子".format(counts["A"]["selected"], counts["B"]["selected"]))
+                summary_atoms = "A {} 原子 · B {} 原子".format(counts["A"]["selected"], counts["B"]["selected"])
+                self.preview.setText(summary_atoms)
                 self.preview.setToolTip("本次分析的原子数\nA：{}\nB：{}".format(self.result["selection_a"], self.result["selection_b"]))
+                if hasattr(self, "context_meta_label"):
+                    self.context_meta_label.setText(summary_atoms)
+            elif hasattr(self, "context_meta_label"):
+                self.context_meta_label.setText("构象 {}".format(self.result["state"]))
         if self._busy:
             page = self.progress_area
         elif self._notice_message:
@@ -1043,11 +1052,13 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         else:
             page = self.normal_status
         self.status_area.setCurrentWidget(page)
-
-    def _settings_values(self):
-        settings = {key: spin.value() for key, spin in self.thresholds.items()}
-        settings["occupancy_policy"] = self.occupancy_policy.currentData()
-        return settings
+        idle_collapsed = (page is self.normal_status and not editing and self.result is not None)
+        self.status_area.setVisible(not idle_collapsed)
+        if not is_default_language():
+            retranslate_widget_tree(self.status_area)
+            retranslate_widget_tree(self.source_status)
+            if hasattr(self, "context_meta_label"):
+                retranslate_widget_tree(self.context_meta_label)
 
     def _update_dirty(self, *_):
         if self.result is None:
@@ -1115,41 +1126,55 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             QtCore.QSettings("PyMOL", "Interaction Inspector").setValue("evidenceHeight", self._evidence_height)
 
     def _size_evidence(self):
-        page = self.tabs.currentWidget()
-        page_layout = page.layout() if page is not None else None
-        minimum_top = max(85, page.minimumSizeHint().height() if page is not None else 85)
-        if page_layout is not None and page_layout.hasHeightForWidth():
-            minimum_top = max(minimum_top, page_layout.minimumHeightForWidth(max(160, self.tabs.width()-4)))
-        if self.tabs.minimumHeight() != minimum_top:
-            self.tabs.setMinimumHeight(minimum_top)
-        if not self.active_indices:
-            self._size_panel_body()
+        if getattr(self, "_sizing_evidence", False):
             return
-        height = self.split.height()
-        if self._evidence_collapsed:
-            body = self.evidence_card.layout()
-            width = self.evidence_card.width()
+        self._sizing_evidence = True
+        try:
+            page = self.tabs.currentWidget()
+            page_layout = page.layout() if page is not None else None
+            minimum_top = max(85, page.minimumSizeHint().height() if page is not None else 85)
+            if page_layout is not None and page_layout.hasHeightForWidth():
+                minimum_top = max(minimum_top, page_layout.minimumHeightForWidth(max(160, self.tabs.width()-4)))
+            if self.tabs.minimumHeight() != minimum_top:
+                self.tabs.setMinimumHeight(minimum_top)
+            if not self.active_indices:
+                self._size_panel_body()
+                return
+            height = self.split.height()
+            if self._evidence_collapsed:
+                body = self.evidence_card.layout()
+                width = self.evidence_card.width()
+                content = body.heightForWidth(width) if body.hasHeightForWidth() else body.sizeHint().height()
+                natural = max(self.evidence_title.sizeHint().height() + 32, content)
+                if self.evidence_card.maximumHeight() != natural:
+                    self.evidence_card.setMaximumHeight(natural)
+                if self.evidence_zone.minimumHeight() != natural:
+                    self.evidence_zone.setMinimumHeight(natural)
+                target_sizes = [max(minimum_top, height - natural), natural]
+                if self.split.sizes() != target_sizes:
+                    self.split.setSizes(target_sizes)
+                self._size_panel_body()
+                return
+            body = self.detail.scroll.widget().layout()
+            width = max(160, self.detail.scroll.viewport().width())
             content = body.heightForWidth(width) if body.hasHeightForWidth() else body.sizeHint().height()
-            natural = max(self.evidence_title.sizeHint().height() + 32, content)
-            self.evidence_card.setMaximumHeight(natural)
-            self.evidence_zone.setMinimumHeight(natural)
-            self.split.setSizes([max(minimum_top, height - natural), natural])
+            natural = max(100, content) + self.locate.sizeHint().height() + 24
+            if self.evidence_card.maximumHeight() != natural:
+                self.evidence_card.setMaximumHeight(natural)
+            if self.evidence_zone.minimumHeight() != 120:
+                self.evidence_zone.setMinimumHeight(120)
+            minimum_top = max(140, minimum_top)
+            if page in (self.interaction_map, self.ligand_diagram):
+                graph = page
+                overhead = max(0, graph.height() - graph.view.viewport().height())
+                minimum_top = max(minimum_top, overhead + max(100, graph.view.minimumHeight()))
+            evidence_height = min(self._evidence_height or natural, max(120, height - minimum_top))
+            target_sizes = [max(minimum_top, height - evidence_height), evidence_height]
+            if self.split.sizes() != target_sizes:
+                self.split.setSizes(target_sizes)
             self._size_panel_body()
-            return
-        body = self.detail.scroll.widget().layout()
-        width = max(160, self.detail.scroll.viewport().width())
-        content = body.heightForWidth(width) if body.hasHeightForWidth() else body.sizeHint().height()
-        natural = max(100, content) + self.locate.sizeHint().height() + 24
-        self.evidence_card.setMaximumHeight(natural)
-        self.evidence_zone.setMinimumHeight(120)
-        minimum_top = max(140, minimum_top)
-        if page in (self.interaction_map, self.ligand_diagram):
-            graph = page
-            overhead = max(0, graph.height() - graph.view.viewport().height())
-            minimum_top = max(minimum_top, overhead + max(100, graph.view.minimumHeight()))
-        evidence_height = min(self._evidence_height or natural, max(120, height - minimum_top))
-        self.split.setSizes([max(minimum_top, height - evidence_height), evidence_height])
-        self._size_panel_body()
+        finally:
+            self._sizing_evidence = False
 
     def _size_panel_body(self):
         body = self.panel_content.layout()
@@ -1166,8 +1191,48 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, "footer_layout"):
+            self._sync_footer_density()
         if hasattr(self, "reflow"):
             self.reflow.start(0)
+
+    def _sync_footer_density(self):
+        threshold = 360 if is_default_language() else 430
+        compact = self.width() > 0 and self.width() < threshold
+        if compact == self._compact_footer and self.theme is not None:
+            return
+        self._compact_footer = compact
+        self.footer_layout.setSpacing(3 if compact else 5)
+        for btn in (self.compare_tool_button, self.ensemble_tool_button,
+                    self.area_tool_button, self.stage_tool_button):
+            btn.setProperty("compact", compact)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        if self.theme is not None:
+            if compact:
+                empty = QtGui.QIcon()
+                self.compare_tool_button.setIcon(empty)
+                self.ensemble_tool_button.setIcon(empty)
+                self.area_tool_button.setIcon(empty)
+                self.save.setIcon(empty)
+                self.save.setFixedSize(62 if is_default_language() else 70, 28)
+            else:
+                self.compare_tool_button.setIcon(line_icon("compare", self.theme.values["text"], 13))
+                self.ensemble_tool_button.setIcon(line_icon("ensemble", self.theme.values["text"], 13))
+                self.area_tool_button.setIcon(line_icon("area", self.theme.values["text"], 13))
+                self.save.setIcon(line_icon("export", self.theme.values["button_ink"], 15))
+                self.save.setFixedSize(92, 30)
+
+    def copy_current_evidence(self):
+        text = self.detail.toPlainText()
+        if not text:
+            return
+        QtWidgets.QApplication.clipboard().setText(text)
+        QtWidgets.QToolTip.showText(
+            self.copy_button.mapToGlobal(QtCore.QPoint(0, -8)),
+            tr("已复制完整几何证据到剪贴板"),
+            self.copy_button, QtCore.QRect(), 2200,
+        )
 
     def _refresh_display(self):
         interval = 150 if self._overview is not None else 450
@@ -1186,143 +1251,6 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
                 error, self._focus_render_error = self._focus_render_error, None
                 self._notice("标注同步提示 · " + error)
             self._remember_workspace()
-
-    def _attach_focus_render(self):
-        """Refresh captions after PyMOL consumes pending camera motion.
-
-        PyMOL may advance its view inside draw(), after a Qt Paint filter.
-        Redraw once in the same GL context only when the captions changed;
-        the corrected image is presented without waiting for another timer.
-        """
-        try:
-            from pymol.gui import get_qtwindow
-            window = get_qtwindow()
-            viewport = getattr(window, "pymolwidget", None)
-            if viewport is None or not callable(getattr(viewport, "paintGL", None)):
-                return False
-            if not callable(getattr(getattr(viewport, "pymol", None), "draw", None)):
-                return False
-            if self._focus_render_hook is not None:
-                previous = self._focus_render_hook
-                if previous[0] is viewport and viewport.paintGL is previous[1]:
-                    return True
-                self._detach_focus_render()
-            original = viewport.paintGL
-            overridden = "paintGL" in viewport.__dict__
-            override = viewport.__dict__.get("paintGL")
-            owner = weakref.ref(self)
-
-            def synchronized_paint():
-                panel = owner()
-                if panel is None or panel._focus_render_busy:
-                    return original()
-                panel._focus_render_busy = True
-                try:
-                    original()
-                    if panel._overview is not None and panel.result is not None:
-                        try:
-                            if bridge.refresh_focus_labels(panel.result):
-                                viewport.pymol.draw()
-                        except Exception as error:
-                            # Do not let a native Qt paint callback propagate
-                            # an exception. Retain the original renderer.
-                            panel._focus_render_error = str(error)
-                            panel._detach_focus_render()
-                finally:
-                    panel._focus_render_busy = False
-
-            self._focus_render_hook = (viewport,synchronized_paint,overridden,override)
-            viewport.paintGL = synchronized_paint
-            return True
-        except (AttributeError, RuntimeError):
-            return False
-
-    def _detach_focus_render(self):
-        hook, self._focus_render_hook = self._focus_render_hook, None
-        if hook is None:
-            return
-        viewport, wrapper, overridden, override = hook
-        try:
-            # Preserve another plugin's later wrapper instead of replacing it.
-            if viewport.paintGL is wrapper:
-                if overridden:
-                    viewport.paintGL = override
-                else:
-                    del viewport.paintGL
-        except (AttributeError, RuntimeError):
-            pass
-
-    def _build_export_actions(self):
-        """Connect a stable menu once, before installing application filters."""
-        self._export_actions = {}
-        self._detailed_actions = {}
-        self._export_menu_state = None
-        self._export_menu_order = None
-        for scope in (True, False):
-            for extension in ("csv", "json"):
-                action = QtWidgets.QAction(self)
-                action.triggered.connect(lambda _checked, ext=extension, subset=scope: self.export(ext, subset))
-                self._export_actions[scope, extension] = action
-            action = QtWidgets.QAction(self)
-            action.triggered.connect(lambda _checked, subset=scope: self.export("csv", subset, csv_mode="detailed"))
-            self._detailed_actions[scope] = action
-        self._export_separators = [QtWidgets.QAction(self) for _ in range(4)]
-        for action in self._export_separators:
-            action.setSeparator(True)
-        self._export_map_action = QtWidgets.QAction("导出二维关系图 · PNG…（当前筛选）", self)
-        self._export_map_action.triggered.connect(self.export_map)
-        self._export_diagram_action = QtWidgets.QAction("配体结构图出图预览 · PNG / SVG…", self)
-        self._export_diagram_action.triggered.connect(self.export_ligand_diagram)
-        self._export_scene_action = QtWidgets.QAction("导出当前三维视图 · PNG…", self)
-        self._export_scene_action.triggered.connect(self.export_scene)
-
-    def _update_export(self, filtered):
-        n = len(self.visible_indices)
-        total = len(self.result["interactions"])
-        state = (bool(filtered), n, total, self._source_stale)
-        if self._export_menu_state == state:
-            return
-        self._export_menu_state = state
-        self.save.setText("导出")
-        self.save.setToolTip(("当前导出为结构变化前的旧快照。\n" if self._source_stale else "") +
-                            "导出当前筛选 {} 条或全部 {} 条记录。CSV 使用简洁表格；JSON 和完整 CSV 保留全部数据。".format(n, total))
-        if self._export_menu_order != bool(filtered) or not self.export_menu.actions():
-            # Actions belong to the Inspector, so removing/reordering them does
-            # not destroy their connections or retain an old result closure.
-            for action in self.export_menu.actions():
-                self.export_menu.removeAction(action)
-            for action in self.detailed_export_menu.actions():
-                self.detailed_export_menu.removeAction(action)
-            for position, scope in enumerate((bool(filtered), not bool(filtered))):
-                if position:
-                    self.export_menu.addAction(self._export_separators[0])
-                for extension in ("csv", "json"):
-                    self.export_menu.addAction(self._export_actions[scope, extension])
-                self.detailed_export_menu.addAction(self._detailed_actions[scope])
-            self.export_menu.addAction(self._export_separators[1])
-            self.export_menu.addMenu(self.detailed_export_menu)
-            self.export_menu.addAction(self._export_separators[2])
-            self.export_menu.addAction(self._export_map_action)
-            self.export_menu.addAction(self._export_diagram_action)
-            self.export_menu.addAction(self._export_separators[3])
-            self.export_menu.addAction(self._export_scene_action)
-            self._export_menu_order = bool(filtered)
-        for scope in (filtered, not filtered):
-            label = "导出当前筛选" if scope else "导出全部"
-            if self._source_stale:
-                label += "（旧快照）"
-            count = n if scope else total
-            for extension in ("csv", "json"):
-                format_title = "CSV 简洁表格" if extension == "csv" else "JSON 完整数据"
-                self._export_actions[scope, extension].setText("{} · {}…（{} 条）".format(label, format_title, count))
-        for scope in (filtered, not filtered):
-            title = "当前筛选" if scope else "全部结果"
-            if self._source_stale:
-                title += "（旧快照）"
-            self._detailed_actions[scope].setText("{}…（{} 条）".format(title, n if scope else total))
-        self._export_map_action.setEnabled(bool(self.visible_indices))
-        self._export_diagram_action.setEnabled(bool(self.visible_indices))
-        self._export_scene_action.setEnabled(not self._source_stale)
 
     def _search_changed(self, _text):
         if self.result is not None:
@@ -1362,14 +1290,28 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.filter_summary.set_theme(theme)
         if self.result:
             self.source_caption.show_result(self.result, theme)
+            self._render_warnings(self.result)
         if self.review_dialog is not None:
             self.review_detail.set_theme(theme)
         for i in range(self.contacts.rowCount()):
             cell = self.contacts.item(i, 1)
             if cell is not None and cell.data(QtCore.Qt.UserRole):
-                cell.setForeground(QtGui.QColor(theme.category(cell.data(QtCore.Qt.UserRole))))
+                resolved = theme.category(cell.data(QtCore.Qt.UserRole))
+                cell.setForeground(QtGui.QColor(resolved))
+                cell.setIcon(_color_dot(resolved))
         self.apply_dock_theme()
-        self.save.setIcon(line_icon("export", theme.values["button_ink"]))
+        self.project_button.setIcon(line_icon("project", theme.values["muted"], 15))
+        self.settings_button.setIcon(line_icon("settings", theme.values["muted"], 15))
+        self.more.setIcon(line_icon("more", theme.values["muted"], 16))
+        self.filter_button.setIcon(line_icon("filter", theme.values["muted"], 13))
+        self.compare_tool_button.setIcon(line_icon("compare", theme.values["text"], 13))
+        self.ensemble_tool_button.setIcon(line_icon("ensemble", theme.values["text"], 13))
+        self.area_tool_button.setIcon(line_icon("area", theme.values["text"], 13))
+        warn_ink = theme.values["warn"] if self.status_button.property("hasWarnings") else theme.values["muted"]
+        self.status_button.setIcon(line_icon("warning", warn_ink, 13))
+        self.save.setIcon(line_icon("export", theme.values["button_ink"], 15))
+        self._compact_footer = None
+        self._sync_footer_density()
         self._update_locate_buttons()
 
     def apply_dock_theme(self):
@@ -1381,12 +1323,16 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
                 bar.setPalette(self.theme.palette(bar.palette()))
                 bar.setAutoFillBackground(True)
                 bar.setStyleSheet(DOCK_STYLE.substitute(self.theme.values))
+                if hasattr(bar, "_sync_icons"):
+                    bar._sync_icons()
 
     def eventFilter(self, watched, event):
         if (hasattr(self, "panel_content")
+                and not getattr(self, "_sizing_evidence", False)
                 and watched in (self.panel_content, self.panel_scroll.viewport())
                 and event.type() in (QtCore.QEvent.Resize, QtCore.QEvent.LayoutRequest)):
-            self.reflow.start(0)
+            if not self.reflow.isActive():
+                self.reflow.start(0)
         if isinstance(watched, QtWidgets.QDockWidget) and event.type() == QtCore.QEvent.Close:
             if self._busy:
                 self.cancel_analysis()
@@ -1395,127 +1341,14 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         return super().eventFilter(watched, event)
 
     def sizeHint(self):
-        return QtCore.QSize(400, 780)
-
-    def _build_settings(self, advanced):
-        self.settings_dialog = QtWidgets.QDialog(self)
-        self.settings_dialog.setObjectName("iiSettings")
-        self.settings_dialog.setWindowTitle("分析设置")
-        settings_layout = QtWidgets.QVBoxLayout(self.settings_dialog)
-        thresholds = QtWidgets.QTabWidget()
-        self.thresholds = {}
-        tab_settings = {
-            "基本": (("hbond_distance", "氢键 D···A 上限"), ("hbond_angle", "D–H···A 角下限"),
-                    ("hydrophobic_distance", "疏水原子间距上限"), ("salt_distance", "电荷中心距上限")),
-            "芳香环": (("ring_distance", "环中心距上限"), ("ring_angle", "平行 / T 形角度容差"),
-                     ("ring_offset", "环面投影偏移上限"), ("cation_pi_distance", "阳离子–π 中心距上限"),
-                     ("cation_pi_offset", "阳离子投影偏移上限")),
-            "水桥": (("water_distance", "端点–水氧距离上限"), ("water_min_angle", "A–Ow–B 角下限"),
-                    ("water_max_angle", "A–Ow–B 角上限")),
-        }
-        grids = {}
-        for title, fields in tab_settings.items():
-            page = QtWidgets.QWidget()
-            grid = QtWidgets.QGridLayout(page)
-            grids[title] = grid
-            thresholds.addTab(page, title)
-            for i, (key, label) in enumerate(fields):
-                spin = QtWidgets.QDoubleSpinBox()
-                angle = key.endswith("angle")
-                maximum = 45 if key == "ring_angle" else (180 if angle else 20)
-                spin.setRange(2.4 if key == "water_distance" else 0.1, maximum)
-                spin.setDecimals(1 if angle else 2)
-                spin.setSingleStep(1.0 if angle else 0.1)
-                spin.setSuffix("°" if angle else " Å")
-                spin.setValue(DEFAULTS[key])
-                spin.valueChanged.connect(self._update_dirty)
-                self.thresholds[key] = spin
-                row, col = divmod(i, 2)
-                grid.addWidget(QtWidgets.QLabel(label), row, 2 * col)
-                grid.addWidget(spin, row, 2 * col + 1)
-        self.occupancy_policy = QtWidgets.QComboBox()
-        self.occupancy_policy.addItem("自动（Auto，默认）", "auto")
-        self.occupancy_policy.addItem("严格（Strict）", "strict")
-        self.occupancy_policy.currentIndexChanged.connect(self._update_dirty)
-        occupancy_label = QtWidgets.QLabel("零占有率处理")
-        occupancy_label.setBuddy(self.occupancy_policy)
-        occupancy_help = (
-            "自动：仅当整个对象或整条蛋白链的占有率全为零时，将零视为未提供，保留这些原子。"
-            "只要同一条蛋白链中有正占有率原子，链内零占有率原子仍会被排除。\n"
-            "严格：始终排除占有率为零的原子。"
-        )
-        self.occupancy_policy.setToolTip(occupancy_help)
-        occupancy_label.setToolTip(occupancy_help)
-        grids["基本"].addWidget(occupancy_label, 2, 0)
-        grids["基本"].addWidget(self.occupancy_policy, 2, 1)
-        self.water_selection = QtWidgets.QLineEdit()
-        self.water_selection.setPlaceholderText("留空时使用目标对象内的水")
-        self.water_selection.textChanged.connect(self._update_dirty)
-        self.water_selection.setToolTip("可输入独立溶剂对象、命名选区或 PyMOL 表达式。程序会识别选区内的水分子。")
-        grids["水桥"].addWidget(QtWidgets.QLabel("水选区（可选）"), 2, 0)
-        grids["水桥"].addWidget(self.water_selection, 2, 1, 1, 3)
-        display = QtWidgets.QWidget()
-        form = QtWidgets.QFormLayout(display)
-        self.line_width = QtWidgets.QDoubleSpinBox()
-        self.line_width.setRange(bridge.MIN_LINE_RADIUS, bridge.MAX_LINE_RADIUS)
-        self.line_width.setDecimals(2)
-        self.line_width.setSingleStep(0.01)
-        self.line_width.setSuffix(" Å")
-        self.line_width.setValue(bridge.DEFAULT_LINE_RADIUS)
-        self.line_width.setKeyboardTracking(False)
-        self.line_width.setAccessibleName("相互作用指示线半径")
-        self.line_width.valueChanged.connect(self._line_width_changed)
-        form.addRow("接触线半径", self.line_width)
-        self.label_mode = QtWidgets.QComboBox()
-        self.label_mode.setAccessibleName("总览残基标签")
-        for title, value in (("自动", "auto"), ("全部", "all"), ("仅选中", "focus")):
-            self.label_mode.addItem(title, value)
-        self.label_mode.setToolTip("自动模式在密集界面中显示少量分散的名称。点选接触可查看两端名称。")
-        form.addRow("总览残基标签", self.label_mode)
-        self.label_mode.currentIndexChanged.connect(self._label_mode_changed)
-        self.focus_mode = QtWidgets.QComboBox()
-        self.focus_mode.setAccessibleName("接触局部展示")
-        self.focus_mode.addItem("接触两端 · 淡化主体", "local")
-        self.focus_mode.addItem("接触两端 · 保持主体", "contact")
-        self.focus_mode.setToolTip("仅显示当前相互作用两端完整残基的 sticks；蛋白–配体接触保留完整配体。淡化模式暂时提高主体透明度，返回总览时恢复。")
-        form.addRow("局部展示", self.focus_mode)
-        self.focus_radius = QtWidgets.QDoubleSpinBox()
-        self.focus_radius.setRange(3.0, 10.0)
-        self.focus_radius.setDecimals(1)
-        self.focus_radius.setSingleStep(0.5)
-        self.focus_radius.setSuffix(" Å")
-        self.focus_radius.setValue(5.0)
-        self.focus_radius.setKeyboardTracking(False)
-        self.focus_radius.setAccessibleName("局部环境半径")
-        self.focus_radius.setToolTip("以当前接触的完整两端残基为中心，显示该范围内的邻近残基。")
-        # Retain the internal option for command/API compatibility. It no
-        # longer changes the endpoint-only scene, so do not expose a dead row.
-        self.focus_radius.setParent(display)
-        self.focus_radius.hide()
-        self.atom_label_mode = QtWidgets.QComboBox()
-        self.atom_label_mode.setAccessibleName("关键原子标签")
-        self.atom_label_mode.addItem("显示关键原子", True)
-        self.atom_label_mode.addItem("隐藏原子名", False)
-        self.atom_label_mode.setToolTip("原子名称贴近对应原子显示，与简洁 CSV 对应；密集时优先保留当前接触的标注。")
-        form.addRow("关键原子标签", self.atom_label_mode)
-        self.lock_camera = QtWidgets.QCheckBox("定位时保持当前取景")
-        self.lock_camera.setToolTip("保留当前朝向、位置与缩放，只更新高亮和标注。")
-        form.addRow("相机", self.lock_camera)
-        focus_help = QtWidgets.QLabel("详情仅显示当前接触两端的完整残基，不显示周围灰色 sticks。原子名贴近原子，距离标在接触线上；N、O、S 等保留元素色。")
-        focus_help.setObjectName("iiMuted")
-        focus_help.setWordWrap(True)
-        form.addRow(focus_help)
-        for signal in (self.focus_mode.currentIndexChanged, self.focus_radius.valueChanged,
-                       self.lock_camera.toggled, self.atom_label_mode.currentIndexChanged):
-            signal.connect(self._focus_display_changed)
-        thresholds.addTab(display, "显示")
-        settings_layout.addWidget(thresholds)
-        done = QtWidgets.QPushButton("完成")
-        done.setObjectName("iiRun")
-        done.clicked.connect(self.settings_dialog.accept)
-        settings_layout.addWidget(done, 0, QtCore.Qt.AlignRight)
-        advanced.triggered.connect(self.settings_dialog.open)
-
+        # Preserve the user's dragged dock width instead of snapping back to 400 on reflow.
+        if self.isVisible() and self.width() >= 320:
+            width = self.width()
+        else:
+            dock = self.parentWidget()
+            keeper = getattr(dock, "_width_keeper", None)
+            width = keeper.preferred_width if keeper is not None and keeper.preferred_width >= 320 else 400
+        return QtCore.QSize(width, 780)
 
     def schedule_validation(self, *_):
         self.run_button.setEnabled(False)
@@ -1565,6 +1398,9 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             missing = "受体 A 和配体／第二蛋白 B" if not a and not b else "受体 A" if not a else "配体／第二蛋白 B"
             self.preview.setText("请选择" + missing + "。")
             self.target_selection_hint.setText("待选择：" + missing + "。同链分析：A 选蛋白链，B 选已标记的残基／区域。")
+            if not is_default_language():
+                retranslate_widget_tree(self.target_editor)
+                retranslate_widget_tree(self.empty_state)
             return False
         try:
             state = cmd.get_state()
@@ -1575,6 +1411,9 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         except Exception as error:
             self.preview.setText("选区表达式无效 · " + str(error))
             self.target_selection_hint.setText("请检查 A、B 的选区表达式；识别到的目标可直接从下拉框选择。")
+            if not is_default_language():
+                retranslate_widget_tree(self.target_editor)
+                retranslate_widget_tree(self.empty_state)
             return False
         text = "构象 {}   ·   A {} 原子   ·   B {} 原子".format(state, na, nb)
         if overlap:
@@ -1597,6 +1436,9 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             self.empty_heading.setText("目标已就绪")
             self.empty_caption.setText("点击上方“分析”，查看当前构象的残基接触与几何证据。")
         self._update_dirty()
+        if not is_default_language():
+            retranslate_widget_tree(self.target_editor)
+            retranslate_widget_tree(self.empty_state)
         return ok
 
     def analyze(self):
@@ -1634,6 +1476,8 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.clear_workspaces_action.setEnabled(bool(self._workspaces) and not busy)
         self.target_editor.setEnabled(not busy)
         self.advanced.setEnabled(not busy)
+        if hasattr(self, "settings_button"):
+            self.settings_button.setEnabled(not busy)
         self.change_targets.setEnabled(not busy)
         self._sync_extended_actions()
         self.clean.setEnabled(self.result is not None and not busy)
@@ -1664,6 +1508,8 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         except RuntimeError:
             pass
         self._detach_focus_render()
+        self._pocket_stage.disable()
+        self._white_stage.disable()
         self._close_extended_tools()
         if self.diagram_export_dialog is not None:
             try:
@@ -1855,10 +1701,23 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             checkbox.blockSignals(True)
             checkbox.setChecked(True)
             checkbox.blockSignals(False)
-        self.warnings.setPlainText("\n\n".join(result["warnings"]) or "当前分析没有结构提示。")
-        self.status_button.setText("结构提示 · {}".format(len(result["warnings"])))
-        self.warning_action.setText("结构提示…（{}）".format(len(result["warnings"])))
-        self.tabs.setTabText(2, "提示 ({})".format(len(result["warnings"])))
+        self._render_warnings(result)
+        clashes = result.get("clashes") or ()
+        self._populate_clashes(clashes)
+        self._populate_covalent(result.get("covalent_bonds") or ())
+        warn_count = len(result["warnings"])
+        self.status_button.setText(str(warn_count))
+        self.status_button.setToolTip(
+            "查看结构提示（{} 条{}）".format(warn_count, " · 含 {} 对空间冲突".format(len(clashes)) if clashes else "")
+            if warn_count else "当前分析没有结构提示")
+        self.status_button.setProperty("hasWarnings", bool(warn_count))
+        self.status_button.style().unpolish(self.status_button)
+        self.status_button.style().polish(self.status_button)
+        if self.theme is not None:
+            warn_ink = self.theme.values["warn"] if warn_count else self.theme.values["muted"]
+            self.status_button.setIcon(line_icon("warning", warn_ink, 13))
+        self.warning_action.setText("结构提示…（{}）".format(warn_count))
+        self.tabs.setTabText(2, "提示 ({})".format(warn_count))
         self.tabs.blockSignals(True)
         self.tabs.setCurrentWidget(self.summary)
         self.tabs.blockSignals(False)
@@ -1867,6 +1726,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.refresh_results()
         self.save.setEnabled(True)
         self.clean.setEnabled(True)
+        self._sync_extended_actions()
 
     def refresh_results(self):
         if self._refreshing_results:
@@ -1904,7 +1764,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             pair = _short_residue(a) + " ↔ " + _short_residue(b)
             measurement, rule = _readings(row)
             tooltip = "{}\n{} ↔ {}\n{} Å  ·  {}".format(title, a, b, measurement, rule)
-            contacts.append(((pair, title, "{:.2f}".format(row["distance"])), tooltip, color))
+            contacts.append(((pair, title, "{:.2f}".format(row["distance"])), tooltip, color, i))
         _fill(self.contacts, contacts, self.theme)
         filtered = bool(query or self.selection_scope or self._evidence_filter
                         or any(not btn.isChecked() for btn in self.filters.values()))
@@ -1939,9 +1799,11 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             ids, index, parent = self.summary.current_target()
             self._set_evidence(ids, retained if parent else index, parent)
         elif retained is not None and self.tabs.currentWidget() is self.contacts:
-            self.contacts.blockSignals(True)
-            self.contacts.setCurrentCell(self.visible_indices.index(retained), 0)
-            self.contacts.blockSignals(False)
+            row = self._contact_source_row(retained)
+            if row >= 0:
+                self.contacts.blockSignals(True)
+                self.contacts.setCurrentCell(row, 0)
+                self.contacts.blockSignals(False)
             self._set_evidence([retained], retained)
         elif retained is not None and self.tabs.currentWidget() is self.interaction_map:
             self.interaction_map.select_source(retained, as_pair=self._pair_selected)
@@ -1956,6 +1818,8 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             self._set_evidence([])
         if self.active_indices:
             self.reflow.start(0)
+        if not is_default_language():
+            retranslate_widget_tree(self)
 
     def _matches_evidence(self, row):
         return self._evidence_filter in (None, (row["type"], row["status"]))
@@ -2017,6 +1881,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             close = QtWidgets.QPushButton("关闭")
             close.clicked.connect(self.scope_dialog.close)
             layout.addWidget(close, 0, QtCore.Qt.AlignRight)
+            install_live_i18n(self.scope_dialog)
         label = KINDS[kind][0]
         title = label + " · " + self.scope_buttons[kind].text()
         self.scope_dialog.setWindowTitle(title)
@@ -2024,50 +1889,11 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         if scope.get("status") != "unavailable":
             detail.append("符合判据 {} 条，候选 {} 条。".format(scope["matched"], scope["candidate"]))
         self.scope_text.setPlainText("\n\n".join(detail + reasons))
+        if not is_default_language():
+            retranslate_widget_tree(self.scope_dialog)
         self.scope_dialog.show()
         self.scope_dialog.raise_()
         self.scope_dialog.activateWindow()
-
-    def _label_mode_changed(self, _index):
-        if self.result is not None:
-            try:
-                bridge.set_label_mode(self.result, self.label_mode.currentData())
-            except Exception as error:
-                self._notice("无法调整残基标签 · " + str(error))
-
-    def _focus_display_changed(self, *_):
-        self.focus_radius.setEnabled(self.focus_mode.currentData() == "local")
-        if self.result is not None and not self._source_stale:
-            try:
-                notice = bridge.configure_focus(self.result, mode=self.focus_mode.currentData(),
-                                                radius=self.focus_radius.value(),
-                                                lock_camera=self.lock_camera.isChecked(),
-                                                atom_labels=self.atom_label_mode.currentData())
-                if notice:
-                    self._notice(notice)
-            except Exception as error:
-                options = bridge.focus_options(self.result)
-                for control, value in ((self.focus_mode, options["mode"]),
-                                       (self.focus_radius, options["radius"]),
-                                       (self.lock_camera, options["lock_camera"]),
-                                       (self.atom_label_mode, options["atom_labels"])):
-                    blocked = control.blockSignals(True)
-                    if control in (self.focus_mode, self.atom_label_mode):
-                        control.setCurrentIndex(control.findData(value))
-                    elif control is self.focus_radius:
-                        control.setValue(value)
-                    else:
-                        control.setChecked(value)
-                    control.blockSignals(blocked)
-                self.focus_radius.setEnabled(options["mode"] == "local")
-                self._notice("无法调整局部展示 · " + str(error))
-
-    def _line_width_changed(self, radius):
-        if self.result is not None:
-            try:
-                bridge.set_line_width(self.result, radius)
-            except Exception as error:
-                self._notice("无法调整指示线 · " + str(error))
 
     def filter(self, kind, visible):
         if self.result is None:
@@ -2139,7 +1965,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         try:
             bridge.set_visible(self.result, kind, visible)
         except Exception as error:
-            QtWidgets.QMessageBox.warning(self, "三维标注", str(error))
+            QtWidgets.QMessageBox.warning(self, tr("三维标注"), tr(str(error)))
 
     def _set_evidence(self, indices, current=None, parent=False):
         self._pair_selected = bool(parent and indices)
@@ -2176,6 +2002,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.collapse_evidence.setToolTip("展开完整几何证据" if self._evidence_collapsed else "返回紧凑证据摘要")
         self.collapse_evidence.setAccessibleName(self.collapse_evidence.toolTip())
         self.copy_button.setVisible(opened)
+        self.copy_citation_button.setVisible(opened)
         self.summary_detail.setVisible(opened and self._evidence_collapsed)
         self.detail.setVisible(opened and not self._evidence_collapsed)
         self.evidence_hint.hide()
@@ -2185,180 +2012,89 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         if opened:
             self.reflow.start(0)
         self._update_locate_buttons()
+        if not is_default_language():
+            retranslate_widget_tree(self.evidence_zone)
 
-    def _current_key(self):
-        if self.current_index is None:
+    def _contact_row_source(self, row):
+        if row < 0 or row >= self.contacts.rowCount():
             return None
-        if self._pair_selected:
-            row = self.result["interactions"][self.current_index]
-            return ("pair", row["a_residue"], row["b_residue"])
-        if len(self.active_indices) > 1:
-            return ("contacts", tuple(sorted(self.active_indices)))
-        return ("contact", self.current_index)
+        cell = self.contacts.item(row, 0)
+        if cell is not None:
+            stored = cell.data(QtCore.Qt.UserRole + 1)
+            if stored is not None:
+                return int(stored)
+        return self.visible_indices[row] if 0 <= row < len(self.visible_indices) else None
 
-    def _sync_focus_selection(self):
-        if self._overview is None:
+    def _contact_source_row(self, source_index):
+        for r in range(self.contacts.rowCount()):
+            cell = self.contacts.item(r, 0)
+            if cell is not None and cell.data(QtCore.Qt.UserRole + 1) == source_index:
+                return r
+        return self.visible_indices.index(source_index) if source_index in self.visible_indices else -1
+
+    def _show_contacts_context_menu(self, pos):
+        if self.result is None:
             return
-        if not self.active_indices:
-            self._return_to_overview()
+        index = self.contacts.indexAt(pos)
+        if not index.isValid():
             return
-        members = tuple(sorted(self.active_indices))
-        if members != self._focused_indices:
-            self._locate(toggle=False, move_camera=False)
-        else:
-            self._focused_key = self._current_key()
-            self._focused_index = self.current_index
-            self._update_locate_buttons()
-
-    def _update_locate_buttons(self):
-        can_return = self._overview is not None and self._focused_key == self._current_key()
-        self.locate.setText("返回" if can_return else "定位")
-        self.locate.setAccessibleName("返回总览" if can_return else "三维定位")
-        self.locate.setToolTip("恢复定位前的三维视角" if can_return else "在三维视窗中定位当前接触")
-        if self._source_stale:
-            self.locate.setToolTip("结构已变化，旧快照无法用于三维定位。请重新分析。")
-        self.locate.setIcon(line_icon("return", self.theme.values["text"]) if can_return else QtGui.QIcon())
-        self.locate.setEnabled(not self._source_stale and not self._busy)
-        if self.review_dialog is not None:
-            self.review_locate.setText("返回原视图" if can_return else "在三维中定位")
-            self.review_locate.setEnabled(bool(self.active_indices) and not self._source_stale and not self._busy)
-
-    def _return_to_overview(self):
-        if self._overview is None:
+        source_index = self._contact_row_source(index.row())
+        if source_index is None:
             return
-        view, state = self._overview
-        try:
-            if cmd.get_state() != state:
-                cmd.set("state", state)
-            cmd.set_view(view, animate=0)
-        except Exception as error:
-            self._notice("恢复原视图时遇到问题 · " + str(error))
-        try:
-            bridge.clear_focus(self.result)
-        except Exception as error:
-            self._notice("清理定位标注时遇到问题 · " + str(error))
-        finally:
-            self._overview = self._focused_key = self._focused_index = None
-            self._focused_indices = ()
-            self._detach_focus_render()
-            self.display_timer.setInterval(450)
-            self._update_locate_buttons()
-            self._remember_workspace_action()
+        self.contacts.blockSignals(True)
+        self.contacts.setCurrentCell(index.row(), 0)
+        self.contacts.blockSignals(False)
+        self._set_evidence([source_index], source_index)
+        self._popup_contact_actions(self.contacts.viewport().mapToGlobal(pos), [source_index], source_index, False)
 
-    def locate_current(self):
-        self._locate(toggle=True)
-
-    def _locate(self, toggle, *, move_camera=True):
-        if not self.active_indices or self.result is None or self._busy:
+    def _show_tree_context_menu(self, pos):
+        if self.result is None:
             return
-        if not self._check_structure(force=True):
+        item = self.summary.itemAt(pos)
+        if item is None:
             return
-        try:
-            key = self._current_key()
-            if toggle and self._focused_key == key:
-                self._return_to_overview()
-                return
-            origin = self._overview or (cmd.get_view(), cmd.get_state())
-            bridge.configure_focus(self.result, mode=self.focus_mode.currentData(),
-                                   radius=self.focus_radius.value(),
-                                   lock_camera=self.lock_camera.isChecked(),
-                                   atom_labels=self.atom_label_mode.currentData(), refresh=False)
-            notice = bridge.focus(self.result, self.current_index, indices=self.active_indices,
-                                  move_camera=move_camera)
-            self._overview = origin
-            self._focused_key = key
-            self._focused_index = self.current_index
-            self._focused_indices = tuple(sorted(self.active_indices))
-            self._attach_focus_render()
-            self.display_timer.setInterval(150)
-            self._update_locate_buttons()
-            if notice:
-                self._notice(notice)
-            self._remember_workspace_action()
-        except Exception as error:
-            self._notice("三维定位提示 · " + str(error))
-
-    def _choose_evidence(self, index):
-        self._set_evidence([index], index)
-        if self.tabs.currentWidget() is self.summary:
-            self.summary.select_source(index, as_pair=False)
-        if self.tabs.currentWidget() is self.interaction_map:
-            self.interaction_map.select_source(index, as_pair=False)
-        if self.tabs.currentWidget() is self.ligand_diagram:
-            self.ligand_diagram.select_source(index, as_pair=False)
-        self._locate(toggle=False)
-
-    def _fill_review_list(self):
-        self.review_list.blockSignals(True)
-        try:
-            self.review_list.clear()
-            for i in self.visible_indices:
-                row = self.result["interactions"][i]
-                kind = KINDS[row["type"]][0]
-                text = "{} ↔ {}\n{}{}   {:.2f} Å".format(
-                    _short_residue(row["a_residue"]), _short_residue(row["b_residue"]),
-                    "候选" if row["status"] == "candidate" else "", kind, row["distance"])
-                item = QtWidgets.QListWidgetItem(text)
-                icon = QtGui.QPixmap(7, 7)
-                icon.fill(QtGui.QColor(self.theme.values["muted"]))
-                item.setIcon(QtGui.QIcon(icon))
-                item.setToolTip(row["a_residue"] + " ↔ " + row["b_residue"])
-                self.review_list.addItem(item)
-        finally:
-            self.review_list.blockSignals(False)
-
-    def _review_changed(self, position, toggle=False):
-        if not 0 <= position < len(self.visible_indices):
+        self.summary.setCurrentItem(item)
+        indices, source, parent = self.summary.current_target()
+        if not indices:
             return
-        index = self.visible_indices[position]
-        if self.tabs.currentWidget() is self.contacts:
-            self.contacts.blockSignals(True)
-            self.contacts.setCurrentCell(position, 0)
-            self.contacts.blockSignals(False)
-        else:
-            self.tabs.blockSignals(True)
-            self.tabs.setCurrentWidget(self.summary)
-            self.tabs.blockSignals(False)
-            self.summary.select_source(index)
-        self._set_evidence([index], index)
-        self._locate(toggle)
+        current = indices[0] if source is None else source
+        self._set_evidence(indices, current, parent)
+        self._popup_contact_actions(self.summary.viewport().mapToGlobal(pos), indices, current, parent)
 
-    def open_review(self):
-        if not self.active_indices:
+    def _popup_contact_actions(self, global_pos, indices, current, parent):
+        row = self.result["interactions"][current]
+        a_short = _short_residue(row["a_residue"])
+        b_short = _short_residue(row["b_residue"])
+        menu = QtWidgets.QMenu(self)
+        act_locate = menu.addAction("三维定位 / 切换聚焦")
+        act_cite = menu.addAction("复制单行论文引用（Ctrl+Shift+C）")
+        act_copy = menu.addAction("复制完整几何证据")
+        menu.addSeparator()
+        act_filter_a = menu.addAction("仅筛选受体残基：" + a_short)
+        act_filter_b = menu.addAction("仅筛选配体残基：" + b_short)
+        act_clear_search = menu.addAction("清除残基搜索") if self.residue_search.text().strip() else None
+        chosen = menu.exec_(global_pos) if hasattr(menu, "exec_") else menu.exec(global_pos)
+        if chosen is None:
             return
-        if self.review_dialog is None:
-            self.review_dialog = QtWidgets.QDialog(self)
-            self.review_dialog.setObjectName("iiReview")
-            self.review_dialog.setWindowTitle("相互作用 · 证据审阅")
-            self.review_dialog.resize(830, 590)
-            layout = QtWidgets.QVBoxLayout(self.review_dialog)
-            self.review_list = QtWidgets.QListWidget()
-            self.review_list.setObjectName("iiReviewList")
-            self.review_list.setAccessibleName("已筛选接触")
-            self.review_detail = EvidencePanel(self.review_dialog)
-            self.review_detail.set_theme(self.theme)
-            self.review_detail.row_changed.connect(self._choose_evidence)
-            self._navigation.append(_RowNavigation(self.review_list, self._review_changed))
-            split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
-            split.setChildrenCollapsible(False)
-            split.addWidget(self.review_list)
-            split.addWidget(self.review_detail)
-            split.setSizes([235, 530])
-            layout.addWidget(split)
-            self.review_locate = QtWidgets.QPushButton("在三维中定位")
-            self.review_locate.setObjectName("iiRun")
-            self.review_locate.clicked.connect(self.locate_current)
-            layout.addWidget(self.review_locate, 0, QtCore.Qt.AlignRight)
-            self._fill_review_list()
-        self._set_evidence(self.active_indices, self.current_index, self._pair_selected)
-        self.review_dialog.show()
-        self.review_dialog.raise_()
-        self.review_dialog.activateWindow()
+        if chosen is act_locate:
+            self._locate(toggle=False)
+        elif chosen is act_cite:
+            self.copy_current_citation()
+        elif chosen is act_copy:
+            self.copy_current_evidence()
+        elif chosen is act_filter_a:
+            self.residue_search.setText(a_short)
+        elif chosen is act_filter_b:
+            self.residue_search.setText(b_short)
+        elif act_clear_search is not None and chosen is act_clear_search:
+            self.residue_search.clear()
 
     def _select_contact(self, row, toggle):
-        if self.tabs.currentWidget() is self.contacts and 0 <= row < len(self.visible_indices):
-            self._set_evidence([self.visible_indices[row]])
-            self._locate(toggle)
+        if self.tabs.currentWidget() is self.contacts:
+            source_index = self._contact_row_source(row)
+            if source_index is not None:
+                self._set_evidence([source_index], source_index)
+                self._locate(toggle)
 
     def contact_clicked(self, row, _col):
         self._select_contact(row, True)
@@ -2413,16 +2149,20 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
                                           self.interaction_map: "map", self.ligand_diagram: "ligand",
                                           self.warnings: "warnings"}[page])
         if page is self.contacts and current in self.visible_indices:
-            self.contacts.blockSignals(True)
-            self.contacts.setCurrentCell(self.visible_indices.index(current), 0)
-            self.contacts.blockSignals(False)
+            row = self._contact_source_row(current)
+            if row >= 0:
+                self.contacts.blockSignals(True)
+                self.contacts.setCurrentCell(row, 0)
+                self.contacts.blockSignals(False)
         if page is self.summary:
             if current in self.visible_indices:
                 self.summary.select_source(current, as_pair=self._pair_selected)
             indices, source, parent = self.summary.current_target()
             self._set_evidence(indices, current if parent else source, parent)
-        elif page is self.contacts and 0 <= self.contacts.currentRow() < len(self.visible_indices):
-            self._set_evidence([self.visible_indices[self.contacts.currentRow()]])
+        elif page is self.contacts:
+            source_index = self._contact_row_source(self.contacts.currentRow())
+            if source_index is not None:
+                self._set_evidence([source_index], source_index)
         elif page in (self.interaction_map, self.ligand_diagram):
             diagram = page
             if page is self.ligand_diagram:
@@ -2436,9 +2176,220 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
                 self._set_evidence(ids, source, parent)
         else:
             self._set_evidence([])
+        self._sync_clash_visibility()
         self._sync_focus_selection()
         if self.result is not None:
             self.refresh_results()
+
+    def _populate_covalent(self, bonds):
+        self._covalent_index = 0
+        if not bonds:
+            self.covalent_banner.hide()
+            return
+        first = bonds[0]
+        label = "{}：{}({}) — {}({}) · {:.2f} Å".format(
+            first.get("kind", "共价键"),
+            _short_residue(first["a_residue"]), first["a_atom"],
+            _short_residue(first["b_residue"]), first["b_atom"],
+            first["distance"],
+        )
+        if len(bonds) > 1:
+            label += "（共 {} 条 · 点击依次定位）".format(len(bonds))
+        else:
+            label += " · 点击三维定位"
+        self.covalent_banner.setText(label)
+        self.covalent_banner.setToolTip(
+            "检测到跨选区直接共价连接（不计入非共价接触统计）：\n"
+            + "\n".join(
+                "{}：{}({}) — {}({}) · {:.2f} Å".format(
+                    b.get("kind", "共价键"), b["a_residue"], b["a_atom"],
+                    b["b_residue"], b["b_atom"], b["distance"])
+                for b in bonds[:10]
+            )
+        )
+        self.covalent_banner.show()
+
+    def _focus_next_covalent(self):
+        if self.result is None or self._source_stale:
+            return
+        bonds = self.result.get("covalent_bonds") or ()
+        if not bonds:
+            return
+        bond = bonds[self._covalent_index % len(bonds)]
+        self._covalent_index = (self._covalent_index + 1) % len(bonds)
+        try:
+            if bridge.focus_covalent_bond(self.result, bond, lock_camera=self.lock_camera.isChecked()):
+                self._notice("已定位{}：{}({}) — {}({}) · {:.2f} Å".format(
+                    bond.get("kind", "共价键"),
+                    _short_residue(bond["a_residue"]), bond["a_atom"],
+                    _short_residue(bond["b_residue"]), bond["b_atom"], bond["distance"]))
+        except Exception as error:
+            self._notice("无法定位共价键 · " + str(error))
+
+    def _populate_clashes(self, clashes):
+        self.clash_table.setRowCount(len(clashes))
+        for i, item in enumerate(clashes):
+            a_lbl = "{} ({})".format(_short_residue(item["a_residue"]), item["a_atom"])
+            b_lbl = "{} ({})".format(_short_residue(item["b_residue"]), item["b_atom"])
+            d_lbl = "{:.2f}".format(item["distance"])
+            for j, text in enumerate((a_lbl, b_lbl, d_lbl)):
+                cell = QtWidgets.QTableWidgetItem(text)
+                if j == 2:
+                    cell.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+                cell.setToolTip("{} ({}) ↔ {} ({}) · {:.3f} Å\n点击在 PyMOL 中三维定位该异常近距对".format(
+                    item["a_residue"], item["a_atom"], item["b_residue"], item["b_atom"], item["distance"]))
+                self.clash_table.setItem(i, j, cell)
+        self.clash_title.setText("空间冲突 / 异常近距（{} 对 < 1.5 Å · 点击在三维中定位）".format(len(clashes)))
+        row_h = self.clash_table.verticalHeader().defaultSectionSize()
+        hdr_h = max(26, self.clash_table.horizontalHeader().sizeHint().height() + 4)
+        self.clash_table.setFixedHeight(min(136, max(54, hdr_h + max(1, len(clashes)) * row_h + 6)))
+        self._sync_clash_visibility()
+
+    def _render_warnings(self, result):
+        v = self.theme.values if self.theme is not None else {
+            "text": "#e6e8ec", "muted": "#9aa4b2", "base": "#2b2e33", "surface": "#32363c",
+            "divider": "#444850", "warn": "#f3c16e", "ok": "#5eead4", "accent": "#5eb8ff",
+        }
+        items = list(result.get("warnings") or ())
+        clashes = list(result.get("clashes") or ())
+        cov = list(result.get("covalent_bonds") or ())
+        blocks = []
+        summary_bits = ["提示 {} 条".format(len(items))]
+        if clashes:
+            summary_bits.append("空间冲突 {} 对".format(len(clashes)))
+        if cov:
+            summary_bits.append("共价/二硫键 {} 条".format(len(cov)))
+        blocks.append(
+            '<div style="margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid {divider};">'
+            '<div style="font-size:13px; font-weight:600; color:{text};">结构诊断与分析适用性</div>'
+            '<div style="font-size:12px; color:{muted}; margin-top:2px;">{bits}</div>'
+            '</div>'.format(bits=escape(" · ".join(summary_bits)), **v)
+        )
+        if not items:
+            blocks.append(
+                '<div style="padding:10px 12px; background:{base}; border:1px solid {divider};'
+                ' border-left:3px solid {ok}; border-radius:6px; color:{text}; font-size:12.5px;">'
+                '✓ 当前体系结构完整，未发现需要人工复核的异常结构提示。</div>'.format(**v)
+            )
+        else:
+            warn_keys = ("氢", "冲突", "未检测", "排除", "缺", "异常", "警告", "占有率")
+            for idx, text in enumerate(items, 1):
+                is_warn = any(k in text for k in warn_keys)
+                stripe = v["warn"] if is_warn else v["accent"]
+                tag = "注意" if is_warn else "说明"
+                blocks.append(
+                    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:8px;'
+                    ' background:{base}; border:1px solid {divider}; border-radius:6px;">'
+                    '<tr>'
+                    '<td width="3" style="background:{stripe};"></td>'
+                    '<td style="padding:8px 10px;">'
+                    '<div style="font-size:11px; font-weight:600; color:{stripe}; margin-bottom:3px;">'
+                    '{num:02d} · {tag}</div>'
+                    '<div style="font-size:12.5px; line-height:1.5; color:{text};">{body}</div>'
+                    '</td></tr></table>'.format(
+                        num=idx, tag=tag, stripe=stripe, body=escape(text).replace("\n", "<br>"), **v
+                    )
+                )
+        self.warnings.setHtml("".join(blocks))
+
+    def _sync_clash_visibility(self):
+        clashes = (self.result or {}).get("clashes") or ()
+        show = bool(clashes and self.tabs.currentWidget() is self.warnings)
+        self.clash_panel.setVisible(show)
+
+    def _focus_clash_row(self, row, _col=0):
+        if self.result is None or self._source_stale:
+            return
+        clashes = self.result.get("clashes") or ()
+        if not (0 <= row < len(clashes)):
+            return
+        clash = clashes[row]
+        try:
+            if bridge.focus_clash(self.result, clash, lock_camera=self.lock_camera.isChecked()):
+                self._notice("已定位冲突对：{} ({}) ↔ {} ({}) · {:.2f} Å".format(
+                    _short_residue(clash["a_residue"]), clash["a_atom"],
+                    _short_residue(clash["b_residue"]), clash["b_atom"], clash["distance"]))
+        except Exception as error:
+            self._notice("无法定位冲突对 · " + str(error))
+
+    def _focus_search_box(self):
+        if self.residue_search.isEnabled():
+            self.residue_search.setFocus()
+            self.residue_search.selectAll()
+
+    def _escape_focus(self):
+        if self.result is not None and getattr(self, "_focused", False):
+            self._return_to_overview()
+
+    def copy_current_citation(self):
+        """Copy a concise publication-ready single-line description of the selected contact."""
+        if self.result is None or self.current_index is None:
+            return ""
+        rows = self.result.get("interactions") or ()
+        if not (0 <= self.current_index < len(rows)):
+            return ""
+        citation = format_contact_citation(self.result, rows[self.current_index])
+        QtWidgets.QApplication.clipboard().setText(citation)
+        self._notice("已复制接触描述：" + citation)
+        return citation
+
+    def _sync_stage_button(self):
+        active = self._pocket_stage.active or self._white_stage.active
+        self.stage_tool_button.setText("舞台 ●" if active else "舞台")
+
+    def _on_pocket_transparency_changed(self, percent):
+        self.pocket_transparency_value.setText("{}%".format(int(percent)))
+        self._pocket_stage.set_transparency(percent / 100.0)
+        if self._persistence_enabled():
+            self.save_user_preferences()
+
+    def toggle_pocket_surface(self, checked):
+        if checked:
+            if self.result is None:
+                self.pocket_surface_action.blockSignals(True)
+                self.pocket_surface_action.setChecked(False)
+                self.pocket_surface_action.blockSignals(False)
+                return
+            try:
+                guard = bridge.result_guard(self.result)
+                transparency = self.pocket_transparency_slider.value() / 100.0
+                name, count = self._pocket_stage.enable(self.result, guard=guard, transparency=transparency)
+                self._notice("已生成结合口袋表面（{} 个受体残基副本 {}，透明度 {}%）；关闭即自动清除。".format(
+                    count, name, int(round(transparency * 100))))
+            except Exception as error:
+                self.pocket_surface_action.blockSignals(True)
+                self.pocket_surface_action.setChecked(False)
+                self.pocket_surface_action.blockSignals(False)
+                self._notice("无法生成口袋表面 · " + str(error))
+        else:
+            self._pocket_stage.disable()
+            self._notice("已清除结合口袋表面副本。")
+        self._sync_stage_button()
+
+    def toggle_white_stage(self, checked):
+        try:
+            if checked:
+                self._white_stage.enable()
+                self._notice("已切换白底汇报舞台（无雾柔和光影）；再次点击即恢复原场景。")
+            else:
+                self._white_stage.disable()
+                self._notice("已恢复原始 PyMOL 背景与光影设置。")
+        except Exception as error:
+            self.white_stage_action.blockSignals(True)
+            self.white_stage_action.setChecked(self._white_stage.active)
+            self.white_stage_action.blockSignals(False)
+            self._notice("舞台切换失败 · " + str(error))
+        self._sync_stage_button()
+
+    def reset_stage_effects(self):
+        for act in (self.pocket_surface_action, self.white_stage_action):
+            act.blockSignals(True)
+            act.setChecked(False)
+            act.blockSignals(False)
+        self._pocket_stage.disable()
+        self._white_stage.disable()
+        self._sync_stage_button()
+        self._notice("已还原全部三维舞台效果。")
 
     def clear(self):
         if self._busy:
@@ -2451,7 +2402,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
             self._return_to_overview()
             bridge.clear_result(self.result)
         except Exception as error:
-            QtWidgets.QMessageBox.warning(self, "无法清除标注", str(error))
+            QtWidgets.QMessageBox.warning(self, tr("无法清除标注"), tr(str(error)))
             return
         for name, entry in list(self._workspaces.items()):
             if entry["result"] is self.result:
@@ -2480,7 +2431,14 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.selection_button.setEnabled(False)
         self.atom_details.setEnabled(False)
         self.status_button.setEnabled(False)
-        self.status_button.setText("结构提示")
+        self.status_button.setText("0")
+        self.status_button.setProperty("hasWarnings", False)
+        self.status_button.style().unpolish(self.status_button)
+        self.status_button.style().polish(self.status_button)
+        if self.theme is not None:
+            self.status_button.setIcon(line_icon("warning", self.theme.values["muted"], 13))
+        if hasattr(self, "context_meta_label"):
+            self.context_meta_label.setText("")
         self.warning_action.setEnabled(False)
         if self.atom_filter_dialog is not None:
             self.atom_filter_dialog.close()
@@ -2496,6 +2454,15 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self.interaction_map.set_rows(None, [])
         self.ligand_diagram.set_rows(None, [])
         self.warnings.clear()
+        self.clash_table.setRowCount(0)
+        self.clash_panel.hide()
+        self.covalent_banner.hide()
+        self._pocket_stage.disable()
+        if hasattr(self, "pocket_surface_action"):
+            self.pocket_surface_action.blockSignals(True)
+            self.pocket_surface_action.setChecked(False)
+            self.pocket_surface_action.blockSignals(False)
+            self._sync_stage_button()
         self.residue_search.clear()
         self.residue_search.setEnabled(False)
         for page, title in ((self.summary, "残基对"), (self.contacts, "接触"),
@@ -2517,122 +2484,7 @@ class Inspector(AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWid
         self._export_menu_state = None
         self.save.setText("导出")
         self.save.setEnabled(False)
-
-    def export_scene(self, _checked=False):
-        if self.result is None or not self._check_structure(force=True):
-            return
-        from .scene_export import SceneExportDialog
-        if self.scene_export_dialog is not None:
-            self.scene_export_dialog.close()
-        self.scene_export_dialog = SceneExportDialog(
-            self.result, parent=self, visible_indices=None)
-        if hasattr(self.scene_export_dialog, "set_theme"):
-            self.scene_export_dialog.set_theme(self.theme)
-        self.scene_export_dialog.show()
-        self.scene_export_dialog.raise_()
-        self.scene_export_dialog.activateWindow()
-
-    def export_ligand_diagram(self, _checked=False):
-        if self.result is None or not self.visible_indices:
-            return
-        if self.ligand_diagram.has_active_drag():
-            self._notice("请先完成当前拖动，再打开二维出图预览。")
-            return
-        self.tabs.setCurrentWidget(self.ligand_diagram)
-        self.ligand_diagram.ensure_layout()
-        if self.ligand_diagram._layout_job_key is not None:
-            self._diagram_export_pending = (id(self.result), tuple(self.visible_indices))
-            self._notice("正在排布二维结构图，完成后打开出图预览。")
-            return
-        self._diagram_export_pending = None
-        if hasattr(self.ligand_diagram, "has_diagram") and not self.ligand_diagram.has_diagram():
-            self._notice("当前目标没有可绘制的小分子或多肽结构；请检查目标选区。")
-            return
-        try:
-            from .diagram_export import DiagramExportDialog
-            dialog = DiagramExportDialog(self.ligand_diagram, parent=self, theme=self.theme)
-        except Exception as error:
-            self._notice("无法打开二维出图预览 · " + str(error))
-            return
-        if self.diagram_export_dialog is not None:
-            self.diagram_export_dialog.close()
-            self.diagram_export_dialog.deleteLater()
-        self.diagram_export_dialog = dialog
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
-
-    def _complete_diagram_export(self):
-        token = self._diagram_export_pending
-        if token is None:
-            return
-        self._diagram_export_pending = None
-        if (token == (id(self.result), tuple(self.visible_indices))
-                and self.tabs.currentWidget() is self.ligand_diagram):
-            self.export_ligand_diagram()
-
-    def export_map(self, _checked=False):
-        if self.result is None or not self.visible_indices:
-            return
-        self._check_structure(force=True)
-        dialog = QtWidgets.QFileDialog(self, "导出二维关系图（当前筛选）")
-        dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
-        dialog.setNameFilter("PNG 图片 (*.png)")
-        dialog.setDefaultSuffix("png")
-        dialog.selectFile(suggested_export_stem(self.result, stale=self._source_stale, map_image=True) + ".png")
-        if not dialog.exec_():
-            return
-        self._check_structure(force=True)
-        try:
-            filename = Path(dialog.selectedFiles()[0])
-            if filename.suffix.lower() != ".png":
-                raise ValueError("请选择扩展名为 .png 的文件。")
-            if not self.interaction_map.export_image(str(filename)):
-                raise ValueError("无法写入二维关系图。")
-        except Exception as error:
-            QtWidgets.QMessageBox.warning(self, "导出失败", str(error))
-            return
-        self.save.setToolTip(str(filename))
-        QtWidgets.QToolTip.showText(self.save.mapToGlobal(QtCore.QPoint(0, -8)),
-                                   "已导出二维关系图\n" + filename.name,
-                                   self.save, QtCore.QRect(), 3500)
-
-    def export(self, extension, filtered=False, csv_mode="concise"):
-        if self.result is None:
-            return
-        self._check_structure(force=True)
-        file_filter = (("CSV 完整表格 (*.csv)" if csv_mode == "detailed" else "CSV 简洁表格 (*.csv)")
-                       if extension == "csv" else "JSON 完整结果 (*.json)")
-        # Let Qt apply the selected extension before it asks about overwriting.
-        dialog = QtWidgets.QFileDialog(self, "导出当前筛选" if filtered else "导出全部结果")
-        dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
-        dialog.setNameFilter(file_filter)
-        dialog.setDefaultSuffix(extension)
-        stem = suggested_export_stem(self.result, filtered=filtered, stale=self._source_stale)
-        if extension == "csv" and csv_mode == "detailed":
-            stem += "_full"
-        dialog.selectFile(stem + "." + extension)
-        if not dialog.exec_():
-            return
-        self._check_structure(force=True)
-        try:
-            filename = Path(dialog.selectedFiles()[0])
-            if filename.suffix.lower() != "." + extension:
-                raise ValueError("请选择扩展名为 .{} 的文件。".format(extension))
-            data = self.result
-            if filtered:
-                data = filtered_result(data, self.visible_indices, self.residue_search.text().strip(),
-                                       [k for k, button in self.filters.items() if button.isChecked()],
-                                       self.evidence_filter_state(), self.selection_scope)
-            export_result(data, filename, csv_mode=csv_mode)
-        except Exception as error:
-            QtWidgets.QMessageBox.warning(self, "导出失败", str(error))
-            return
-        self.save.setToolTip(str(filename))
-        message = "已导出 {} 条记录\n{}".format(len(data["interactions"]), filename.name)
-        QtWidgets.QToolTip.showText(self.save.mapToGlobal(QtCore.QPoint(0, -8)), message,
-                                   self.save, QtCore.QRect(), 3500)
-
+        self._sync_extended_actions()
 
 def show_dialog():
     from .dock import present_panel

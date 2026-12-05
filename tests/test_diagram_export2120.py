@@ -108,7 +108,7 @@ class DiagramExportTests(unittest.TestCase):
         renderer=self.renderer(width=1000,background='transparent')
         with TemporaryDirectory() as directory:
             path=Path(directory)/'figure.svg';renderer.export(path)
-            xml=ElementTree.fromstring(path.read_bytes());text=' '.join(xml.itertext())
+            xml=ElementTree.fromstring(path.read_bytes());text=' '.join(' '.join(xml.itertext()).split())
             for token in ('06','08','ARG','ASP','受体区域 A','选取区域 B','候选','5,7'):
                 self.assertIn(token,text)
             self.assertEqual(xml.attrib['viewBox'].split()[-2:],[str(renderer.pixel_size.width()),str(renderer.pixel_size.height())])

@@ -1,0 +1,3661 @@
+{
+  "_meta": {
+    "code": "en_US",
+    "name": "English",
+    "native_name": "English"
+  },
+  "exact": {
+    "相互作用分析": "Interaction Inspector",
+    "Interaction Inspector · 相互作用分析报告": "Interaction Inspector · Analysis Report",
+    "PyMOL 对象": "PyMOL Objects",
+    "关闭侧栏": "Close Sidebar",
+    "停靠侧栏": "Dock Sidebar",
+    "浮动侧栏": "Float Sidebar",
+    "语言": "Language",
+    "界面语言": "Interface Language",
+    "简体中文": "简体中文",
+    "English": "English",
+    "关闭": "Close",
+    "关闭提示": "Dismiss",
+    "取消": "Cancel",
+    "完成": "Done",
+    "确定": "OK",
+    "应用": "Apply",
+    "重置": "Reset",
+    "恢复默认": "Reset Defaults",
+    "恢复默认设置": "Reset Defaults",
+    "刷新": "Refresh",
+    "复制": "Copy",
+    "引用": "Cite",
+    "详情": "Detail",
+    "收起": "Hide",
+    "已复制": "Copied",
+    "复制信息": "Copy Info",
+    "导出": "Export",
+    "保存": "Save",
+    "打开": "Open",
+    "清除": "Clear",
+    "说明": "Guide",
+    "关于": "About",
+    "定位": "Locate",
+    "缩放": "Zoom",
+    "适应": "Fit",
+    "适应宽度": "Fit Width",
+    "查看全图": "Fit All",
+    "全屏": "Fullscreen",
+    "出图预览": "Export…",
+    "布局": "Layout",
+    "独立窗口": "Pop Out",
+    "编辑": "Edit",
+    "浏览": "Browse",
+    "撤销": "Undo",
+    "重做": "Redo",
+    "局部整理": "Tidy",
+    "查看": "View",
+    "排序": "Sort",
+    "分析": "Analyze",
+    "开始分析": "Analyze",
+    "重新分析": "Re-analyze",
+    "准备分析": "Ready to Analyze",
+    "待分析": "Pending",
+    "分析中…": "Analyzing…",
+    "分析已结束": "Analysis Finished",
+    "全部": "All",
+    "更多": "More",
+    "自动": "Auto",
+    "严格": "Strict",
+    "可选": "Optional",
+    "仅选中": "Selected Only",
+    "类型": "Type",
+    "状态": "Status",
+    "证据": "Evidence",
+    "距离": "Distance",
+    "距离 / Å": "Distance (Å)",
+    "变化": "Change",
+    "体系": "System",
+    "情况": "Status",
+    "来源对象": "Source Object",
+    "残基对": "Residue Pairs",
+    "接触": "Contacts",
+    "接触列表": "Contacts List",
+    "配体图": "2D Diagram",
+    "配体结构图": "Ligand Diagram",
+    "残基图": "Contact Map",
+    "残基关系图": "Residue Map",
+    "二维关系图": "2D Contact Map",
+    "提示": "Warnings",
+    "结构提示": "Warnings",
+    "结果视图": "Result View",
+    "项目": "Project",
+    "几何证据": "Geometric Evidence",
+    "几何证据摘要": "Evidence Summary",
+    "受体 A": "Receptor A",
+    "目标 B": "Target B",
+    "配体 B": "Ligand B",
+    "受体区域 A": "Receptor Region A",
+    "选取区域 B": "Selected Region B",
+    "A 原子": "Atom A",
+    "B 原子": "Atom B",
+    "氢键": "H-Bond",
+    "疏水接触": "Hydrophobic",
+    "疏水": "Hydroph.",
+    "盐桥": "Salt Bridge",
+    "π–π 堆积": "π–π Stacking",
+    "π–π": "π–π",
+    "阳离子–π": "Cation–π",
+    "阳离子π": "Cation–π",
+    "阳–π": "Cat–π",
+    "水桥": "Water Bridge",
+    "经水": "Water",
+    "卤键": "Halogen Bond",
+    "金属配位": "Metal Coord.",
+    "金属": "Metal",
+    "共价键": "Covalent Bond",
+    "二硫键": "Disulfide Bond",
+    "符合判据": "Matched",
+    "符合": "Matched",
+    "符合几何判据 ✓": "Geometry verified ✓",
+    "候选": "Candidate",
+    "候选 · 建议结合加氢/几何复核": "Candidate · Add H / verify geometry",
+    "受限": "Limited",
+    "未评估": "N/A",
+    "仅符合判据": "Matched Only",
+    "仅候选": "Candidates Only",
+    "平行": "Parallel",
+    "T 形": "T-shaped",
+    "未测": "N/A",
+    "未定": "Undet.",
+    "空链": "Blank Chain",
+    "空": "Empty",
+    "正": "Positive",
+    "负": "Negative",
+    "阳离子": "Cation",
+    "芳香环": "Aromatic Ring",
+    "正电基团": "Positive Group",
+    "负电基团": "Negative Group",
+    "羧酸根⁻": "Carboxylate⁻",
+    "胍基⁺": "Guanidinium⁺",
+    "铵基⁺": "Ammonium⁺",
+    "正电基团⁺": "Pos. Group⁺",
+    "负电基团⁻": "Neg. Group⁻",
+    "供受体间距": "D···A Dist.",
+    "供体": "Donor",
+    "受体": "Acceptor",
+    "路易斯碱受体": "Lewis-Base Acceptor",
+    "金属中心": "Metal Center",
+    "配位供体": "Coordinating Donor",
+    "本次阈值": "Cutoff",
+    "判定依据": "Criteria Notes",
+    "两端原子标识": "Endpoint Atoms",
+    "两端重原子间距": "Endpoint Heavy-Atom Dist.",
+    "最近原子对": "Nearest Atom Pair",
+    "最近原子": "Nearest",
+    "原子对距离": "Atom-Pair Distances",
+    "最近原子间距": "Nearest Atom Dist.",
+    "接触原子对": "Contact Atom Pairs",
+    "电荷中心距": "Charge Centroid Dist.",
+    "电荷基团中心距": "Charge Centroid",
+    "平行 · 两环中心距": "Parallel · Ring Centroid",
+    "T 形 · 两环中心距": "T-Shaped · Ring Centroid",
+    "候选氢键": "Cand. H-Bond",
+    "候选水桥": "Cand. Water",
+    "候选卤键": "Cand. Halogen",
+    "供体–受体距离": "Donor–acceptor distance",
+    "重原子间距，供受体方向未定": "Heavy-atom distance; donor direction undetermined",
+    "两侧异号电荷基团的中心距": "Oppositely charged group centroid distance",
+    "两个芳香环的中心距": "Aromatic ring centroid distance",
+    "阳离子中心与芳香环中心的距离": "Cation-to-aromatic ring centroid distance",
+    "卤素供体–受体距离": "Halogen donor–acceptor distance",
+    "卤键间距": "Halogen bond distance",
+    "金属配位键距离": "Metal coordination distance",
+    "A 侧 / B 侧": "Side A / Side B",
+    "X···Y 间距": "X···Y Distance",
+    "配位间距": "Coord. Distance",
+    "中心距": "Centroid Dist.",
+    "垂直高度": "Vertical Height",
+    "横向偏移": "Lateral Offset",
+    "较小偏移": "Min Offset",
+    "环中心距": "Ring Centroid",
+    "环面夹角": "Plane Angle",
+    "取向与投影": "Orientation & Projection",
+    "A 至水氧": "A to Water O",
+    "B 至水氧": "B to Water O",
+    "水氧处夹角": "A–Ow–B Angle",
+    "水氧": "Water O",
+    "桥接水": "Bridging Water",
+    "中介水": "Bridging Water",
+    "供体氢": "Donor Hydrogen",
+    "无供体氢坐标": "No donor H coordinates",
+    "基团角色": "Group Roles",
+    "环面投影示意": "Ring-Plane Projection",
+    "芳香环中心": "Ring Center",
+    "阳离子中心": "Cation Center",
+    "单水桥示意": "Water Bridge Schematic",
+    "水氧 Ow": "Water Ow",
+    "环面夹角示意": "Ring-Plane Angle",
+    "氢键供体": "H-Bond Donor",
+    "氢键受体": "H-Bond Acceptor",
+    "卤素供体": "Halogen Donor",
+    "卤键受体": "Halogen Acceptor",
+    "金属离子": "Metal Ion",
+    "配位原子": "Coordinating Atom",
+    "带电基团中心距离": "Charged-group centroid distance",
+    "三维分析距离": "3D measured distance",
+    "选择接触查看几何摘要。": "Select a contact to inspect geometric evidence.",
+    "选择一条接触，查看测量值和参与原子。": "Select a contact to inspect measurements and atoms.",
+    "选中接触后展开": "Select a contact to expand",
+    "暂无接触": "No contacts",
+    "复制当前记录的完整证据": "Copy full geometric evidence to clipboard",
+    "已复制完整几何证据到剪贴板": "Copied full geometric evidence to clipboard",
+    "此残基对的相互作用记录": "Interactions for this residue pair",
+    "搜索残基，如 ASP231": "Filter residues (e.g. ASP231)",
+    "分析与显示设置": "Analysis & Display Settings",
+    "分析与显示设置…": "Settings…",
+    "判定参数": "Cutoffs",
+    "分析判据、线半径和总览标签": "Cutoffs, line radius, and overview labels",
+    "分析判据、占有率策略与三维显示设置": "Geometric cutoffs, occupancy policy, and 3D display",
+    "项目与离线报告": "Project & HTML Report",
+    "打开／保存分析项目（.iiproj）或导出离线 HTML 报告": "Open/save project (.iiproj) or export offline HTML report",
+    "打开分析项目…": "Open Project (.iiproj)…",
+    "保存分析项目…": "Save Project (.iiproj)…",
+    "导出离线交互报告…": "Export Interactive HTML Report…",
+    "更多操作": "More Actions",
+    "更多操作、诊断明细、清除与关于": "More actions, diagnostics, language, clear, and about",
+    "更改分析目标…": "Change Targets…",
+    "收起目标编辑": "Hide Target Editor",
+    "收起编辑": "Hide Targets",
+    "A/B 原子过滤明细…": "A/B Atom Filter Diagnostics…",
+    "放大审阅当前接触…": "Inspect Contact in Large Window…",
+    "清除本次": "Clear Current",
+    "清除所有体系记录": "Clear All Workspaces",
+    "切换已分析体系": "Switch Workspace",
+    "保留各体系的结果、筛选和三维视角；切回时核对结构来源。": "Preserves results, filters, and camera views per workspace.",
+    "新体系 · 选择分析目标": "New Workspace · Select Targets",
+    "+ 新体系": "+ New",
+    "保留当前记录，为另一个复合物选择分析目标": "Keep current workspace and analyze another complex",
+    "更改目标": "Targets",
+    "分析目标": "Analysis Targets",
+    "高级选择": "Advanced",
+    "收起高级": "Simple",
+    "已保留的高级选区": "Saved advanced selection",
+    "显示整个对象、链和命名选区，并允许输入选区表达式；收起时保留已选目标。": "Show whole objects, chains, named selections, and raw PyMOL expressions.",
+    "高级选择可使用整个对象、整条链、命名选区或 PyMOL 表达式；收起时保留已选目标。": "Advanced mode supports whole objects, chains, named selections, or PyMOL expressions.",
+    "同链区域自动从受体排除": "Auto-exclude same-chain region from receptor",
+    "待选择：受体 A 和配体／第二蛋白 B。同链分析：A 选蛋白链，B 选已标记的残基／区域。": "Select Receptor A and Ligand/Partner B. For intra-chain contacts, select chain A and a marked residue/region for B.",
+    "请选择受体 A 和配体／第二蛋白 B。": "Please select Receptor A and Ligand / Partner B.",
+    "刷新选区": "Refresh Targets",
+    "依次选择受体 A 和配体／第二蛋白 B，可在下拉框中搜索名称。": "Choose Receptor A and Ligand / Partner B (searchable).",
+    "选择或搜索受体蛋白": "Select or search receptor protein",
+    "选择配体／蛋白／残基区域": "Select ligand / protein / residue region",
+    "选择范围或输入 PyMOL 选区": "Select range or enter PyMOL expression",
+    "自动排除同链重叠区域": "Auto-exclude same-chain overlap",
+    "锁定三维视角": "Lock 3D Camera",
+    "分析或切换接触时不自动移动三维相机": "Keep current 3D camera when focusing contacts",
+    "返回总览": "Overview",
+    "总览": "Overview",
+    "仅看此接触": "Isolate Contact",
+    "高亮配对": "Highlight Pair",
+    "聚焦残基": "Focus Residues",
+    "先选择受体与配体两侧": "Select Receptor & Target First",
+    "选择受体 A 与目标 B。同链区域可在 PyMOL 中标记后刷新，在 B 中选择该命名选区。": "Choose Receptor A and Target B. For intra-chain regions, define a PyMOL selection and refresh.",
+    "选择两侧": "Select Sides",
+    "在两行下拉框中搜索并选择受体 A、配体／第二蛋白 B。": "Search and choose Receptor A and Ligand / Partner B above.",
+    "运行分析": "Run Analysis",
+    "核对两侧原子数，然后点击“分析”。": "Check atom counts on both sides, then click Analyze.",
+    "查看接触": "Inspect Contacts",
+    "点击残基对定位三维并核对证据，也可切换二维关系图。": "Click any residue pair to locate in 3D, check evidence, or open 2D diagrams.",
+    "证据/选区": "Filter / Sel.",
+    "显示类型与证据": "Interaction Types & Evidence",
+    "恢复全部类型": "Show All Types",
+    "PyMOL 选区": "PyMOL Selection",
+    "清除选区筛选": "Clear Selection Filter",
+    "空间冲突 / 异常近距（< 1.5 Å · 单击在三维中定位）": "Steric Clashes / Close Contacts (< 1.5 Å · click to locate in 3D)",
+    "上次结果": "Previous Result",
+    "配体接触对比": "Compare Ligands",
+    "配体接触对比…": "Compare Ligands…",
+    "多构象接触统计": "Ensemble Contact Statistics",
+    "多构象接触统计…": "Ensemble Statistics…",
+    "多构象": "States",
+    "界面埋藏面积": "Buried SASA",
+    "界面埋藏面积…": "Buried Interface SASA…",
+    "结合界面面积": "Interface Area",
+    "界面埋藏面积（SASA）": "Buried Interface Area (SASA)",
+    "分析工具": "Analysis Tools",
+    "舞台": "Stage",
+    "半透明结合口袋表面": "Translucent Pocket Surface",
+    "半透明结合口袋表面（5 Å）": "Translucent Pocket Surface (5 Å)",
+    "口袋透明度": "Pocket Transp.",
+    "白底出版级舞台": "Publication White Stage",
+    "白底汇报舞台（可逆）": "Publication White Stage (Reversible)",
+    "还原 PyMOL 默认舞台": "Restore Default PyMOL Stage",
+    "还原全部舞台效果": "Restore All Stage Effects",
+    "三维舞台": "3D Stage",
+    "对比": "Compare",
+    "构象": "Ensemble",
+    "面积": "SASA",
+    "导出结果": "Export Results",
+    "完整 CSV（含分析参数）": "Full CSV (with Parameters)",
+    "导出三维视图（PNG / .pml）…": "Export 3D Scene (PNG / .pml)…",
+    "导出当前三维视图 · PNG…": "Export Current 3D View · PNG…",
+    "导出二维关系图 · PNG / SVG…（当前筛选）": "Export 2D Contact Map · PNG / SVG… (Filtered)",
+    "导出二维关系图 · PNG / SVG… (当前筛选)": "Export 2D Contact Map · PNG / SVG… (Filtered)",
+    "配体结构图出图预览 · PNG / SVG / PDF…": "2D Ligand Figure Export · PNG / SVG / PDF…",
+    "导出二维结构图…": "Export 2D Diagram…",
+    "导出离线交互 HTML 报告…": "Export Interactive HTML Report…",
+    "导出接触表格（CSV / JSON / Markdown）…": "Export Contacts (CSV / JSON / MD)…",
+    "打开项目（.iiproj）…": "Open Project (.iiproj)…",
+    "保存项目（.iiproj）…": "Save Project (.iiproj)…",
+    "关于 Interaction Inspector…": "About Interaction Inspector…",
+    "关于 Interaction Inspector": "About Interaction Inspector",
+    "检查非共价相互作用，查看残基与几何证据，并联动三维结构与配体相互作用图。": "Inspect non-covalent interactions, geometric evidence, 3D PyMOL scenes, and 2D ligand interaction diagrams.",
+    "版本": "Version",
+    "GitHub 项目主页": "GitHub Repository",
+    "常用快捷键": "Keyboard Shortcuts",
+    "Ctrl+F 搜索残基 · Esc 返回三维总览 · Ctrl+Shift+C 复制单行论文引用": "Ctrl+F Filter residues · Esc Return to 3D overview · Ctrl+Shift+C Copy single-line citation",
+    "打开 GitHub": "Open GitHub",
+    "复制环境信息": "Copy Diagnostics",
+    "已复制环境信息": "Diagnostics Copied",
+    "快捷键速查": "Keyboard Shortcuts",
+    "条件已更改，当前显示上次结果": "Parameters changed; showing previous result",
+    "分析来源已变化，请重新分析": "Source structure changed; re-analyze",
+    "重新分析后才会使用新条件。": "Re-analyze to apply updated parameters.",
+    "几何判据修改将在下次分析生效；三维显示选项即时生效，所有偏好自动保存。": "Cutoff changes apply on next analysis; 3D display updates immediately. Preferences auto-save.",
+    "判据预设": "Cutoff Presets",
+    "默认标准": "Standard (Default)",
+    "晶体高分辨（严格）": "High-Res Crystal (Strict)",
+    "对接 / 低分辨（宽松）": "Docking / Low-Res (Relaxed)",
+    "快速切换常用几何判据组合；也可在下方逐项微调，重启 PyMOL 后自动保留偏好。": "Switch standard geometric cutoff presets or fine-tune values below; preferences persist across sessions.",
+    "基本": "Core",
+    "卤键 / 金属": "Halogen / Metal",
+    "显示": "Display",
+    "显示与语言": "Display & Language",
+    "卤键识别 C–X···O/N/S（X = Cl/Br/I）；金属配位识别选区内的常见生物/药化金属离子（Zn/Mg/Fe/Ca/Mn/Cu 等）与 N/O/S/Se 配位原子。": "Halogen bonds detect C–X···O/N/S (X = Cl/Br/I); metal coordination detects biological/medicinal metal ions (Zn/Mg/Fe/Ca/Mn/Cu, etc.) with N/O/S/Se.",
+    "自动（Auto，默认）": "Auto (Default)",
+    "严格（Strict）": "Strict",
+    "零占有率处理": "Zero-Occupancy Policy",
+    "自动模式兼容全零占有率对接/模型结构；严格模式按晶体学惯例始终排除占有率为 0 的原子。": "Auto keeps all-zero occupancy docking poses; Strict always excludes zero-occupancy atoms per crystallographic convention.",
+    "溶剂 / 水分子选区": "Water Selection",
+    "水选区（可选）": "Water Selection (Optional)",
+    "留空时使用目标对象内的水": "Leave blank to use waters inside target objects",
+    "可输入独立溶剂对象、命名选区或 PyMOL 表达式。程序会识别选区内的水分子。": "Specify a solvent object, named selection, or PyMOL expression containing water molecules.",
+    "相互作用指示线半径": "Interaction Dash Radius",
+    "接触线半径": "Dash Radius",
+    "总览残基标签": "Overview Residue Labels",
+    "局部展示": "Focus Style",
+    "关键原子标签": "Key Atom Labels",
+    "显示关键原子": "Show Key Atoms",
+    "隐藏原子名": "Hide Atom Names",
+    "相机": "Camera",
+    "定位时保持当前取景": "Keep current view when locating",
+    "详情仅显示当前接触两端的完整残基，不显示周围灰色 sticks。原子名贴近原子，距离标在接触线上；N、O、S 等保留元素色。": "Focus mode shows full sticks for interacting endpoints without surrounding gray sticks. Atom names stay near atoms and distances appear on contact dashes; N/O/S retain element colors.",
+    "自动模式在密集界面中显示少量分散的名称。点选接触可查看两端名称。": "Auto shows sparse labels on crowded interfaces; click any contact to inspect both endpoints.",
+    "接触局部展示": "Contact Focus Mode",
+    "接触两端 · 淡化主体": "Focus Endpoints · Dim Context",
+    "接触两端 · 保持主体": "Focus Endpoints · Keep Context",
+    "仅显示当前相互作用两端完整残基的 sticks；蛋白–配体接触保留完整配体。淡化模式暂时提高主体透明度，返回总览时恢复。": "Shows sticks for interacting endpoints (and full ligand); Dim mode lowers background opacity until returning to overview.",
+    "重原子供体–受体（D···A）距离上限；常规结构生物学标准为 3.50 Å（高分辨晶体可用 3.20 Å）。": "Max heavy-atom D···A distance (standard: 3.50 Å; high-res crystal: 3.20 Å).",
+    "D–H···A 线性夹角下限；缺少显式氢原子时仅按 D···A 距离记为「候选」。": "Min D–H···A angle; without explicit hydrogens, contacts are marked Candidate by D···A distance.",
+    "非极性碳/硫疏水原子对的最短间距上限；常见范围为 3.80–4.20 Å。": "Max nonpolar C/S hydrophobic contact distance (typical: 3.80–4.20 Å).",
+    "两侧异号带电基团质心间距上限；典型静电盐桥阈值为 4.50–5.50 Å。": "Max oppositely charged group centroid distance (typical: 4.50–5.50 Å).",
+    "两个芳香环质心间距上限（适用于平行与 T 形 π–π 堆积）。": "Max aromatic ring centroid distance (parallel & T-shaped π–π stacking).",
+    "芳香环法向量夹角容差：接近 0° 为平行堆积，接近 90° 为 T 形堆积。": "Ring normal angle tolerance (near 0° = parallel; near 90° = T-shaped).",
+    "平行 π–π 堆积中一环中心在另一环平面上的横向投影偏移上限。": "Max lateral ring-plane projection offset for parallel π–π stacking.",
+    "正电基团质心至芳香环质心的距离上限。": "Max cation centroid to aromatic ring centroid distance.",
+    "阳离子中心投影至芳香环平面的横向偏移上限。": "Max lateral projection offset of cation onto aromatic ring plane.",
+    "受体/配体端点重原子至桥接水氧（Ow）的距离上限。": "Max heavy-atom distance to bridging water oxygen (Ow).",
+    "A–Ow–B 夹角下限，过滤几何不合理的锐角水桥。": "Min A–Ow–B angle to filter geometrically strained water bridges.",
+    "A–Ow–B 夹角上限，符合水分子四面体配位几何。": "Max A–Ow–B angle consistent with tetrahedral water geometry.",
+    "卤素供体（Cl / Br / I）与受体（O / N / S）间距上限；氟（F）不计入 σ-hole 卤键。": "Max halogen donor (Cl/Br/I) to acceptor (O/N/S) distance; F is excluded from σ-hole halogen bonds.",
+    "C–X···Y σ-hole 方向夹角下限；卤键具有强方向性，推荐 ≥ 140°。": "Min C–X···Y σ-hole angle; halogen bonds are strongly directional (recommended ≥ 140°).",
+    "金属中心（Zn / Mg / Fe / Ca / Mn / Cu 等）至配位原子（N / O / S / Se）键长上限。": "Max metal center (Zn/Mg/Fe/Ca/Mn/Cu, etc.) to coordinating atom (N/O/S/Se) bond length.",
+    "氢键 D···A 上限": "H-Bond Max D···A",
+    "D–H···A 角下限": "Min D–H···A Angle",
+    "疏水原子间距上限": "Max Hydrophobic Dist.",
+    "电荷中心距上限": "Max Salt Bridge Dist.",
+    "环中心距上限": "Max Ring Centroid Dist.",
+    "平行 / T 形角度容差": "Parallel / T-Shaped Tol.",
+    "环面投影偏移上限": "Max Ring-Plane Offset",
+    "阳离子–π 中心距上限": "Max Cation–π Dist.",
+    "阳离子投影偏移上限": "Max Cation Offset",
+    "端点–水氧距离上限": "Max Endpoint–Ow Dist.",
+    "A–Ow–B 角下限": "Min A–Ow–B Angle",
+    "A–Ow–B 角上限": "Max A–Ow–B Angle",
+    "卤键 X···Y 上限": "Halogen Max X···Y",
+    "C–X···Y 角下限": "Min C–X···Y Angle",
+    "金属配位距离上限": "Max Metal Coord. Dist.",
+    "氢键距离上限": "H-Bond Max Distance",
+    "氢键角度下限": "H-Bond Min Angle",
+    "疏水距离上限": "Hydrophobic Max Dist.",
+    "盐桥距离上限": "Salt Bridge Max Dist.",
+    "π–π 环距上限": "π–π Max Centroid Dist.",
+    "π–π 夹角容差": "π–π Angle Tolerance",
+    "π–π 横向偏移": "π–π Max Offset",
+    "阳离子–π 距离": "Cation–π Max Dist.",
+    "阳离子–π 偏移": "Cation–π Max Offset",
+    "水桥单段距离": "Water Bridge Leg Dist.",
+    "水桥最小夹角": "Water Bridge Min Angle",
+    "水桥最大夹角": "Water Bridge Max Angle",
+    "卤键距离上限": "Halogen Bond Max Dist.",
+    "卤键角度下限": "Halogen Bond Min Angle",
+    "金属配位距离": "Metal Coord. Max Dist.",
+    "结果视图切换": "Switch Result View",
+    "选择结果视图": "Select Result View",
+    "切换残基对、接触、配体结构图、残基关系图或结构提示": "Switch between Residue Pairs, Contacts, 2D Diagram, Contact Map, and Warnings",
+    "当前筛选条件": "Active Filters",
+    "重置全部筛选": "Reset All Filters",
+    "清除搜索、作用类型、证据状态和选区筛选，显示全部结果。": "Clear search, interaction type, status, and selection filters.",
+    "当前视图：": "Current View: ",
+    "视图": "View",
+    "相互作用": "Interaction",
+    "条数 / Å": "Count / Å",
+    "残基": "Residue",
+    "残基 A": "Residue A",
+    "残基 B": "Residue B",
+    "全部接触": "All Contacts",
+    "返回全部接触": "All Contacts",
+    "单条详情": "Contact Detail",
+    "单条接触": "Single Contact",
+    "紧凑总览": "Compact Overview",
+    "固定排布": "Locked Layout",
+    "尚无配体结构": "No ligand structure",
+    "正在生成配体图": "Generating 2D Diagram",
+    "正在生成配体图 · 准备生成任务": "Generating 2D diagram · Preparing task",
+    "排布完成后自动更新；可在“布局”菜单取消。": "Updates automatically when ready; cancel via Layout menu.",
+    "滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回": "Wheel to zoom · Drag to pan · F11 Fullscreen · Esc Close",
+    "减少交叉（默认）": "Minimize Crossings (Default)",
+    "按残基编号": "Sort by Residue Number",
+    "按接触数降序": "Sort by Contact Count",
+    "实线：符合判据　虚线：候选": "Solid: Matched  ·  Dashed: Candidate",
+    "点击连线联动三维；Ctrl＋滚轮缩放。": "Click edges to sync 3D · Ctrl+wheel to zoom.",
+    "拓扑示意，节点位置不代表空间坐标。": "Topological schematic; node positions do not represent 3D coordinates.",
+    "编辑残基位置": "Edit Residue Positions",
+    "筛选时固定排布": "Freeze Layout on Filter",
+    "按当前筛选紧凑重排": "Compact Relayout",
+    "锁定 / 解锁选中残基": "Lock / Unlock Selected",
+    "局部整理选中残基": "Tidy Selected Residues",
+    "取消残基选择": "Clear Selection",
+    "撤销移动": "Undo Move",
+    "重做移动": "Redo Move",
+    "恢复自动排布": "Reset Auto Layout",
+    "取消后台排布": "Cancel Layout Job",
+    "二维出图预览…": "2D Figure Export…",
+    "在可最大化的独立窗口查看；也可双击图中空白处。": "Open in a resizable standalone window (or double-click blank canvas).",
+    "打开配体图独立窗口": "Open 2D Diagram Window",
+    "二维图配体残基": "2D Diagram Ligand",
+    "二维图编辑与布局选项": "2D Diagram Layout & Edit Options",
+    "二维化学拓扑示意；省略氢及立体构型，化学键及键级来自源结构。": "2D chemical topology schematic; hydrogens & stereochemistry omitted; bond orders from source.",
+    "轮廓为真实 Cα 二维投影；化学图保留输入键级与电荷，省略氢及立体构型。水桥显示两段水距离。": "Contour is true Cα 2D projection; bond orders & charges preserved; water bridges show both legs.",
+    "点击距离标注、索引或虚线查看单条接触；~ 表示肽链截断；Ctrl＋滚轮缩放。": "Click any distance label, index, or dashed arc to inspect; ~ marks peptide cut; Ctrl+wheel to zoom.",
+    "点击左上方“返回全部接触”或按 Alt＋← 返回总览；Ctrl＋滚轮缩放。": "Click 'All Contacts' or press Alt+Left to return; Ctrl+wheel to zoom.",
+    "点击残基或相互作用线联动三维；Ctrl＋滚轮缩放。": "Click residues or interaction arcs to sync 3D; Ctrl+wheel to zoom.",
+    "切换到配体图时生成 · 已保留当前结果与筛选": "Generated on tab switch · results & filters preserved",
+    "二维结构图按需排布，不影响接触表格、三维显示或分析结果。": "2D layout runs on demand without affecting tables or 3D display.",
+    "配体相互作用图": "Ligand Interaction Diagram",
+    "配体结构与受体残基 · 接触索引 / Å": "Ligand–Receptor Contact Index (Å)",
+    "长虚线：符合判据　点线：候选；二维排版不代表三维距离。": "Dashed: matched · Dotted: candidate · 2D layout not to 3D scale.",
+    "虚线：符合判据　点线：候选　箭头：供体 → 受体": "Dashed: matched  ·  Dotted: candidate  ·  Arrow: donor → acceptor",
+    "二维图出图预览": "2D Figure Export Preview",
+    "二维结构图出图预览": "2D Structure Figure Export Preview",
+    "预览与导出使用同一套矢量化渲染引擎；支持 PNG / SVG / PDF 出版级导出与一键复制到剪贴板。切换主界面不会改变本窗口快照。": "WYSIWYG vector engine for PNG / SVG / PDF export and clipboard copy. Snapshot stays frozen independently.",
+    "尺寸与分辨率": "Dimensions & DPI",
+    "尺寸预设": "Preset",
+    "尺寸单位": "Units",
+    "宽度": "Width",
+    "高度": "Height",
+    "高度随完整图形自动适配": "Auto-fit height to full figure aspect ratio",
+    "分辨率": "Resolution",
+    "外观与比例": "Appearance & Scaling",
+    "图片背景": "Background",
+    "白色": "White",
+    "透明": "Transparent",
+    "当前界面": "Current Theme",
+    "图中文字比例": "Label Scale",
+    "图形线宽比例": "Line Scale",
+    "裁剪画布外围空白": "Crop Outer Margins",
+    "文字比例作用于原子、残基、接触编号和索引；增大后可在右侧预览中检查遮挡。": "Scales atom, residue, distance, and index labels; check preview for clearance.",
+    "滚轮放大预览 · 拖动平移": "Wheel to zoom · Drag to pan",
+    "适应预览": "Fit Preview",
+    "复制图片": "Copy Image",
+    "将当前参数渲染的高清图复制到系统剪贴板，可直接粘贴至 PPT / Word": "Copy rendered high-res image to clipboard for PowerPoint / Word",
+    "导出图片…": "Export Image…",
+    "导出二维图": "Export 2D Diagram",
+    "单栏 · 88 mm": "Single Col · 88 mm",
+    "双栏 · 180 mm": "Double Col · 180 mm",
+    "像素": "Pixels",
+    "毫米": "Millimeters",
+    "英寸": "Inches",
+    "当前界面背景（打开时）": "Current Theme (Captured)",
+    "打开时的图形快照": "Captured Diagram Snapshot",
+    "单栏论文（88 mm）": "Single Column (88 mm)",
+    "双栏论文（180 mm）": "Double Column (180 mm)",
+    "宽屏演示（1920 px）": "Widescreen Slide (1920 px)",
+    "自定义": "Custom",
+    "像素 (px)": "Pixels (px)",
+    "毫米 (mm)": "Millimeters (mm)",
+    "英寸 (in)": "Inches (in)",
+    "导出三维图片与脚本": "Export 3D Scene & Script",
+    "导出三维视图（Ray PNG / .pml 脚本）": "Export 3D View (Ray PNG / .pml Script)",
+    "保留当前三维视角与画面比例，生成光追 PNG 图片或可复现 .pml 脚本；不会改动当前 PyMOL 场景。": "Preserves exact camera & aspect ratio for ray-traced PNG or reproducible .pml script.",
+    "图片尺寸": "Image Size",
+    "2048 px（常规汇报）": "2048 px (Presentation)",
+    "4096 px（论文高清）": "4096 px (Publication HD)",
+    "自定义最长边": "Custom Long Edge",
+    "背景": "Background",
+    "当前背景": "Current Background",
+    "白色（论文推荐）": "White (Publication)",
+    "透明（PNG Alpha）": "Transparent (PNG Alpha)",
+    "图片标题": "Figure Title",
+    "显示类型图例与简洁端点说明": "Show interaction legend & endpoint caption",
+    "应用出版级光照与轮廓预设（可逆，不修改当前视图）": "Apply publication lighting & outline preset (reversible)",
+    "导出时临时应用柔和环境光、去雾、关闭生硬阴影与 ray_trace_mode=1 细腻轮廓；导出结束后自动完整恢复原场景。": "Temporarily applies soft ambient lighting, fog-off, and crisp outlines; restores scene automatically.",
+    "大尺寸图片需要更多渲染时间；也可导出 .pml 脚本至集群或离线批处理渲染。": "High-res ray tracing takes longer; export .pml for offline/cluster rendering.",
+    "导出 .pml…": "Export .pml…",
+    "复制图像": "Copy Image",
+    "保存 PNG…": "Save PNG…",
+    "导出 PyMOL 脚本": "Export PyMOL Script",
+    "保存三维图片": "Save 3D Image",
+    "同一体系 · 不同构象": "Same Complex · Multi-State",
+    "统计已载入 state 的接触出现比例": "Quantify contact occupancy across loaded PyMOL states",
+    "目标详情": "Target Details",
+    "分析范围": "State Range",
+    "起始": "Start",
+    "终止": "End",
+    "步长": "Stride",
+    "起始大于终止": "Start exceeds End",
+    "分析构象": "Run Ensemble",
+    "采样预设": "Sampling Preset",
+    "全部构象（步长 1）": "All States (Step 1)",
+    "前 100 构象（快速预览）": "First 100 States (Quick)",
+    "均匀采样约 100 帧": "Uniform ~100 Frames",
+    "均匀采样约 200 帧": "Uniform ~200 Frames",
+    "有效构象 / 采样总数": "Valid / Sampled States",
+    "筛选接触组 / 总计": "Filtered / Total Groups",
+    "按残基对 × 类型 × 证据": "By Residue Pair × Type × Evidence",
+    "高频稳定接触（≥ 50%）": "Persistent Contacts (≥ 50%)",
+    "尚未统计": "Not yet computed",
+    "每帧活跃接触（Mean ± SD）": "Active Contacts / Frame (Mean ± SD)",
+    "当前目标仅检测到 1 个 state；载入多个构象后可统计出现比例。": "Only 1 state detected; load multiple states to compute occupancy.",
+    "汇报画板": "Report Canvas",
+    "接触统计": "Contact Stats",
+    "构象状态": "State Status",
+    "全部构象": "All States",
+    "仅有效": "Valid Only",
+    "仅异常 NA": "NA Only",
+    "跳转构象": "Jump State",
+    "定位列": "Go",
+    "格宽": "Cell",
+    "紧凑 (24px)": "Compact (24px)",
+    "标准 (36px)": "Standard (36px)",
+    "宽松 (52px)": "Wide (52px)",
+    "实色块：符合判据 · 边框块：候选 · 斜纹：NA 构象（首列冻结）": "Solid: Matched · Outline: Candidate · Hatched: NA State (1st col frozen)",
+    "出现 / 有效构象": "Present / Valid",
+    "最长连续": "Max Streak",
+    "最小 / Å": "Min (Å)",
+    "中位 / Å": "Median (Å)",
+    "均值 ± SD / Å": "Mean ± SD (Å)",
+    "最大 / Å": "Max (Å)",
+    "单接触距离演变": "Single-Contact Distance Trace",
+    "尚未选择接触": "No contact selected",
+    "最小": "Min",
+    "均值±SD": "Mean±SD",
+    "定位最近帧": "Closest Frame",
+    "定位中位帧": "Median Frame",
+    "导出该接触距离 CSV…": "Export Distance Trace CSV…",
+    "图表组合": "Chart Layout",
+    "接触数量变化": "Contact Count Dynamics",
+    "高频接触排行": "Top Occupancy Ranking",
+    "叠加总接触曲线": "Overlay Total Contacts",
+    "紧凑融合视图": "Compact Combined View",
+    "高频接触数量": "Top Contacts",
+    "画布背景": "Canvas Background",
+    "跟随 PyMOL": "Follow PyMOL",
+    "深灰 · 演示": "Dark Gray · Slide",
+    "白底 · 汇报": "White · Report",
+    "使用时间轴 / ns": "Use Time Axis (ns)",
+    "原始帧间隔 / ns": "Frame Interval (ns)",
+    "原始首帧时间 / ns": "Initial Time (ns)",
+    "导出格式": "Export Format",
+    "SVG · 矢量": "SVG · Vector",
+    "PDF · 矢量": "PDF · Vector",
+    "三维热点图例（受体残基接触出现率）：": "3D Hotspot Legend (Receptor Contact Occupancy):",
+    "■ 0% 未接触（半透浅灰）": "■ 0% No Contact (Translucent Gray)",
+    "低频": "Low",
+    "100% 核心锚点": "100% Core Anchor",
+    "原受体已临时隐藏以消除重影，点「清除热力图」一键复原": "Original receptor temporarily hidden to avoid ghosting; click 'Clear Heatmap' to restore",
+    "单击接触行查看距离演变；双击统计行、分布区间或热图“出现”格定位三维接触。": "Click row to inspect distance trace; double-click row, bar, or heatmap cell to locate in 3D.",
+    "三维热力图": "3D Heatmap",
+    "清除热力图": "Clear Heatmap",
+    "完整数据": "Export Data",
+    "复制图表": "Copy Chart",
+    "尚未运行": "Not yet run",
+    "构象编号": "State Index",
+    "出现率": "Occupancy",
+    "接触出现分布": "Contact Occupancy Distribution",
+    "时间 / ns": "Time (ns)",
+    "接触变化": "Contact Dynamics",
+    "接触变化汇报图": "Ensemble Contact Report",
+    "接触组数量随构象变化": "Contact Count Across States",
+    "没有有效构象；接触统计为 NA。": "No valid states; occupancy is NA.",
+    "当前筛选范围无接触。": "No contacts match current filters.",
+    "总接触": "Total Contacts",
+    "搜索残基 / 链（如 TYR、A:60）…": "Search residue / chain (e.g. TYR, A:60)…",
+    "全部证据": "All Evidence",
+    "全部类型": "All Types",
+    "仅高频接触": "Persistent Only",
+    "3D 热点热力图": "3D Hotspot Map",
+    "映射到三维热力图": "Map to 3D Heatmap",
+    "清除三维热力图": "Clear 3D Heatmap",
+    "3D 热点热力图 · 占空率映射": "3D Hotspot Heatmap · Occupancy",
+    "导出图表": "Export Chart",
+    "导出数据": "Export Data",
+    "批量添加配体…": "Batch Add Ligands…",
+    "选定 1 个受体并勾选多个配体或对接 Pose，后台依次分析后直接加入本对比矩阵": "Pick 1 receptor and multiple ligands/docking poses to analyze and compare in this matrix",
+    "对应检查": "Check Mapping",
+    "对应设置": "Mapping Options",
+    "更多体系": "More Systems",
+    "等待更新对比": "Pending Comparison",
+    "体系 1": "System 1",
+    "体系 2": "System 2",
+    "当前不足两个已分析体系；请点击右上角「批量添加配体…」一键批量分析多配体／对接 Pose，或在主面板分别分析后保留体系。": "Fewer than 2 analyzed workspaces; click 'Batch Add Ligands…' at top-right to analyze multiple ligands/poses, or analyze complexes in the main panel.",
+    "接触详情": "Contact Details",
+    "体系或对应已变更，正在更新。": "Workspaces or mapping changed; updating…",
+    "原始接触": "Source Contact",
+    "在三维中定位": "Locate in 3D",
+    "差异明细对照上方体系 1 与体系 2；更多体系请在矩阵总览查看。": "Differential table compares System 1 vs System 2 above; see Matrix Overview for more workspaces.",
+    "体系 1 受体": "System 1 Receptor",
+    "体系 2 受体": "System 2 Receptor",
+    "类型 / 证据": "Type / Evidence",
+    "条数 1 / 2": "Count 1 / 2",
+    "体系或对应已变更，更新后显示当前接触差异。": "Workspaces or mapping changed; differences will refresh shortly.",
+    "全部明细": "All Rows",
+    "仅一侧接触": "Unique Only",
+    "有接触位点": "Contacted Sites",
+    "全部受体位点": "All Receptor Sites",
+    "受体残基对应设置": "Receptor Residue Mapping",
+    "编号来源只决定位点名称；选中的体系都参与比较。缺失、突变和无法确认的对应保留为 NA。": "Numbering source only defines site labels; all selected systems are compared. Missing, mutated, or uncertain sites stay NA.",
+    "行编号来源": "Numbering Reference",
+    "受体链对应": "Chain Mapping",
+    "残基明细": "Residue Details",
+    "需核查与未对应": "Needs Check & Unmapped",
+    "受体位点": "Receptor Site",
+    "受体残基": "Receptor Residue",
+    "配体残基": "Ligand Residue",
+    "查看体系": "Inspect System",
+    "编号来源残基": "Reference Residue",
+    "对应残基": "Mapped Residue",
+    "编号来源链": "Reference Chain",
+    "对应受体链": "Mapped Chain",
+    "可比较 / 对齐": "Comparable / Alignment",
+    "双击异常条目，可在主窗口查看该体系的原始证据。": "Double-click any flagged item to inspect its original evidence in the main panel.",
+    "请选择两个已分析体系。": "Select at least two analyzed workspaces.",
+    "共同接触": "Shared",
+    "接触差异": "Differential",
+    "需核查 / NA": "Needs Check / NA",
+    "重新建议对应": "Re-suggest Mapping",
+    "矩阵总览": "Matrix Overview",
+    "差异明细": "Differential Details",
+    "实色 符合判据　空心 候选　— 无接触　NA 不可比较": "Solid: Matched  ·  Hollow: Candidate  ·  —: None  ·  NA: Incomparable",
+    "CSV 表格": "CSV Table",
+    "JSON 数据": "JSON Data",
+    "同受体配体接触对比": "Same-Receptor Ligand Comparison",
+    "① 分别完成两个复合物的分析并保留体系　② 选择参考与对比体系　③ 核对受体链并确认比较。\n受体 A 按序列位点对应，配体 B 可以不同；无需先合并或叠合结构。": "1. Analyze and keep two complexes  2. Pick Reference & Target  3. Verify receptor chains and compare.\nReceptor A is aligned by sequence; Ligand B may differ without merging or superimposing.",
+    "参考体系": "Reference System",
+    "对比体系": "Target System",
+    "参考受体链": "Reference Chain",
+    "对应目标链（可手动指定）": "Mapped Target Chain (Editable)",
+    "一致性 / 双侧覆盖率": "Identity / Mutual Coverage",
+    "对应情况": "Mapping Status",
+    "请先在主界面分别分析两个复合物并保留体系，再打开此窗口；仅加载第二个结构不会创建分析记录。": "Analyze and keep two complexes in the main panel first; loading a second structure alone does not create an analysis record.",
+    "确认对应并比较": "Confirm & Compare",
+    "残基对应明细": "Residue Mapping Details",
+    "拟合与解释": "Fit & Notes",
+    "参考残基": "Reference Residue",
+    "目标残基": "Target Residue",
+    "对比残基": "Target Residue",
+    "对应状态": "Mapping Status",
+    "对应或体系已变更，请确认后比较。": "Mapping or systems changed; confirm to compare.",
+    "共有": "Shared",
+    "新增": "Gained",
+    "丢失": "Lost",
+    "不可比较 / NA": "Incomparable / NA",
+    "参考条数": "Ref Count",
+    "对比条数": "Target Count",
+    "距离 参考 / 对比（Å）": "Distance Ref / Target (Å)",
+    "定位参考接触": "Locate Ref Contact",
+    "定位目标接触": "Locate Target Contact",
+    "批量分析多配体 · 直通指纹对比": "Batch Ligand Screening → Comparison",
+    "批量配体分析（多配体 / 多对接构象）": "Batch Ligand Analysis (Multi-Ligand / Docking Poses)",
+    "选定 1 个受体 A 后勾选多个配体或对接 Pose，后台依次完成分析并保留体系；全部完成后自动打开「配体接触对比」矩阵。": "Choose 1 Receptor A and check multiple ligands or docking poses; analyzes sequentially and opens the Comparison Matrix when done.",
+    "未检测到可用受体对象，请先在 PyMOL 中载入复合物结构。": "No receptor objects detected; load a complex structure in PyMOL first.",
+    "刷新对象": "Refresh Objects",
+    "待测配体 / Pose": "Target Ligands / Poses",
+    "筛选配体名称或对象…": "Filter ligand names or objects…",
+    "展开多态对接 Pose": "Expand Multi-State Docking Poses",
+    "全选": "Select All",
+    "全不选": "Select None",
+    "分析完成后自动打开「配体接触对比」矩阵": "Open Ligand Comparison Matrix upon completion",
+    "请选择受体并勾选至少 2 个待测配体或 Pose。": "Choose a receptor and check at least 2 ligands or poses.",
+    "开始批量分析": "Run Batch Analysis",
+    "按当前 A/B 选区计算重原子溶剂可及面积；只描述几何埋藏，不是结合能。": "Computes heavy-atom solvent-accessible surface area for current A/B selections; geometric burial only (not binding energy).",
+    "沿用该次分析的替代构象和占有率策略；只描述几何埋藏，不是结合能。不包含水和无机金属。": "Uses this analysis's alt-loc and occupancy policy; geometric burial only (not binding energy). Excludes waters and inorganic metals.",
+    "计算面积": "Calculate SASA",
+    "待计算": "Ready",
+    "尚未计算": "Not yet calculated",
+    "三维显示埋藏面积": "Show Buried Surface in 3D",
+    "清除面积表面": "Clear Surface",
+    "导出 CSV / JSON": "Export CSV / JSON",
+    "正在计算…": "Calculating…",
+    "计算中…": "Calculating…",
+    "已取消": "Cancelled",
+    "导出界面面积": "Export Interface SASA",
+    "探针": "Probe",
+    "每原子采样": "Dots / Atom",
+    "受体 A 埋藏 ΔA": "Receptor ΔA",
+    "配体 B 埋藏 ΔB": "Ligand ΔB",
+    "总埋藏 ΔA + ΔB": "Total ΔA + ΔB",
+    "平均界面面积 / 2": "Mean Interface (Δ/2)",
+    "区域": "Side",
+    "残基 / 链": "Residue / Chain",
+    "孤立 SASA / Å²": "Isolated SASA (Å²)",
+    "复合 SASA / Å²": "Complex SASA (Å²)",
+    "复合物 SASA / Å²": "Complex SASA (Å²)",
+    "埋藏面积 / Å²": "Buried ΔSASA (Å²)",
+    "埋藏比例": "Buried %",
+    "选择受体与配体": "Select Receptor & Ligand",
+    "设置同一对分析目标：先确认受体 A，再选择配体 B。": "Set analysis target pair: confirm Receptor A first, then select Ligand B.",
+    "请选择受体蛋白链": "Select receptor protein chain",
+    "待选择受体 A": "Pending Receptor A",
+    "搜索配体、对象、链或残基号": "Search ligands, objects, chains, or residue numbers",
+    "待选择配体 B": "Pending Ligand B",
+    "当前构象没有可选配体。可在主界面 B 行选择蛋白链或输入选区。": "No selectable ligands in this state. Choose a protein chain or enter a selection in row B.",
+    "当前构象没有可选受体蛋白链。请载入受体或在主界面 A 行输入选区。": "No selectable receptor chains in this state. Load a receptor or enter a selection in row A.",
+    "受体 A 与配体 B 已就绪 · 应用后在主界面点击“分析”": "Receptor A & Ligand B ready · click Apply, then Analyze",
+    "需要同时选择受体 A 和配体 B": "Both Receptor A and Ligand B are required",
+    "搜索分析目标": "Search Targets",
+    "搜索对象、链或配体，如 UNL": "Search objects, chains, or ligands (e.g. UNL)",
+    "应用到 A / B": "Apply to A / B",
+    "1  目标 A · 受体蛋白": "1  Target A · Receptor Protein",
+    "2  目标 B · 配体实例": "2  Target B · Ligand Instance",
+    "原子过滤明细": "Atom Filter Diagnostics",
+    "尚无分析结果": "No analysis result yet",
+    "原子统计": "Atom Summary",
+    "运行一次分析即可查看两侧的原子过滤明细。": "Run an analysis to inspect atom filtering diagnostics for both sides.",
+    "暂无结构诊断提示。": "No structural diagnostic warnings.",
+    "未发现原子碰撞或结构警告。": "No steric clashes or structural warnings detected.",
+    "原子碰撞": "Steric Clashes",
+    "结构提示与诊断": "Structural Diagnostics & Warnings",
+    "展开证据": "Show Evidence",
+    "收起证据": "Hide Evidence",
+    "复制当前接触几何证据": "Copy Contact Evidence",
+    "在三维中聚焦此接触": "Focus Contact in 3D",
+    "查看完整几何证据": "View Full Evidence",
+    "仅显示此残基对": "Filter to This Pair",
+    "查看此残基对所有接触": "Inspect All Contacts in Pair",
+    "在二维配体图中查看": "View in 2D Diagram",
+    "复制残基对摘要": "Copy Pair Summary",
+    "GitHub 项目地址": "GitHub Repository URL",
+    "已复制 ✓": "Copied ✓",
+    "比较不同配体或对接 Pose：可在窗口内一键批量分析多配体，矩阵总览看分布，差异明细看接触与距离。": "Compare multiple ligands or docking poses: batch-analyze ligands in-window, view overview matrix, and inspect per-contact differences.",
+    "同一体系的多个已载入 state：统计接触在有效构象中的出现比例。不同配体之间的比较请使用“配体接触对比”。": "Multiple loaded states of the same complex: quantify contact occupancy across valid states. Use 'Compare Ligands' for different ligands.",
+    "计算受体 A 与配体／第二蛋白 B 界面的溶剂可及表面遮蔽量，以及每残基埋藏面积。": "Calculate buried solvent-accessible surface area (ΔSASA) and per-residue burial between Receptor A and Target B.",
+    "来源体系已关闭或正在分析，请重新打开对比窗口。": "Source workspace was closed or is currently analyzing; please reopen the comparison window.",
+    "多构象工具仍在统计原目标，请先完成或取消，再切换目标。": "Ensemble tool is still running on the previous target; finish or cancel before switching.",
+    "此构象的来源已变化，请重新统计后再定位。": "Source structure for this state has changed; re-run ensemble analysis before locating.",
+    "界面面积工具仍在计算上一体系，请先完成或取消，再切换目标。": "Interface SASA tool is still calculating the previous system; finish or cancel before switching.",
+    "未定位多构象记录": "Could not locate ensemble record",
+    "分析任务不能重复启动。": "Analysis job is already running.",
+    "结构图 SVG 过大或包含实体声明。": "Diagram SVG is too large or contains ENTITY declarations.",
+    "结构图不是 SVG。": "Diagram content is not valid SVG.",
+    "无法读取结构图 SVG。": "Unable to parse diagram SVG.",
+    "结构图包含外部或可执行内容。": "Diagram SVG contains external or executable content.",
+    "结构图包含外部链接或事件。": "Diagram SVG contains external links or event handlers.",
+    "结构图包含外部资源。": "Diagram SVG references external resources.",
+    "没有可以导出的分析体系。": "No analyzed workspaces available to export.",
+    "离线交互报告 · 点击图中接触编号或右侧表格查看几何证据。图示表示输入结构与判据下的接触，不代表结合能；二维排布不代表三维距离。": "Offline interactive report · Click any contact on the diagram or table to inspect geometric evidence. 2D layout is not to 3D scale.",
+    "无需安装 PyMOL 或联网即可阅读。保留候选证据状态、原始接触索引和参数；缺少显式氢的候选氢键不会因导出而变为已验证氢键。": "Standalone offline report — no PyMOL or internet required. Preserves candidate status, source indices, and analysis parameters.",
+    "选择一条接触查看详细几何参数。": "Select a contact to inspect detailed geometry.",
+    "搜索残基、链或相互作用类型…": "Filter residues, chains, or interaction types…",
+    "拖动平移 · Ctrl＋滚轮缩放": "Drag to pan · Ctrl+wheel to zoom",
+    "分析参数与结构提示": "Parameters & Diagnostics",
+    "满足距离与角度条件": "Distance & angle verified",
+    "缺显式氢或需复核": "Missing H or needs review",
+    "白底 / 浅色": "Light Mode",
+    "深色模式": "Dark Mode",
+    "打印 / PDF": "Print / PDF",
+    "GitHub 主页": "GitHub",
+    "选择体系": "Select System",
+    "筛选接触总数": "Filtered Contacts",
+    "最近接触距离": "Min Distance",
+    "下载 SVG": "Download SVG",
+    "接触证据": "Contact Evidence",
+    "搜索接触": "Filter contacts",
+    "编号": "#",
+    "缩小": "Zoom out",
+    "放大": "Zoom in",
+    "全部显示": "Show All",
+    "复制引用": "Copy Citation",
+    "几何明细": "Geometry Details",
+    "空间冲突 (< 1.5 Å):": "Steric Clashes (< 1.5 Å):",
+    "插件版本：": "Plugin Version: ",
+    "测量规则版本：": "Rules Version: ",
+    "选区只包含芳香环的一部分，已跳过该环。": "Selection includes only part of an aromatic ring; skipped.",
+    "平面五/六元环只有单键记录，未判为芳香环。如需核对，可载入带键级的配体。": "Planar 5/6-membered ring has only single bonds and was not classified as aromatic. Load ligand with bond orders to verify.",
+    "芳香环键长或平面几何异常，未分析该环。": "Aromatic ring has abnormal bond lengths or planarity; skipped.",
+    "芳香侧链缺少环原子，未分析该环。": "Aromatic side chain is missing ring atoms; skipped.",
+    "若配体对象包含多个构象 state（如 Vina/Glide SDF），自动拆分为独立 Pose 逐个对比": "Automatically split multi-state ligand objects (e.g. Vina/Glide SDF) into individual poses for comparison",
+    "批量分析未产生有效结果，请检查选区与结构。": "Batch analysis produced no valid results; check selections and structures.",
+    "请至少勾选 1 个配体或对接 Pose。": "Check at least 1 ligand or docking pose.",
+    "（已取消剩余项）": " (remaining items cancelled)",
+    "目标选择表达式不能为空。": "Target selection expression cannot be empty.",
+    "state 必须是正整数或 0（当前状态）。": "State must be a positive integer or 0 (current state).",
+    "至少一个目标在指定状态中没有原子坐标。": "At least one target has no atom coordinates in the requested state.",
+    "A 与 B 包含相同原子，请选择互不重叠的两个目标。": "Target A and B share overlapping atoms; choose disjoint targets.",
+    "结果组名可使用英文字母、数字和下划线，首位不能是数字。": "Result group name must use letters, digits, and underscores (cannot start with a digit).",
+    "总览残基标签模式须为 auto、all 或 focus。": "Overview label mode must be auto, all, or focus.",
+    "这次分析已经发布，不能重复提交。": "This analysis has already been committed.",
+    "本次分析的结构来源记录已清除，请重新分析。": "Structure source record was cleared; please re-analyze.",
+    "本次分析的三维结果记录已清除，请重新分析。": "3D result record was cleared; please re-analyze.",
+    "局部展示模式须为 local 或 contact。": "Focus display mode must be local or contact.",
+    "局部环境半径须在 3–10 Å 之间。": "Local context radius must be between 3 and 10 Å.",
+    "本次分析的三维结果组已清除，请重新分析。": "3D result group was cleared; please re-analyze.",
+    "当前接触选择已失效，请重新选择记录。": "Selected contact is no longer valid; please select again.",
+    "新的局部视图已显示，清理上次标注时遇到问题": "New focus view shown; minor issue clearing previous labels",
+    "结构已变化，请重新分析。": "Structure has changed; please re-analyze.",
+    "没有可用的实时结构来源校验。": "Live structure source validation is unavailable.",
+    "恢复全部类型，并清除符合判据或候选的证据筛选。": "Restore all interaction types and clear matched/candidate filters.",
+    "更多类型、证据筛选和判定范围": "More types, evidence filters, and applicability",
+    "点击显示或隐藏这类接触和三维标注。": "Click to show or hide these contacts and 3D labels.",
+    "单击只看这些记录，再次单击恢复原筛选。": "Click to filter to these records; click again to clear.",
+    "没有成功完成的参考配体。": "No completed reference ligand available.",
+    "缺少完整的受体原子快照，无法核对共同受体。": "Complete receptor atom snapshot missing; cannot verify shared receptor.",
+    "受体选区的原子身份不完整，无法比较。": "Incomplete receptor atom identities; cannot compare.",
+    "结构快照包含重复原子身份。": "Structure snapshot contains duplicate atom identities.",
+    "缺少完整接触记录，不能视为零接触结果。": "Contact records missing; cannot treat as zero-contact result.",
+    "请选择一个已完成的参考配体。": "Select a completed reference ligand.",
+    "参考配体尚未成功完成，无法比较。": "Reference ligand analysis did not complete; cannot compare.",
+    "请选择 .csv 文件。": "Please choose a .csv file.",
+    "受体快照包含无效数据。": "Receptor snapshot contains invalid data.",
+    "接触记录的证据状态无效。": "Contact record has invalid evidence status.",
+    "接触记录缺少受体原子身份。": "Contact record is missing receptor atom identity.",
+    "接触记录不属于共同的受体 A 选区。": "Contact record does not belong to the shared Receptor A selection.",
+    "接触记录的距离无效。": "Contact record has invalid distance.",
+    "受体 A 的对象、原子身份、选区、状态或坐标不同；未进行结构对齐。": "Receptor A objects, atom identities, selection, state, or coordinates differ; no alignment applied.",
+    "分析参数不同，无法直接比较。": "Analysis parameters differ; cannot compare directly.",
+    "请选择两个不同的矩阵体系。": "Select two different matrix workspaces.",
+    "矩阵位点与体系数量不一致，无法读取差异明细。": "Matrix site count mismatches system count; cannot read differential details.",
+    "该体系的原始接触没有唯一的矩阵对应。": "Original contact has no unique matrix site mapping.",
+    "明细使用矩阵已经核查的受体对应，不另行对齐、移动或重编号源结构。": "Details reuse the verified receptor mapping without moving, aligning, or renumbering source structures.",
+    "reference / target 字段依次指所选体系 1 / 2；界面“仅体系 1 / 2”不表示亲和力改善或降低。": "Reference/target correspond to System 1/2; 'Sys 1/2 Only' does not imply affinity gain or loss.",
+    "共有按接触类型与证据状态判断，保留两侧原始记录行号、条数和最近报告距离。": "Shared contacts match by type & status, preserving source indices, counts, and min distances.",
+    "不可比较位点保留 NA；没有接触的不可比较位点也保留一条核查记录，未知数量为 null。": "Incomparable sites stay NA; uncontacted NA sites still retain an audit entry with null counts.",
+    "未对应接触逐体系保留，不根据相同残基名称或编号自动配对。": "Unmapped contacts are preserved per system without guessing pairs by name or number.",
+    "该位点没有可确认的唯一对应。": "No verifiable unique mapping for this site.",
+    "未建立该原始接触的双侧对应。": "No bilateral mapping established for this original contact.",
+    "共同": "Shared",
+    "仅体系 1": "Sys 1 Only",
+    "仅体系 2": "Sys 2 Only",
+    "需核查 · NA": "Check · NA",
+    "未建立对应": "Unmapped",
+    "搜索体系 1 或体系 2 的残基名称、位置和链。": "Search residue names, numbers, or chains in System 1 or 2.",
+    "仅一侧接触只包含可比较位点；不可比较的记录单独列为 NA。": "Unique Only includes comparable sites; incomparable entries are listed separately as NA.",
+    "两侧原始接触记录数；— 表示无法判断，0 表示可比较但没有该接触。": "Source contact counts per side (— = incomparable, 0 = comparable with no contact).",
+    "分别列出两侧同类、同证据接触的最近报告距离。不同类型使用不同距离定义。": "Minimum distance per side for the same interaction type & status.",
+    "选择两个已分析体系后，自动显示接触差异。": "Select two analyzed workspaces to view differential contacts automatically.",
+    "对应位点": "Mapped Site",
+    "无可比较接触": "No comparable contacts",
+    "没有符合当前筛选的明细。可清除搜索或切换“全部明细”。": "No rows match current filter. Clear search or switch to 'All Rows'.",
+    "两侧没有可列出的接触差异；未检出接触不代表体系无效。": "No differential contacts found between the two systems.",
+    "原始接触记录：": "Source contacts: ",
+    "距离定义：": "Distance definition: ",
+    "NA 原因：": "NA reason: ",
+    "切换查看该条明细两侧的原始接触。": "Switch to inspect source contacts from either system.",
+    "选择一条原始接触查看测量值。": "Select a source contact to inspect measurements.",
+    "未标记残基": "Unlabeled residue",
+    "未标记原子": "Unlabeled atom",
+    "返回全部接触总览": "Return to All Contacts Overview",
+    "返回当前筛选的全部接触，并恢复进入详情前的取景。快捷键：Alt＋←。": "Return to all filtered contacts and restore previous zoom (Alt+Left).",
+    "构象坐标块长度无效。": "Invalid coordinate block length.",
+    "原子坐标须为实数。": "Atom coordinates must be finite real numbers.",
+    "原子坐标无效。": "Invalid atom coordinates.",
+    "构象原子数无效。": "Invalid state atom count.",
+    "构象原子顺序无效。": "Invalid state atom ordering.",
+    "构象原子顺序不完整或重复。": "State atom order is incomplete or contains duplicates.",
+    "构象坐标对象范围无效。": "Invalid coordinate block object span.",
+    "构象坐标与固定拓扑不一致。": "State coordinates do not match fixed topology.",
+    "请选择两项已完成的分析结果。": "Select two completed analyses.",
+    "分析参数不同，不能把规则变化解释为配体差异；请用相同参数重新分析。": "Analysis parameters differ; re-analyze both systems with identical cutoffs before comparing.",
+    "分析规则版本未知，不能确认接触判据一致；请用相同规则重新分析。": "Unknown rules version; re-analyze with matching rules.",
+    "分析规则版本不同，不能直接比较。": "Rules versions differ; cannot compare directly.",
+    "请选择 CSV 或 JSON 导出。": "Please choose CSV or JSON format.",
+    "比较按受体残基、相互作用类型和证据状态统计，保留原始接触行号。": "Comparison aggregates by receptor residue, interaction type, and status, preserving source indices.",
+    "配体 B 可以不同；共有 / 新增 / 丢失描述对应受体位点与各自配体的接触，并未推断两个配体的原子对应。": "Ligands B may differ; Shared/Gained/Lost refer to receptor-site contacts without inferring ligand atom correspondence.",
+    "距离与接触数量不是结合能或亲和力评分；对齐变换未应用到源结构。": "Distances and counts are not binding-energy scores; alignment transforms are never applied to source coordinates.",
+    "该参考位点未建立唯一可比较对应。": "No unique comparable mapping for this reference site.",
+    "该目标位点未建立唯一可比较对应。": "No unique comparable mapping for this target site.",
+    "可比较": "Comparable",
+    "突变": "Mutated",
+    "残基变体不同": "Variant Differs",
+    "原子范围不同": "Atom Scope Differs",
+    "化学信息不同": "Chemistry Differs",
+    "对应不唯一": "Ambiguous",
+    "不支持": "Unsupported",
+    "参考缺失": "Missing in Ref",
+    "目标缺失": "Missing in Target",
+    "链未对应": "Unmapped Chain",
+    "请选择两个已分析的体系。": "Select two analyzed workspaces.",
+    "尚未比较": "Not yet compared",
+    "导出同受体配体接触对比": "Export Same-Receptor Comparison",
+    "请选择两个不同的已完成分析体系。": "Select two distinct completed workspaces.",
+    "未指定 / 不比较": "Unassigned / Skip",
+    "未对应": "Unmapped",
+    "没有可比较的受体位点；请核对链选择，并查看“残基对应明细”中的具体原因。": "No comparable receptor sites; verify chain selection and inspect Residue Mapping Details.",
+    "可以核对后手动更改目标链。": "You may review and manually reassign the target chain.",
+    "满足判据": "Matched",
+    "无法导出": "Export Failed",
+    "空间变换仅由对应 CA 计算并随 JSON 导出，未应用到原始分子。定位按钮仍使用各体系的原始坐标。": "Cα superposition transform is exported to JSON only and never alters source molecules; Locate uses original coordinates.",
+    "共有 / 新增 / 丢失仅针对相同残基、同一所选重原子范围和相同判据。突变、缺失、歧义和范围不一致的接触标记 NA。": "Shared/Gained/Lost require identical residues, heavy-atom scopes, and cutoffs; mismatches are marked NA.",
+    "两侧配体 B 可以完全不同。比较的是同一受体位点与各自配体的接触，不要求配体具有相同原子、名称或结构。": "Ligands B may be completely different molecules; comparison tracks contacts per aligned receptor site.",
+    "满足判据与候选分别比较；接触数量和几何变化不代表结合能或亲和力。": "Matched and candidate contacts are compared separately; counts and distances are not affinity scores.",
+    "选中的原子": "Selected Atoms",
+    "分析构象中实际选入该侧的全部原子。": "All atoms selected on this side in the analyzed state.",
+    "排除 · 占有率": "Excluded · Occupancy",
+    "严格模式排除所有非正占有率。自动模式可在全零的对象或蛋白链中保留零值坐标。": "Strict excludes all non-positive occupancies; Auto retains all-zero objects/chains.",
+    "排除 · 替代构象": "Excluded · Alt-Locs",
+    "通过占有率筛选后，排除本次未采用的替代构象。": "Alternate conformers excluded after occupancy filtering.",
+    "排除 · 氢、氘、氚": "Excluded · H / D / T",
+    "包括水中的氢。有坐标和键连接的氢仍可用于验证氢键角度。": "Includes water hydrogens. Bonded explicit H atoms are still used for H-bond angles.",
+    "排除 · 不支持的元素": "Excluded · Unsupported Elements",
+    "包括无机金属及其他未纳入直接相互作用判定的元素。": "Includes elements outside direct interaction rules.",
+    "排除 · 水的重原子": "Excluded · Water Heavy Atoms",
+    "水氧可作为水桥中介。此行只统计 A、B 选区内的水。": "Water oxygens can still mediate water bridges; counts waters inside A/B selections.",
+    "可作接触端点的重原子": "Eligible Contact Heavy Atoms",
+    "通过上述筛选的端点原子数。具体作用类型还需满足相应判据。": "Endpoint heavy atoms passing all filters.",
+    "参考 · 自动保留的零值坐标": "Ref · Auto-Retained Zero-Occ",
+    "该数涵盖通过构象筛选的全部零占有率原子，可以包含氢，仅作参考。": "Reference count of all zero-occupancy atoms kept by Auto mode (may include H).",
+    "目标 A、B 的原子筛选计数": "Atom Filtering Breakdown for Targets A & B",
+    "未记录": "Not recorded",
+    "五项排除按表中顺序计数，每个原子只归入一项。自动保留的零值坐标单独列示，其中可能包含氢。氢和水仍可用于氢键角度与水桥判定。": "Exclusions are counted sequentially (each atom counted once). Explicit H and waters remain available for H-bond angles and water bridges.",
+    "未记录逐侧原子统计": "Per-side atom statistics not recorded",
+    "接触端点没有对应的残基结构。": "Contact endpoint lacks a corresponding residue fragment.",
+    "残基排布位置无效。": "Invalid residue layout position.",
+    "已到画布边界。": "Reached canvas boundary.",
+    "已到画布边界": "Reached canvas boundary",
+    "残基不属于当前结构图。": "Residue does not belong to current diagram.",
+    "存在结构、名称、编号或连线交叠；仍可放置。": "Overlap detected with labels or bonds; placement still allowed.",
+    "存在交叠，重叠仅提示": "Overlap detected (advisory only)",
+    "保存的残基排布格式无效。": "Saved residue layout format is invalid.",
+    "保存的局部连线路径无效。": "Saved local route path is invalid.",
+    "这个残基的位置已锁定。": "This residue position is locked.",
+    "保存的残基位置无效。": "Saved residue position is invalid.",
+    "浏览：点击接触查看详情，拖动空白平移": "Browse: click contact for detail · drag blank area to pan",
+    "编辑：拖动结构；Ctrl＋点击选择多个残基进行局部整理": "Edit: drag residues · Ctrl+click multiple to tidy",
+    "请先松开鼠标完成排版，再打开出图预览。": "Release the mouse to finish dragging before opening Export Preview.",
+    "当前结构图尚未生成；请等待排布完成后打开出图预览。": "2D diagram is still generating; wait until layout finishes.",
+    "PNG 图片 (*.png);;SVG 矢量图 (*.svg);;PDF 矢量图 (*.pdf)": "PNG Image (*.png);;SVG Vector (*.svg);;PDF Vector (*.pdf)",
+    "PNG 图片 (*.png);;SVG 矢量图 (*.svg)": "PNG Image (*.png);;SVG Vector (*.svg)",
+    "PNG 图片 (*.png)": "PNG Image (*.png)",
+    "PyMOL 脚本 (*.pml)": "PyMOL Script (*.pml)",
+    "CSV 完整表格 (*.csv)": "Full CSV Table (*.csv)",
+    "CSV 简洁表格 (*.csv)": "Summary CSV Table (*.csv)",
+    "JSON 完整结果 (*.json)": "Full JSON Result (*.json)",
+    "Interaction Inspector 项目 (*.iiproj)": "Interaction Inspector Project (*.iiproj)",
+    "Interaction Inspector 项目 (*.iiproj);;JSON (*.json)": "Interaction Inspector Project (*.iiproj);;JSON (*.json)",
+    "HTML 离线报告 (*.html)": "Offline HTML Report (*.html)",
+    "图片宽度应为 200–16000 像素；分辨率应为 72–1200 DPI。": "Width must be 200–16000 px; DPI must be 72–1200.",
+    "请选择白色、透明或当前界面背景。": "Background must be white, transparent, or current theme.",
+    "出图字号、线宽和留白必须是有限数值。": "Font scale, line scale, and margin must be finite numbers.",
+    "字号比例应为 50–200%；线宽比例应为 40–300%。": "Font scale must be 50–200%; line scale must be 40–300%.",
+    "没有可导出的结构图。": "No diagram available to export.",
+    "图片超过尺寸上限；请减小宽度或缩小筛选范围。": "Image exceeds size limit; reduce width or narrow filters.",
+    "无法创建出图画布，请减小尺寸。": "Unable to allocate canvas; please reduce dimensions.",
+    "图片写入不完整。": "Incomplete image write.",
+    "当前体系": "Current System",
+    "无法编码 PNG 图片。": "Failed to encode PNG image.",
+    "无法保存图片：": "Failed to save image: ",
+    "已导出": "Exported",
+    "旧快照": "Stale Snapshot",
+    "无法创建 SVG 图片。": "Failed to create SVG image.",
+    "无法创建 PDF 图片。": "Failed to create PDF document.",
+    "二维出图支持 PNG、SVG 或 PDF 格式。": "2D export supports PNG, SVG, or PDF.",
+    "复制失败": "Copy Failed",
+    "导出失败": "Export Failed",
+    "配体二维化学相互作用图": "2D Ligand Chemical Interaction Diagram",
+    "点击接触联动三维；双击空白处打开独立窗口。Ctrl 加滚轮缩放，拖动平移。": "Click contact to sync 3D · double-click blank area to pop out · Ctrl+wheel to zoom · drag to pan.",
+    "B 选取": "B Sel.",
+    "B选取": "B Sel.",
+    "残基名称画布坐标无效。": "Invalid residue title canvas coordinates.",
+    "残基名称的接触通道坐标无效。": "Invalid residue title corridor coordinates.",
+    "残基名称互相遮挡，需要调整结构排布。": "Residue titles overlap; adjust layout.",
+    "残基名称朝向一侧需要更大的排布空间。": "More margin needed for outward residue titles.",
+    "可编辑画布 · 重叠仅提示": "Editable Canvas · Overlaps Advisory Only",
+    "取消生成配体图": "Cancel 2D Diagram Generation",
+    "配体图生成进度": "2D Diagram Layout Progress",
+    "动画表示正在生成，阶段与耗时显示在上方。": "Busy indicator while 2D layout runs; stage and elapsed time shown above.",
+    "独立窗口配体化学相互作用图": "Standalone 2D Ligand Interaction Diagram",
+    "滚轮缩放、拖动平移；0适应宽度，1原始大小，F11全屏。": "Wheel zoom · drag pan · 0 Fit Width · 1 Actual Size · F11 Fullscreen.",
+    "F11 全屏，Esc 返回窗口": "F11 Fullscreen · Esc Exit",
+    "A/B 是分析目标身份；链名保留原结构标识，虚线颜色仍表示相互作用类型。": "A/B denote analysis roles; chain IDs stay unchanged; dash colors encode interaction types.",
+    "独立窗口缩放比例": "Standalone Window Zoom",
+    "退出全屏": "Exit Fullscreen",
+    "编辑布局 · 在边框内自由移动残基，重叠仅提示；Esc 取消当前拖动。": "Edit Layout · Drag residues freely within frame (overlaps advisory); Esc cancels drag.",
+    "供体无已连接的显式氢，无法验证 D–H···A 角。": "Donor lacks bonded explicit H; D–H···A angle cannot be verified.",
+    "两种供受方向均可能。": "Both donor–acceptor directions are possible.",
+    "识别化学角色": "Assigning chemical roles",
+    "准备原子与构象": "Preparing atoms & state",
+    "计算氢键、卤键与疏水接触": "Detecting H-bonds, halogen bonds & hydrophobic contacts",
+    "计算盐桥": "Detecting salt bridges",
+    "计算芳香环相互作用": "Detecting π–π & cation–π interactions",
+    "计算单水桥与金属配位": "Detecting water bridges & metal coordination",
+    "汇总接触与证据": "Summarizing contacts & evidence",
+    "计算完成": "Analysis complete",
+    "分析已取消。": "Analysis cancelled.",
+    "occupancy_policy 须为 auto 或 strict。": "occupancy_policy must be auto or strict.",
+    "芳香环取向角容差须大于 0° 且不超过 45°。": "Ring angle tolerance must be in (0°, 45°].",
+    "水桥的最小 A–Ow–B 角不能超过最大角。": "Water-bridge min angle cannot exceed max angle.",
+    "选择包含当前结构中不存在的原子。": "Selection references atoms missing from current structure.",
+    "过滤水、氢及不可用构象后，至少一侧无可分析的重原子或金属离子。": "No analyzable heavy atoms or metal ions remain on at least one side after filtering.",
+    "非标准残基与配体的氢键依赖输入原子类型和键连接，盐桥和阳离子–π 的带电基团依赖显式形式电荷。": "H-bonds on non-standard residues/ligands rely on input atom types & bonds; salt bridges & cation–π rely on explicit formal charges.",
+    "部分原子缺少键连接，其疏水性质和氢键几何可能无法判定。": "Some atoms lack bond connectivity; hydrophobic/H-bond geometry may be incomplete.",
+    "A、B 两个选择都必须包含原子。": "Both Selection A and Selection B must contain atoms.",
+    "A、B 选择包含重叠原子，请使用互不重叠的选择。": "Selection A and Selection B overlap; use disjoint selections.",
+    "不支持的分析参数：": "Unsupported analysis parameter(s): ",
+    "受体 HIS 的互变异构状态未定。": "Acceptor HIS tautomer state is undetermined.",
+    "本次水分子范围内没有可用水氧坐标。": "No usable water oxygen coordinates in water selection.",
+    "所选目标中不包含配位金属离子。": "No coordinating metal ions present in targets.",
+    "显示最近原子对；所有命中原子对保存在明细中。": "Showing nearest atom pair; all matching pairs are saved in details.",
+    "参数超出有效范围：": "Parameter(s) out of valid range: ",
+    "原子 ID 重复：": "Duplicate atom ID: ",
+    "原子坐标无效：": "Invalid atom coordinates: ",
+    "原子占有率无效：": "Invalid atom occupancy: ",
+    "按显式形式电荷识别": "assigned by explicit formal charge",
+    "按残基电荷基团识别": "assigned by standard residue charged group",
+    "带电基团": "charged groups",
+    "汇总构象接触": "Aggregating ensemble contacts",
+    "生成出现率与距离统计": "Computing occupancy & distance stats",
+    "构象统计完成": "Ensemble statistics complete",
+    "构象的所选原子身份不完整。": "Incomplete selected atom identities for this state.",
+    "该构象至少一侧缺少可用重原子。": "At least one side lacks usable heavy atoms in this state.",
+    "出现率仅指有效构象中满足同一规则的比例；不是原子占有率、结合概率或亲和力。": "Occupancy is the fraction of valid states meeting identical criteria (not atomic occupancy or binding affinity).",
+    "精简构象的状态或分析元数据已被修改，请重新统计。": "Ensemble metadata was modified; please re-run.",
+    "接触证据状态无效。": "Invalid contact evidence status.",
+    "接触距离无效。": "Invalid contact distance.",
+    "构象统计已取消。": "Ensemble statistics cancelled.",
+    "构象编号须为互不重复的正整数。": "State indices must be unique positive integers.",
+    "无效的构象化学缓存。": "Invalid ensemble chemistry cache.",
+    "所选原子、残基或键连接发生变化；该构象不计入分母。": "Atoms, residues, or bonds changed; state excluded from denominator.",
+    "分析参数不同；该构象不计入分母。": "Analysis parameters differ; state excluded from denominator.",
+    "分析规则版本不同；该构象不计入分母。": "Rules version differs; state excluded from denominator.",
+    "总构象数": "Total States",
+    "有效构象数": "Valid States",
+    "不可用构象数": "NA States",
+    "显示接触组数": "Displayed Contact Groups",
+    "起始时间": "Initial Time",
+    "导出目录不存在。": "Export directory does not exist.",
+    "接触组 = 残基对 × 相互作用类型 × 证据状态；候选与符合判据分别统计。": "Contact group = Residue Pair × Type × Evidence; Matched and Candidate counted separately.",
+    "距离仅指接触出现时的最小报告距离；无接触构象不补值。": "Distance is the minimum distance across present frames only (absent frames are not imputed).",
+    "出现率以有效构象为分母；失败或不兼容构象为 NA，不作为零接触。": "Occupancy denominator uses valid states only; failed/incompatible states stay NA.",
+    "实线／实色：符合判据；虚线／空心框：候选；斜纹：含 NA 构象。": "Solid: Matched · Dashed/Hollow: Candidate · Hatched: NA states.",
+    "接触组 = 残基对 × 类型 × 证据状态；出现率分母仅含有效构象。": "Contact group = Pair × Type × Status · Valid states only in denominator.",
+    "高频接触 · 出现分布与统计（单击查看距离演变，双击分布区间三维定位）": "Top Contacts · Occupancy Distribution (Click: distance trace · Double-click: locate in 3D)",
+    "构象出现分布": "State Occupancy Timeline",
+    "出现率 / 中位距离": "Occupancy / Median Dist.",
+    "高频接触 · 出现率 / %": "Top Contacts · Occupancy (%)",
+    "每个数据点对应一个已分析构象；未分析的构象不插值。": "Each point is an analyzed state; unanalyzed states are not interpolated.",
+    "横轴使用原始构象编号；构象顺序不一定代表时间。": "X-axis shows original PyMOL state indices (not necessarily chronological).",
+    "画布背景须为 host、light 或 dark。": "Canvas background must be host, light, or dark.",
+    "图表分辨率须在 72–600 dpi 之间。": "Chart DPI must be between 72 and 600.",
+    "完成构象统计后，在此查看接触变化与汇报图。": "Run ensemble statistics to view contact dynamics and publication report charts.",
+    "请选择至少一张图表。": "Select at least one chart panel.",
+    "请先完成构象统计。": "Run ensemble statistics first.",
+    "请至少选择一种图表。": "Select at least one chart panel.",
+    "无法创建图表图片。": "Failed to create chart image.",
+    "图表导出支持 PNG、SVG 或 PDF。": "Chart export supports PNG, SVG, or PDF.",
+    "图表尺寸过大，请减少显示接触组数或缩短图表标题。": "Chart dimensions too large; reduce top contacts or shorten title.",
+    "无法创建图表导出缓冲区。": "Failed to allocate chart export buffer.",
+    "图表写入不完整。": "Incomplete chart write.",
+    "NA · 不可用构象": "NA · Unavailable State",
+    "(候)": "(Cand)",
+    "图表导出为空。": "Exported chart is empty.",
+    "无法保存图表：": "Failed to save chart: ",
+    "无法创建图表图片，请减小分辨率。": "Unable to allocate chart image; reduce DPI.",
+    "无法绘制 PNG 图表。": "Failed to paint PNG chart.",
+    "无法编码 PNG 图表。": "Failed to encode PNG chart.",
+    "无法创建矢量图表。": "Failed to create vector chart.",
+    "单击查看距离演变，双击定位三维接触。": "Click for distance trace · double-click to locate in 3D.",
+    "单击接触行查看距离演变；双击接触分布中的出现区间可定位真实接触构象。": "Click a row for distance trace; double-click any bar segment to jump to that state in 3D.",
+    "使用同一目标对的多个 PyMOL state；不同配体复合物请使用“配体接触对比”。\n例如 100 个有效构象中有 80 个出现某接触，出现率为 80%；失败或不兼容构象不计入分母。\n工具不生成新构象；静态对象读取 state 1。构象未必有时间顺序，出现率不代表亲和力。": "Analyzes multiple PyMOL states of the same complex (use 'Compare Ligands' for different ligands).\nExample: 80/100 valid states = 80% occupancy; failed/incompatible states are excluded from the denominator.\nStatic objects use state 1. Occupancy is geometric prevalence, not binding affinity.",
+    "按残基对、相互作用类型和证据状态统计；失败或原子不匹配的构象记为 NA，不计入有效构象数。": "Grouped by residue pair, type, and status; failed or mismatched states are marked NA and excluded from denominator.",
+    "按证据状态筛选所有视图": "Filter all views by evidence status",
+    "全局最小出现率阈值，同步应用于画板、统计表和热图": "Minimum occupancy threshold applied across report canvas, table, and heatmap",
+    "清除所有筛选条件": "Clear all filters",
+    "排行和出现分布显示出现率最高的前 N 组；数量曲线包含全部筛选接触。": "Ranking & distribution show top N groups; count curve includes all filtered contacts.",
+    "仅调整图表画布和导出背景；插件界面继续使用 PyMOL 侧栏背景。": "Applies to chart canvas and export only; dialog theme follows PyMOL.",
+    "仅用于按时间顺序排列的轨迹；请填写原始相邻帧的实际间隔，不能由帧数推断总时长。": "For chronological trajectories only; enter actual frame interval between consecutive source states.",
+    "原始构象 1 的时间；分析起点不是 1 时，仍按原始构象编号换算。": "Timestamp of original state 1 (used even when Start > 1).",
+    "将各受体残基的多构象接触出现率（0–100%）直接投影着色至三维结构：浅灰=未接触，淡黄→金黄→橙红=核心锚定热点；原受体临时隐藏避免重影，可一键复原": "Project receptor residue occupancy (0–100%) onto 3D structure: gray = 0%, yellow → orange-red = persistent hotspots. Original receptor is temporarily hidden and cleanly restorable.",
+    "删除三维接触热力图副本": "Remove 3D contact heatmap copy and restore receptor",
+    "导出全部接触和构象状态，不受当前筛选及高频接触数量限制。": "Export all contacts and state statuses regardless of current filters or top-N limit.",
+    "将当前汇报画板高清图片直接复制到系统剪贴板，便于粘贴进 PPT / Word": "Copy high-res report chart to clipboard for PowerPoint / Word",
+    "正在准备轨迹读取；按当前步长分析全部所选构象。": "Preparing trajectory reader; analyzing sampled states at current stride.",
+    "等待结果": "Pending",
+    "该构象计算已取消；不计入有效分母。": "State calculation cancelled; excluded from valid denominator.",
+    "核对轨迹来源…": "Validating trajectory sources…",
+    "正在汇总有效构象与接触出现率…": "Aggregating valid states & contact occupancies…",
+    "已清除三维接触热力图并恢复原受体显示。": "Cleared 3D contact heatmap and restored original receptor.",
+    "导出接触变化图": "Export Ensemble Report Chart",
+    "导出完整构象统计": "Export Full Ensemble Statistics",
+    "导出单接触逐帧距离": "Export Per-Frame Contact Distance",
+    "非蛋白选区": "Non-protein selection",
+    "蛋白": "Protein",
+    "起始构象不能大于终止构象。": "Start state cannot exceed End state.",
+    "失败／不兼容构象为 NA，不计入出现率分母；接触组按残基对、类型和证据状态分别统计。": "Failed/incompatible states stay NA (excluded from denominator); groups split by pair, type, and status.",
+    "构象统计失败：": "Ensemble analysis failed: ",
+    "无匹配接触组": "No matching contact groups",
+    "无高于当前阈值的接触": "No contacts above threshold",
+    "当前筛选范围每有效帧活跃数": "Active contacts per valid frame (filtered)",
+    "接触组 = 残基对 × 类型 × 证据状态。图表为逐帧统计的可视化；完整 CSV／JSON 不受当前筛选或前 N 组限制。双击分布区间或热图出现格可定位三维接触。": "Group = Pair × Type × Status. Full CSV/JSON export is unfiltered. Double-click bars or heatmap cells to locate in 3D.",
+    "点击查看异常 NA 构象详情": "Click to inspect NA state details",
+    "轨迹计算队列已关闭。": "Trajectory worker queue closed.",
+    "全部采样构象均有效": "All sampled states valid",
+    "无可用构象": "No valid states",
+    "已取消汇总；没有发布未完成的统计。": "Aggregation cancelled; partial results discarded.",
+    "无法读取构象范围：": "Unable to read state range: ",
+    "尚未分析；批次已取消。": "Not analyzed; run cancelled.",
+    "来源核对已取消；未核对构象不计入有效分母。": "Source validation cancelled; unverified states excluded.",
+    "（已取消，保留已核对结果）": " (cancelled; verified states kept)",
+    "满足规则": "Matched",
+    "图表准备失败：": "Chart preparation failed: ",
+    "三维热力图映射失败：": "3D heatmap mapping failed: ",
+    "复制图表失败：": "Chart copy failed: ",
+    "图表已导出：": "Chart exported: ",
+    "已导出单接触逐帧距离：": "Contact distance trace exported: ",
+    "图表导出失败：": "Chart export failed: ",
+    "已导出：": "Exported: ",
+    "导出失败：": "Export failed: ",
+    "单接触距离导出失败：": "Distance CSV export failed: ",
+    "残基对 / 类型 / 证据": "Residue Pair / Type / Status",
+    "有效": "Valid",
+    "不可用": "NA",
+    "出现": "Present",
+    "未出现": "Absent",
+    "导出当前接触的逐帧状态与真实观测距离（无接触和 NA 不补值），便于 Prism/Origin 绘图": "Export per-frame status & raw distances (no imputation) for Prism / Origin",
+    "单击画板或表格中的接触行\n查看逐帧距离演变": "Click any contact row in the chart or table\nto inspect its per-frame distance trace",
+    "请在完整证据中核对输入坐标与键连接。": "Verify source coordinates and bonds in full evidence.",
+    "导出二维关系图（当前筛选）": "Export 2D Contact Map (Filtered)",
+    "导出当前筛选": "Export Filtered",
+    "导出全部": "Export All",
+    "导出全部结果": "Export All Results",
+    "（旧快照）": " (Stale)",
+    "当前筛选": "Filtered",
+    "全部结果": "All Results",
+    "请先完成当前拖动，再打开二维出图预览。": "Finish dragging before opening 2D Export Preview.",
+    "正在排布二维结构图，完成后打开出图预览。": "Generating 2D diagram; Export Preview will open when ready.",
+    "当前目标没有可绘制的小分子或多肽结构；请检查目标选区。": "No drawable small-molecule or peptide target found; check selections.",
+    "已导出二维关系图": "Exported 2D contact map",
+    "当前导出为结构变化前的旧快照。": "Exporting stale snapshot captured before structure edits.",
+    "CSV 简洁表格": "Summary CSV",
+    "JSON 完整数据": "Full JSON",
+    "请选择扩展名为 .png 或 .svg 的文件。": "Please select a .png or .svg filename.",
+    "无法写入二维关系图。": "Failed to write 2D contact map.",
+    "无法打开二维出图预览": "Unable to open 2D Export Preview",
+    "接触包含不支持的相互作用类型，不能按空白显示。": "Contact contains unsupported interaction type.",
+    "请选择参考体系和至少另一个已分析体系。": "Select a reference workspace and at least one other workspace.",
+    "参考接触包含不在可对应受体蛋白范围内的残基。": "Reference contact includes residues outside mappable receptor chains.",
+    "参考体系无效：": "Invalid reference system: ",
+    "选择体系或修改对应后自动更新；需要时可重新生成当前对比。": "Updates automatically when systems or mappings change.",
+    "各筛选独立：共同接触也可能伴随其它差异。差异按至少两个可比较体系判断。": "Filters are independent; Shared contacts may coexist with differences in other types.",
+    "准备对比中。": "Preparing comparison…",
+    "对照上方体系 1 与体系 2，保留两侧条数、最近距离及原始证据。更多体系请在矩阵总览查看。": "Compares System 1 vs System 2 above with counts, min distances, and raw evidence. Use Matrix Overview for 3+ systems.",
+    "实色为符合判据，空心为候选；— 仅表示可比较但无该类接触，NA 不作为接触丢失。": "Solid = Matched · Hollow = Candidate · — = Comparable none · NA = Incomparable.",
+    "编号来源用于建立受体位点对应，不代表标准答案；可在对应设置中修改。": "Numbering source only sets site labels; change anytime in Mapping Options.",
+    "正在检查所选体系与受体对应。": "Checking selected systems and receptor mappings…",
+    "体系 1 和体系 2 相同，请选择两个不同的已分析体系。": "System 1 and System 2 are identical; choose two distinct workspaces.",
+    "无明确对应": "No clear mapping",
+    "点击切换到“差异明细”并筛选此类记录": "Click to jump to Differential Details filtered to this category",
+    "每组为同一受体位点；各体系分别占一行。点击类型格子查看原始证据。": "Each block is one receptor site (one row per system). Click any type cell for source evidence.",
+    "当前筛选没有位点。可清空搜索、切换“全部受体位点”，或查看“需核查与未对应”。": "No sites match filter. Clear search, switch to 'All Receptor Sites', or check 'Needs Check & Unmapped'.",
+    "当前没有选中的原始接触。": "No source contact selected.",
+    "仅体系 1 / 2：单侧接触　NA：需核查": "Sys 1/2 Only: unique contact  ·  NA: needs review",
+    "导出明细 CSV": "Export Diff CSV",
+    "导出矩阵 CSV": "Export Matrix CSV",
+    "导出明细 JSON": "Export Diff JSON",
+    "导出矩阵 JSON": "Export Matrix JSON",
+    "导出体系 1 / 2 的完整明细，保留 NA 与未对应接触；不受当前筛选影响。": "Export complete System 1/2 differences including NA and unmapped contacts (unfiltered).",
+    "导出完整矩阵，保留全部位点、NA 与未对应接触；不受当前筛选影响。": "Export full matrix including all sites, NA, and unmapped contacts (unfiltered).",
+    "当前明细筛选没有记录。可清除搜索或选择其它变化类型。": "No rows match filter. Clear search or choose another change filter.",
+    "未建立对应位点": "Unmapped site",
+    "此侧未检出该类型与证据状态的接触记录。": "No contact of this type/status detected on this side.",
+    "该位点暂无可回查的原始接触。": "No original contacts recorded at this site.",
+    "双击条目查看原始证据；NA 与未对应均不视为无接触。": "Double-click to inspect source evidence; NA/unmapped are not treated as absent contacts.",
+    "所选体系没有需核查或未对应的接触。": "No flagged or unmapped contacts across selected systems.",
+    "导出体系 1 / 2 完整差异明细": "Export Full System 1/2 Differences",
+    "导出完整接触矩阵": "Export Full Contact Matrix",
+    "收起体系": "Hide Systems",
+    "请在对应设置中选择一个已参与比较的编号来源。": "Choose a numbering reference participating in the comparison.",
+    "编号来源未参与当前对比。": "Numbering reference is not in current comparison.",
+    "当前矩阵筛选没有位点。可清空搜索或切换“全部受体位点”。": "No matrix sites match filter. Clear search or switch to 'All Receptor Sites'.",
+    "该类型没有接触记录。": "No contacts of this type.",
+    "该位点没有原始接触记录。": "No source contacts at this site.",
+    "未对应接触": "Unmapped Contact",
+    "未指定 / NA": "Unassigned / NA",
+    "编号来源无效：": "Invalid numbering reference: ",
+    "自动对应；缺失、突变等位点保留为 NA。": "Auto-mapped; missing or mutated sites remain NA.",
+    "原始接触仅供核查，不参与差异判断。": "Source contacts shown for audit only (excluded from diff logic).",
+    "无法建立对应": "Unable to map",
+    "未对应 / NA：": "Unmapped / NA: ",
+    "电荷中心间距": "Charge centroid distance",
+    "芳环中心间距": "Aromatic ring centroid distance",
+    "阳离子–芳环中心间距": "Cation–ring centroid distance",
+    "两端原子间距": "Endpoint heavy-atom distance",
+    "卤素–受体间距": "Halogen–acceptor distance",
+    "金属–配位原子间距": "Metal–ligand atom distance",
+    "实色：符合判据；空心：候选": "Solid: Matched · Hollow: Candidate",
+    "NA · 不可比较": "NA · Incomparable",
+    "可比较，该类型无接触。": "Comparable; no contact of this type.",
+    "三维定位的接触记录无效。": "Invalid contact record for 3D focus.",
+    "当前接触不在所选残基对中。": "Current contact is not in selected residue pair.",
+    "分析来源对象已移除，请重新分析后定位。": "Source object removed; re-analyze before locating.",
+    "原子标识或坐标已改变，请重新分析后定位。": "Atom IDs or coordinates changed; re-analyze before locating.",
+    "返回": "Back",
+    "三维定位": "Locate 3D",
+    "恢复定位前的三维视角": "Restore 3D view before focusing",
+    "在三维视窗中定位当前接触": "Focus current contact in 3D viewport",
+    "结构已变化，旧快照无法用于三维定位。请重新分析。": "Structure changed; stale snapshot cannot focus in 3D. Please re-analyze.",
+    "相互作用 · 证据审阅": "Interaction · Evidence Review",
+    "已筛选接触": "Filtered Contacts",
+    "返回原视图": "Restore View",
+    "恢复原视图时遇到问题": "Issue restoring previous view",
+    "清理定位标注时遇到问题": "Issue clearing focus labels",
+    "三维定位提示": "3D Focus Notice",
+    "二维残基接触关系图": "2D Residue Contact Map",
+    "上下键选择残基对，回车或空格定位与返回。Ctrl 加滚轮缩放，拖动空白平移。": "Up/Down select pair · Enter/Space toggle 3D focus · Ctrl+wheel zoom · drag pan.",
+    "二维图节点排序方式": "2D Map Node Sort Order",
+    "切换节点排序：减少交叉、按残基编号或按接触数降序": "Sort nodes by minimal crossings, residue number, or contact count",
+    "复制二维关系图到剪贴板": "Copy 2D Contact Map",
+    "将当前筛选的二维残基关系图高清复制到剪贴板，可直接粘贴至 PPT / Word": "Copy filtered 2D contact map to clipboard for PowerPoint / Word",
+    "缩小二维图": "Zoom Out 2D Map",
+    "放大二维图": "Zoom In 2D Map",
+    "二维图适应宽度": "Fit 2D Map to Width",
+    "恢复可读大小，按宽度排列；大量节点可纵向滚动。": "Reset readable zoom fitted to width; scroll vertically for large maps.",
+    "二维关系图支持导出 PNG 或 SVG 格式。": "2D Contact Map supports PNG or SVG export.",
+    "当前筛选没有可显示的接触。": "No contacts match current filters.",
+    "当前没有可导出的二维关系图。": "No 2D contact map available to export.",
+    "实线：符合判据　虚线：候选　·　仅包含当前筛选记录": "Solid: Matched  ·  Dashed: Candidate  ·  Filtered records only",
+    "二维图过大，超过 PNG 图片上限；请先缩小筛选范围后再导出。": "2D map exceeds PNG size limit; narrow filters before exporting.",
+    "二维图过大，无法创建图片；请先缩小筛选范围。": "2D map too large to render; narrow filters first.",
+    "仅包含当前筛选记录。": "Includes filtered records only.",
+    "点击查看这类接触并在三维中定位；再次点击返回原视图。": "Click to inspect and locate in 3D; click again to restore view.",
+    "无法创建 SVG 二维关系图。": "Failed to create 2D map SVG.",
+    "SVG 写入不完整。": "Incomplete SVG write.",
+    "无法保存 SVG：": "Failed to save SVG: ",
+    "表面采样点数须为 32–4096 的整数。": "Dots/atom must be an integer between 32 and 4096.",
+    "探针半径须为 0.1–5.0 Å。": "Probe radius must be 0.1–5.0 Å.",
+    "界面面积计算的 A/B 原子不能重叠。": "Target A and B atoms cannot overlap for SASA calculation.",
+    "两侧均需至少一个符合原分析过滤策略的重原子。": "Both sides need at least one heavy atom passing analysis filters.",
+    "基于当前冻结坐标的几何面积；不是结合能或亲和力。": "Geometric burial on frozen coordinates (not binding energy or affinity).",
+    "界面面积计算已取消。": "Interface SASA calculation cancelled.",
+    "存在同坐标、同半径的重原子，面积归属不确定；请检查重叠原子。": "Coincident heavy atoms with identical radii detected; check overlapping atoms.",
+    "冻结坐标计算完成；三维表面只在插件创建的副本上着色，不改原始坐标或 B 因子。": "SASA complete; 3D surface colors a plugin copy without altering source coordinates or B-factors.",
+    "面积计算已取消；没有发布部分结果。": "SASA calculation cancelled; partial results discarded.",
+    "没有可用面积结果": "No SASA result available",
+    "计算失败": "Calculation Failed",
+    "面积副本名称已被占用，请关闭并重新打开此窗口。": "Surface copy name already in use; reopen this dialog.",
+    "插件副本表面：蓝 → 青 → 黄 → 红表示每残基埋藏面积递增；灰色为 0。原结构保持不变。": "Plugin copy surface: blue → cyan → yellow → red indicates increasing buried ΔSASA (gray = 0). Source unchanged.",
+    "其余提示见 JSON。": "See JSON export for additional warnings.",
+    "计算失败：": "Calculation failed: ",
+    "不能显示三维：": "Cannot display 3D surface: ",
+    "无法建立面积表面：": "Failed to build SASA surface: ",
+    "准备生成任务": "Preparing task",
+    "配体图适应画布": "Fit 2D Diagram to Canvas",
+    "绘制配体图": "Rendering 2D diagram",
+    "配体图生成失败 · 可重新排布": "2D layout failed · Retry from Layout menu",
+    "可切换回“配体图”重试，或在“布局”菜单选择重新排布；分析数据已保留。": "Switch back to 2D Diagram or retry via Layout menu; analysis results are preserved.",
+    "正在拖动 · 连线实时跟随，重叠仅提示；边框内松手保留，Esc 取消。": "Dragging · lines follow live (overlaps advisory); drop inside frame or press Esc.",
+    "已保留此位置；可继续调整或撤销。": "Position saved; continue adjusting or Undo.",
+    "已移动整个残基图并重连端点；原始三维坐标未改变。": "Residue moved and contacts re-routed; original 3D coordinates unchanged.",
+    "区域：": "Regions: ",
+    "目标中没有可绘制的小分子或多肽链。\n请检查目标选区与结构快照。": "No drawable small molecule or peptide chain in targets.\nCheck selections and structure snapshot.",
+    "准备化学结构": "Preparing chemical graph",
+    "优化残基与连线布局": "Optimizing residue & route layout",
+    "准备图形": "Building graphics",
+    "已取消排布 · 保留上一张图": "Layout cancelled · previous diagram kept",
+    "已取消生成配体图": "2D diagram generation cancelled",
+    "A/B 表示分析目标身份，链名保留原结构标识。标题颜色区分区域，虚线颜色表示相互作用类型。": "A/B denote analysis roles; chain IDs preserved; pill colors show regions; dashes show interaction types.",
+    "请先点击选择残基；Ctrl＋点击可多选。": "Click a residue first; Ctrl+click to multi-select.",
+    "所选残基均已锁定，请先解锁再整理。": "All selected residues are locked; unlock before tidying.",
+    "正在后台整理所选残基；其它位置保持不动，可继续浏览或取消。": "Tidying selected residues in background; others stay fixed.",
+    "当前局部布局已是本次搜索中更优的位置，未修改。": "Current local placement is already optimal; unchanged.",
+    "已局部整理所选残基，保留其它位置；可一步撤销。": "Tidied selected residues; other positions preserved (Undo available).",
+    "局部整理未完成，原布局已保留：": "Local tidy incomplete; previous layout kept: ",
+    "当前结构图尚未生成；请等待后台排布完成后导出。": "2D diagram is still generating; wait before exporting.",
+    "多肽化学相互作用图": "Peptide Chemical Interaction Diagram",
+    "A/B 为分析目标身份，链名保留原结构标识。": "A/B denote analysis roles; chain IDs preserved.",
+    "无法写入配体图；请检查文件路径。": "Unable to write 2D diagram; check file path.",
+    "本次结果没有完整化学结构快照。\n重新分析后可显示配体的二维化学图。": "No chemical structure snapshot in this result.\nRe-analyze to generate the 2D ligand diagram.",
+    "配体图生成失败": "2D diagram generation failed",
+    "正在更新配体图 · 保留上一张图": "Updating 2D diagram · keeping previous view",
+    "排布未完成，保留上一张图：": "Layout incomplete; keeping previous diagram: ",
+    "化学结构图无法生成：": "Unable to generate 2D chemical diagram:",
+    "生成失败": "Generation Failed",
+    "编辑布局 · 在边框内拖动残基，重叠仅提示；Esc 取消，布局菜单可撤销。": "Edit Layout · Drag residues within frame (overlaps advisory); Esc cancels, Undo in Layout menu.",
+    "配体图支持 PNG 或 SVG 格式。": "2D diagram supports PNG or SVG.",
+    "长虚线：符合判据": "Dashed: matched",
+    "点线：候选": "Dotted: candidate",
+    "无法写入配体图：": "Unable to write 2D diagram: ",
+    "配体图写入不完整：": "Incomplete 2D diagram write: ",
+    "无法保存配体图：": "Unable to save 2D diagram: ",
+    "化学结构快照无法读取：": "Unable to read chemical snapshot:",
+    "已保存的排布不再适合当前结构，已恢复自动排布。": "Saved layout no longer matches structure; restored auto-layout.",
+    "化学结构图无法绘制：": "Unable to render 2D diagram:",
+    "连线实时跟随；松手保留，Esc 取消": "Lines follow live · drop to keep · Esc to cancel",
+    "当前 PyMOL 没有 Qt SVG 组件；请选择 PNG 格式。": "Qt SVG module unavailable; please choose PNG.",
+    "配体图超过图片上限；请缩小筛选范围后导出。": "2D diagram exceeds size limit; narrow filters before exporting.",
+    "无法创建配体图图片；请缩小筛选范围。": "Unable to allocate 2D diagram image; narrow filters.",
+    "再次点击返回原视图。": "Click again to restore view.",
+    "忽略了格式无效的键记录。": "Ignored malformed bond record(s).",
+    "复杂环系布局可能存在键长形变；连接关系以源结构为准。": "Complex ring systems may show 2D bond distortion; connectivity follows source structure.",
+    "复杂图布局存在原子重叠；请结合三维结构查看。": "Complex 2D layout has minor atom overlaps; cross-check in 3D.",
+    "残基对与相互作用": "Residue Pairs & Interactions",
+    "残基对显示记录条数，接触显示测量距离（Å）。": "Pairs show contact counts; child rows show measured distances (Å).",
+    "未提供两段距离": "Leg distances unavailable",
+    "位置已锁定": "Position locked",
+    "拖动整个残基图；布局菜单可锁定或撤销": "Drag whole residue; lock or undo in Layout menu",
+    "未提供身份": "Identity not provided",
+    "所显示区域的主链轮廓": "Backbone contour of displayed region",
+    "接触索引 · 距离 / Å": "Contact Index · Distance (Å)",
+    "缺少 Cα 轮廓": "Missing Cα contour",
+    "带电基团中心间距": "Charged-group centroid distance",
+    "当前筛选中没有多肽接触": "No peptide contacts in current filter",
+    "未命名": "Unnamed",
+    "保存分析项目": "Save Analysis Project",
+    "打开分析项目": "Open Analysis Project",
+    "恢复项目结构与分析…": "Restoring project structures & analyses…",
+    "导出离线交互报告": "Export Offline HTML Report",
+    "二维图仍在排布，请等待完成后保存或导出报告。": "2D diagram is still laying out; wait before saving or exporting.",
+    "请先完成一次分析，再保存项目。": "Run an analysis before saving a project.",
+    "请等待当前分析完成，或先取消分析。": "Wait for current analysis to finish or cancel it first.",
+    "请先完成或取消当前分析。": "Finish or cancel current analysis first.",
+    "三维结构为独立副本，原对象未覆盖": "3D structures restored as independent copies",
+    "离线快照，仅恢复二维与表格": "Offline snapshot (2D & tables only)",
+    "已取消载入，当前分析未改变。": "Load cancelled; current analysis unchanged.",
+    "项目离线快照，未恢复三维副本。": "Offline project snapshot; 3D copies not restored.",
+    "项目未载入": "Project Not Loaded",
+    "项目保存失败": "Project Save Failed",
+    "报告导出失败": "Report Export Failed",
+    "不支持的项目格式或版本。请选择本插件导出的 .iiproj 文件。": "Unsupported project format/version. Choose a .iiproj file exported by this plugin.",
+    "目标文件夹不存在。": "Destination folder does not exist.",
+    "两个目标互不重叠。": "Targets are disjoint.",
+    "已从受体 A 中排除目标 B 所在的完整残基。": "Excluded complete residues containing Target B from Receptor A.",
+    "已关闭同链区域自动排除，两个目标仍有重叠。": "Auto-exclude is off and targets still overlap.",
+    "两个目标完全相同，请为目标 B 选择链内的残基或区域。": "Both targets are identical; choose a residue/region inside the chain for Target B.",
+    "目标 B 仅部分位于受体 A 内，请使用链内完整包含的目标区域。": "Target B only partially overlaps Receptor A; choose a region fully inside the chain.",
+    "自动排除仅适用于同一对象、片段和链内的目标区域。": "Auto-exclude applies only to intra-chain regions within the same object and segment.",
+    "排除目标 B 所在的完整残基后，受体 A 没有剩余原子。": "No atoms remain in Receptor A after excluding Target B's residues.",
+    "请选择 .csv 或 .json 文件。": "Please select a .csv or .json file.",
+    "受体 A 中没有可用于对应的蛋白残基。请选择蛋白作为受体 A。": "No mappable protein residues in Receptor A; choose a protein for Receptor A.",
+    "链序列一致性或双侧覆盖率不足，未将其作为可比较对应。": "Insufficient sequence identity or mutual coverage for comparable chain mapping.",
+    "没有达到一致性及覆盖要求的目标链。": "No target chain meets identity & coverage thresholds.",
+    "存在等价目标链，请手动指定链对应。": "Equivalent target chains detected; assign chain mapping manually.",
+    "目标链对应存在竞争或等价参考链，请手动指定。": "Competing equivalent reference chains detected; assign manually.",
+    "氢名称、补氢范围或输入类型标注不同；重原子化学与分析角色一致，可比较。": "H naming/protonation annotations differ; heavy-atom chemistry & roles match (comparable).",
+    "对应仅按明确的序列位点建立；CA 拟合只计算变换，不修改输入结构。": "Mapping uses unambiguous sequence positions; Cα fit computes transform only without moving structures.",
+    "缺失、突变、所选重原子范围不同或有歧义的位点记为不可比较，不计作接触丢失。": "Missing, mutated, scope-mismatched, or ambiguous sites stay NA (never counted as lost contacts).",
+    "未指定目标链。": "Target chain unassigned.",
+    "对应位点的残基类型不同。": "Residue types differ at aligned site.",
+    "残基变体或质子化标签不同。": "Residue variant or protonation label differs.",
+    "对应残基的所选重原子名称或元素不同。": "Selected heavy-atom names or elements differ.",
+    "对应残基的重原子上下文、形式电荷、键级、共价连接或实际供受体角色不同。": "Heavy-atom chemistry, formal charge, bond orders, connectivity, or donor/acceptor roles differ.",
+    "当前三维视口尺寸无效。": "Invalid 3D viewport size.",
+    "本次分析没有有效的三维来源，请重新分析后导出图片。": "No valid 3D source for this analysis; re-analyze before exporting.",
+    "三维图片须使用 .png 扩展名。": "3D scene image must use a .png extension.",
+    "图片保存目录不存在。": "Image output directory does not exist.",
+    "脚本须使用 .pml 扩展名。": "Script must use a .pml extension.",
+    "脚本保存目录不存在。": "Script output directory does not exist.",
+    "导出包含精确视角矩阵、光照参数与 ray 命令的 PyMOL 脚本": "Export a reproducible PyMOL .pml script with exact camera matrix, lighting, and ray commands",
+    "渲染当前三维视图并直接复制到系统剪贴板，便于粘贴至 PPT / Word": "Ray-trace current 3D view and copy straight to clipboard for PowerPoint / Word",
+    "正在渲染并复制到剪贴板，请稍候…": "Rendering and copying to clipboard, please wait…",
+    "正在渲染图片，请稍候…": "Rendering 3D image, please wait…",
+    "结构已变化，请重新分析后导出图片。": "Structure changed; re-analyze before exporting image.",
+    "PyMOL 没有生成所需尺寸的图片。": "PyMOL failed to produce the requested image dimensions.",
+    "无法写入 PNG 图片。": "Failed to write PNG image.",
+    "已导出可复现脚本：": "Exported reproducible script: ",
+    "脚本导出失败：": "Script export failed: ",
+    "无法读取渲染图像写入剪贴板。": "Unable to read rendered image into clipboard.",
+    "复制失败：": "Copy failed: ",
+    "图片导出失败：": "Image export failed: ",
+    "该 PyMOL 选区已不存在，请重新选择。": "That PyMOL selection no longer exists; please reselect.",
+    "选区为空，请在三维窗选中残基，或选择其他命名选区。": "Selection is empty; select residues in 3D or pick another named selection.",
+    "自动：仅当整个对象或整条蛋白链的占有率全为零时，将零视为未提供，保留这些原子。只要同一条蛋白链中有正占有率原子，链内零占有率原子仍会被排除。\n严格：始终排除占有率为零的原子。": "Auto: retains zero-occupancy atoms only when the entire object or chain is all-zero; mixed chains still exclude zero-occupancy atoms.\nStrict: always excludes zero-occupancy atoms.",
+    "实时切换插件界面、二维结构图、统计图表与论文导出图的语言。": "Live-switch language across UI, 2D diagrams, ensemble charts, and exported publication figures.",
+    "局部环境半径": "Context Radius",
+    "以当前接触的完整两端残基为中心，显示该范围内的邻近残基。": "Display neighboring residues within this radius around both interacting endpoints.",
+    "原子名称贴近对应原子显示，与简洁 CSV 对应；密集时优先保留当前接触的标注。": "Place atom labels near interacting atoms matching summary CSV.",
+    "保留当前朝向、位置与缩放，只更新高亮和标注。": "Keep current camera orientation and zoom while updating highlights.",
+    "将所有几何判据与三维显示选项重置为默认值": "Reset all geometric cutoffs and 3D display options to defaults",
+    "无法调整残基标签": "Unable to update residue labels",
+    "无法调整局部展示": "Unable to update focus style",
+    "无法调整指示线": "Unable to update dash radius",
+    "当前筛选中没有该配体的接触；完整配体结构仍保留。": "No contacts for this ligand under current filter; full ligand structure kept.",
+    "请先完成一次相互作用分析。": "Run an interaction analysis first.",
+    "当前分析没有接触记录，无法界定结合口袋。": "No contacts in current analysis to define a binding pocket.",
+    "缺少结构原子信息，无法生成口袋表面。": "Atom records missing; cannot build pocket surface.",
+    "未能筛选出可绘制口袋表面的受体原子。": "No receptor atoms found for pocket surface.",
+    "当前筛选结果没有可映射的接触残基。": "No filtered contact residues to map onto 3D heatmap.",
+    "缺少受体选区，无法创建三维热力图。": "Receptor selection missing; cannot build 3D heatmap.",
+    "结构已变化，无法生成口袋表面：": "Structure changed; cannot build pocket surface: ",
+    "原结构中的原子已删除、重排或对象已被替换，请重新分析。": "Source atoms were deleted, reordered, or replaced; please re-analyze.",
+    "结构坐标、化学信息或选区内容已变化，请重新分析。": "Coordinates, chemistry, or selection changed; please re-analyze.",
+    "无法核对分析来源，请重新分析。": "Unable to validate source structure; please re-analyze.",
+    "读取期间结构原子发生变化，请重新分析。": "Structure changed during read; please re-analyze.",
+    "结构已改变，请关闭此窗口后重新选择。": "Structure changed; close this dialog and reselect.",
+    "匹配的分析目标": "Matching Targets",
+    "目标 A：受体蛋白链": "Target A: Receptor Protein Chain",
+    "目标 B：配体实例": "Target B: Ligand Instance",
+    "受体 A 与配体 B 有重叠原子，请重新选择。": "Receptor A and Ligand B share overlapping atoms; please reselect.",
+    "没有匹配目标，请修改搜索词。": "No matching targets; refine your search.",
+    "目标为空或存在重叠，请重新选择受体 A 与配体 B。": "Targets are empty or overlapping; reselect Receptor A and Ligand B.",
+    "目标已改变，请刷新目标后重新选择。": "Targets changed; refresh and select again.",
+    "当 B 是 A 同一条链内的一部分时，从 A 排除 B 涉及的完整残基；B 保持原选择。相同目标、跨链或部分交叠不会自动处理。": "When B is a subregion of chain A, automatically excludes B's full residues from A while keeping B unchanged.",
+    "取消本次分析": "Cancel Analysis",
+    "单击表头按残基对、类型或距离排序": "Click column headers to sort by residue pair, type, or distance",
+    "搜索相互作用残基": "Search Interacting Residues",
+    "匹配任一侧的链、残基名或编号。例如 A:ASP231、ASP、231 或 A:。": "Matches chain, residue name, or number on either side (e.g. A:ASP231, ASP, 231, or A:).",
+    "从 PyMOL 选区筛选接触": "Filter Contacts by PyMOL Selection",
+    "选区": "Selection",
+    "从 PyMOL 当前选区或命名选区筛选接触": "Filter contacts by current or named PyMOL selection",
+    "筛选类型、证据和PyMOL选区": "Filter Types, Evidence & PyMOL Selection",
+    "按相互作用类型、符合/候选证据或 PyMOL 选区筛选。": "Filter by interaction type, matched/candidate status, or PyMOL selection.",
+    "查看本次分析的结构提示与注意事项": "View structural diagnostics and warnings",
+    "展开或收起详细证据": "Expand or collapse full evidence",
+    "复制当前接触的完整几何证据与原子标识": "Copy full geometric evidence and atom IDs",
+    "复制单行论文级接触描述（Ctrl+Shift+C）": "Copy single-line publication citation (Ctrl+Shift+C)",
+    "可逆三维舞台：开关半透明结合口袋表面与白底汇报预览（绝不改动原结构）": "Reversible 3D Stage: toggle translucent pocket surface and white publication stage (never alters source)",
+    "实时调节结合口袋表面的透明度（0% 不透明 — 85% 极透明，默认 40%）": "Live-adjust pocket surface transparency (0% opaque – 85% translucent, default 40%)",
+    "从两个目标开始": "Start with Two Targets",
+    "选择两个不重叠的结构区域，支持蛋白–配体和蛋白–蛋白分析。": "Pick two disjoint structural regions for protein–ligand or protein–protein analysis.",
+    "使用当前 PyMOL 选区（sele）": "Use Current PyMOL Selection (sele)",
+    "取消中…": "Cancelling…",
+    "已取消分析": "Analysis Cancelled",
+    "复查结构并生成标注…": "Validating structure & building 3D labels…",
+    "已取消分析，保留原有结果": "Cancelled; previous result kept",
+    "分析失败": "Analysis Failed",
+    "无匹配接触": "No Matching Contacts",
+    "筛选": "Filtered",
+    "重置会清除搜索、类型、证据和选区条件，保留分析参数。": "Reset clears search, type, evidence, and selection filters while keeping cutoffs.",
+    "改变三维选区后，可从“选区”菜单重新读取。": "After changing 3D selections, reload from the Selection menu.",
+    "三维定位 / 切换聚焦": "Focus / Toggle in 3D",
+    "复制单行论文引用（Ctrl+Shift+C）": "Copy Single-Line Citation (Ctrl+Shift+C)",
+    "复制完整几何证据": "Copy Full Geometric Evidence",
+    "点击三维定位": "Click to locate in 3D",
+    "已还原全部三维舞台效果。": "Restored all 3D stage effects.",
+    "可搜索对象、链、配体名或残基号；需要更大范围或表达式时打开“高级选择”。": "Search objects, chains, ligands, or residue numbers; use Advanced for whole objects or raw expressions.",
+    "配体接触对比：矩阵总览与双体系差异明细": "Compare Ligands: Matrix Overview & Differential Details",
+    "多构象接触统计：汇报画板、出现率与热图": "Ensemble Statistics: Report Canvas, Occupancy & Heatmap",
+    "界面埋藏面积（SASA）与三维表面着色": "Buried Interface Area (SASA) & 3D Surface Coloring",
+    "当前分析尚未完成，请完成后再查看对比接触。": "Wait for current analysis to complete before locating comparison contacts.",
+    "使用命名选区": "Use Named Selection",
+    "重新读取选区": "Reload Selection",
+    "下方仍显示上次分析结果。": "Showing previous analysis result below.",
+    "结构已变化，当前结果为旧快照。请重新分析。": "Structure changed; showing stale snapshot. Please re-analyze.",
+    "受体 A 和配体／第二蛋白 B": "Receptor A and Ligand / Partner B",
+    "选区为空，请检查目标和构象。": "Selection is empty; check targets and state.",
+    "目标已就绪": "Targets Ready",
+    "点击上方“分析”，查看当前构象的残基接触与几何证据。": "Click Analyze above to inspect contacts and geometric evidence.",
+    "读取结构…": "Reading structure…",
+    "正在取消，不会提交部分结果…": "Cancelling; no partial results will be committed…",
+    "当前分析没有结构提示": "No structural warnings for this analysis",
+    "判定范围和原因": "Applicability & Reasons",
+    "未选择": "None selected",
+    "展开完整几何证据": "Expand full geometric evidence",
+    "返回紧凑证据摘要": "Return to compact evidence summary",
+    "仅筛选受体残基：": "Filter to Receptor Residue: ",
+    "仅筛选配体残基：": "Filter to Ligand Residue: ",
+    "清除残基搜索": "Clear Residue Filter",
+    "检测到跨选区直接共价连接（不计入非共价接触统计）：": "Cross-selection covalent bonds detected (excluded from non-covalent counts):",
+    "已复制接触描述：": "Copied citation: ",
+    "舞台 ●": "Stage ●",
+    "已清除结合口袋表面副本。": "Cleared translucent pocket surface.",
+    "配体、第二蛋白或同链区域 / 目标 B": "Ligand, Partner Protein, or Intra-Chain Region / Target B",
+    "第一个分析目标，通常选择受体蛋白。": "First analysis target (typically receptor protein).",
+    "第二个分析目标，可选择小分子、多肽、另一条蛋白或同链残基区域。": "Second target: small molecule, peptide, partner protein, or intra-chain region.",
+    "无法定位对比结果": "Unable to Locate Comparison Contact",
+    "本次无接触": "No contacts in selection",
+    "分析来源已变化。": "Source structure has changed.",
+    "配体／第二蛋白 B": "Ligand / Partner B",
+    "PyMOL 无法解析选区。": "PyMOL could not parse selection expression.",
+    "请检查 A、B 的选区表达式；识别到的目标可直接从下拉框选择。": "Check A/B expressions or choose detected targets from the dropdowns.",
+    "受体 A 与配体／第二蛋白 B 均已就绪，可以开始分析。": "Receptor A and Ligand / Partner B are ready to analyze.",
+    "未提交结果": "Result Not Committed",
+    "残基搜索：": "Search: ",
+    "证据：": "Evidence: ",
+    "启用类型：": "Types: ",
+    "三维标注": "3D Labels",
+    "结构诊断与分析适用性": "Structural Diagnostics & Applicability",
+    "注意": "Note",
+    "✓ 当前体系结构完整，未发现需要人工复核的异常结构提示。": "✓ Structure looks complete — no diagnostic warnings require manual review.",
+    "已切换白底汇报舞台（无雾柔和光影）；再次点击即恢复原场景。": "Switched to Publication White Stage (soft lighting, fog off); click again to restore.",
+    "已恢复原始 PyMOL 背景与光影设置。": "Restored original PyMOL background and lighting.",
+    "无法清除标注": "Unable to Clear Labels",
+    "读取 PyMOL 选区时遇到问题": "Error reading PyMOL selection",
+    "清理旧标注时遇到问题": "Issue clearing previous labels",
+    "标注同步提示": "3D Label Sync Notice",
+    "无法读取当前选区": "Unable to read selection",
+    "选区表达式无效": "Invalid selection expression",
+    "同步三维筛选时遇到问题": "Issue syncing 3D filters",
+    "无法定位共价键": "Unable to locate covalent bond",
+    "无法定位冲突对": "Unable to locate steric clash",
+    "舞台切换失败": "Stage toggle failed",
+    "无法生成口袋表面": "Unable to build pocket surface",
+    "异号电荷基团": "Oppositely charged groups",
+    "本次结构与指定水分子范围内没有可用的水氧坐标，无法评估单水桥。": "No usable water oxygen coordinates found; water bridges not evaluated.",
+    "同一水氧连接两端；主距离为两目标重原子间距，主角度为 A–Ow–B。": "Single bridging water connects both sides; primary distance is heavy-atom endpoint distance, angle is A–Ow–B.",
+    "至少一段缺少供体氢坐标或供受体化学角色未定。": "At least one leg lacks donor H coordinates or has ambiguous donor/acceptor roles.",
+    "存在多种可行供受方向；明细给出显式角度证据优先的一种。": "Multiple donor–acceptor orientations possible; showing best angle-verified geometry.",
+    "水氧所在对象占有率全零，已按自动模式使用其坐标。": "Bridging water object has all-zero occupancy; retained under Auto policy.",
+    "已保存选区": "Saved Selection",
+    "无法切换体系": "Unable to Switch Workspace",
+    "来源已变化，请重新分析后再进行三维定位。": "Source changed; re-analyze before 3D focusing.",
+    "分析记录": "Analysis Record",
+    "支持": "Supported",
+    "不支持的线形图标：": "Unsupported line icon: ",
+    "不支持的排序方式：": "Unsupported sort mode: ",
+    "不支持的空间搜索方式。": "Unsupported spatial search backend.",
+    "未知的结果视图：": "Unknown result view: ",
+    "已保存选区快照，与搜索文字及类型筛选共同生效。": "Selection snapshot saved; combines with residue search and type filters.",
+    "改变三维选区后，可在搜索框图标菜单中重新读取。": "After changing 3D selections, reload via the search-box icon menu.",
+    "同链分析：A 选蛋白链，B 选已标记的残基／区域。": "Intra-chain analysis: select protein chain for A and marked residue/region for B.",
+    "行使用参考受体的完整残基身份；列为各体系与自己的配体 B 的接触，不推断配体原子对应。": "Rows use full reference receptor residue identities; columns show each system's contacts with its own Ligand B without inferring ligand correspondence.",
+    "实色为符合判据，斜纹为候选；— 仅表示可比较位点无接触，NA 表示不能判断接触差异。": "Solid = Matched, hatched = Candidate; — = comparable site with no contact; NA = incomparable.",
+    "共有按相互作用类型与证据状态同时存在判断；差异按至少两个可比较列的类型／证据集合不同判断。": "Shared requires matching type & status; Differential requires at least two comparable columns with differing sets.",
+    "含 NA 的行不列入所有体系共有；目标独有、未对应的接触单列保留在各列 unmapped_contacts。": "Rows containing NA are excluded from Shared; unmapped target-only contacts are preserved in unmapped_contacts.",
+    "参数、规则版本、突变、缺失、化学与原子范围检查沿用双体系比较；原结构不移动或重编号。": "Parameter, rules, mutation, gap, chemistry, and scope checks match pairwise comparison; structures are never moved or renumbered.",
+    "该参考位点未建立唯一对应。": "No unique mapping established for this reference site.",
+    "参考体系原始受体位点。": "Original receptor site from reference system.",
+    "该目标位点在参考受体中没有唯一对应，未塞入其它参考残基。": "No unique mapping to reference receptor; kept separate without forcing a match.",
+    "未建立可审查的参考对应；仅保留该体系原始接触。": "No auditable reference mapping; preserving original system contacts only.",
+    "接触逐构象长度与构象编号不一致。": "Per-state contact array length mismatches state indices.",
+    "残基身份须包含对象、分段、链、位置和残基名称。": "Residue identity must include object, segment, chain, position, and residue name.",
+    "构象数量与统计摘要不一致。": "State count mismatches summary.",
+    "有效构象数与逐构象状态不一致。": "Valid state count mismatches per-state statuses.",
+    "接触类型或证据状态无效。": "Invalid contact type or evidence status.",
+    "接触逐构象数据与横轴长度不一致。": "Per-state contact data length mismatches x-axis.",
+    "接触有效构象数": "Valid states for contact",
+    "接触出现率分母与有效构象数不一致。": "Occupancy denominator mismatches valid state count.",
+    "原始接触索引": "Source contact index",
+    "接触出现构象数": "Present state count",
+    "接触出现构象数与原始证据不一致。": "Present state count mismatches raw occurrences.",
+    "没有有效构象时不能包含接触组。": "Contact groups cannot be present when there are zero valid states.",
+    "接触出现率与有效构象分母不一致。": "Occupancy mismatches valid-state denominator.",
+    "图表最多同时展示 20 组接触。": "Chart displays at most 20 contact groups at once.",
+    "原始相邻构象时间间隔": "Source frame interval",
+    "缓存缺少所需的接触排行，请重新生成完整图表数据。": "Cache missing required ranking; rebuild full chart data.",
+    "图表构象编号须严格递增且不重复。": "Chart state indices must be strictly increasing.",
+    "构象状态与横轴编号不一致。": "State statuses mismatch x-axis indices.",
+    "接触出现在未分析或不可用的构象中。": "Contact recorded in an unanalyzed or NA state.",
+    "同一接触组在一个构象中只能出现一次。": "Duplicate contact group within a single state.",
+    "报告距离不能为负数。": "Reported distance cannot be negative.",
+    "原始相邻构象时间间隔须大于零。": "Source frame interval must be positive.",
+    "筛选结果包含重复的残基对、类型和证据组。": "Filtered rows contain duplicate (pair, type, status) groups.",
+    "不可用构象须保留为 NA，不能显示为无接触。": "Unavailable states must stay NA (never zero-contact).",
+    "接触逐构象状态与原始证据不一致。": "Per-state presence mismatches raw occurrences.",
+    "构象编号与时间间隔换算后超出有限数值范围。": "Converted state timestamps exceed finite range.",
+    "完整逐帧数据保留。": "Full per-frame data preserved.",
+    "图表的横轴与构象数量不一致。": "Chart x-axis length mismatches state count.",
+    "图表横轴包含非有限值。": "Chart x-axis contains non-finite values.",
+    "图表横轴必须严格递增。": "Chart x-axis must be strictly increasing.",
+    "接触数量曲线与构象数量不一致。": "Contact count curve length mismatches state count.",
+    "接触出现分布与构象数量不一致。": "Occupancy timeline length mismatches state count.",
+    "空间搜索后端须为 auto 或 grid。": "Spatial backend must be auto or grid.",
+    "构象任务不能重复启动。": "Ensemble job is already running.",
+    "尚有未完成的构象。": "Unfinished states remain.",
+    "该构象计算已取消。": "State calculation cancelled.",
+    "热图的构象数量与逐构象统计不一致。": "Heatmap state count mismatches ensemble stats.",
+    "二维图中的记录索引无效。": "Invalid contact index in 2D map.",
+    "局部环境半径须在 2–12 Å 之间。": "Local context radius must be between 2 and 12 Å.",
+    "局部环境需要至少一条接触记录。": "Local context requires at least one contact.",
+    "当前接触的原子已失效，请重新分析。": "Atoms for this contact are invalid; please re-analyze.",
+    "局部环境已经关闭。": "Local context is already closed.",
+    "局部展示须在创建它的 PyMOL 线程中更新。": "Focus display must be updated on the PyMOL thread.",
+    "局部环境的来源对象已不存在，请重新分析。": "Source object no longer exists; please re-analyze.",
+    "多肽图包含无效的二维坐标。": "Peptide diagram contains invalid 2D coordinates.",
+    "多肽图接触缺少路径。": "Peptide contact is missing its route path.",
+    "多肽图出现重复的接触记录编号。": "Duplicate contact index in peptide diagram.",
+    "多肽图缺少残基原子的二维位置。": "Peptide diagram is missing 2D atom positions.",
+    "多肽图索引引用了不存在的接触记录。": "Peptide index references a non-existent contact.",
+    "选取": "Sel.",
+    "接触端点不在对应残基的源结构中。": "Contact endpoint not found in residue source structure.",
+    "化学结构需要更大的画布。": "Larger canvas required for chemical structure.",
+    "二维图宽度无效。": "Invalid 2D diagram width.",
+    "全部接触编号需要更大的画布。": "Larger canvas required to place all contact labels.",
+    "所选接触不在当前多肽结果中。": "Selected contact not found in peptide result.",
+    "完整接触图超过画布上限；请增大图宽或缩小目标范围，未省略任何接触。": "Diagram exceeds canvas limit; increase width or narrow scope (no contacts dropped).",
+    "多肽结构快照或目标身份无效。": "Invalid peptide snapshot or target identity.",
+    "多肽结构快照包含重复原子 ID。": "Peptide snapshot contains duplicate atom IDs.",
+    "多肽候选的残基已缺失或不完整，请重新分析。": "Peptide residues missing or incomplete; please re-analyze.",
+    "一个多肽轮廓不能合并不同对象、片段或链。": "A single peptide contour cannot span multiple objects, segments, or chains.",
+    "Cα 坐标重合，无法形成可辨的主链轮廓。": "Coincident Cα coordinates prevent a distinct backbone contour.",
+    "同一残基有多个 Cα，轮廓使用源序号最小者。": "Multiple Cα atoms on one residue; using lowest source index.",
+    "相邻残基没有源肽键，轮廓不跨越该间断。": "No source peptide bond between adjacent residues; contour broken at gap.",
+    "无法核对项目副本中的原子对应关系。": "Unable to verify atom mapping in restored project copy.",
+    "项目数据嵌套过深。": "Project data nested too deeply.",
+    "项目不能保存运行时对象：": "Cannot serialize runtime object into project: ",
+    "缺少分析结果。": "Missing analysis result.",
+    "项目缺少完整的参数、来源或结果摘要。": "Project missing required parameters, source metadata, or summary.",
+    "项目原子快照为空或超过上限。": "Project atom snapshot is empty or exceeds limit.",
+    "项目分析目标不能重叠。": "Project targets cannot overlap.",
+    "项目缺少输入化学键。": "Project is missing source bond connectivity.",
+    "项目接触记录无效。": "Invalid contact record in project.",
+    "项目构象编号无效。": "Invalid state number in project.",
+    "项目选区处理模式无效。": "Invalid overlap mode in project.",
+    "项目应包含 1–100 个分析体系。": "Project must contain 1–100 workspaces.",
+    "项目当前体系无效。": "Invalid active workspace index in project.",
+    "项目超过 128 MB，请分批保存体系。": "Project exceeds 128 MB; save workspaces in smaller batches.",
+    "项目超过 128 MB 上限。": "Project exceeds 128 MB limit.",
+    "项目包含非有限数值。": "Project contains non-finite numbers.",
+    "项目字典键必须是字符串。": "Project dictionary keys must be strings.",
+    "项目原子身份重复或坐标无效。": "Duplicate atom IDs or invalid coordinates in project.",
+    "项目原子缺少必要的结构身份。": "Project atom missing required identity fields.",
+    "项目原子序号无效。": "Invalid atom index in project.",
+    "项目目标原子身份无效。": "Invalid target atom identity in project.",
+    "项目包含无效的化学键。": "Invalid bond record in project.",
+    "项目接触类型、状态或距离无效。": "Invalid contact type, status, or distance in project.",
+    "项目版本溯源无效。": "Invalid version provenance in project.",
+    "项目体系记录无效。": "Invalid workspace record in project.",
+    "项目界面状态无效。": "Invalid UI state in project.",
+    "项目结构图状态无效。": "Invalid diagram state in project.",
+    "项目结构图取景无效。": "Invalid diagram viewport in project.",
+    "项目结构图缩放无效。": "Invalid diagram zoom in project.",
+    "项目排布状态无效。": "Invalid layout state in project.",
+    "项目三维取景无效。": "Invalid 3D camera view in project.",
+    "项目接触端点不存在。": "Project contact references missing endpoint atom.",
+    "项目分析参数无效：": "Invalid project analysis parameters: ",
+    "项目显示参数无效。": "Invalid display settings in project.",
+    "项目筛选状态无效。": "Invalid filter state in project.",
+    "项目残基位置状态无效。": "Invalid residue placement state in project.",
+    "项目残基偏移无效。": "Invalid residue offset in project.",
+    "项目不是有效的 UTF-8 JSON：": "Project is not valid UTF-8 JSON: ",
+    "overlap_mode 必须是 auto 或 strict。": "overlap_mode must be auto or strict.",
+    "CSV 导出模式须为 concise 或 detailed。": "CSV mode must be concise or detailed.",
+    "链序列为空，无法建立残基对应。": "Empty chain sequence; cannot build residue mapping.",
+    "链序列过长，请选择需要比较的蛋白链或区域。": "Chain sequence too long; select specific chains or regions to compare.",
+    "CA 拟合点数不一致。": "Mismatched Cα point count for superposition.",
+    "CA 拟合坐标无效。": "Invalid Cα coordinates for superposition.",
+    "受体包含无效键级。": "Receptor contains invalid bond orders.",
+    "需要至少三个非共线的对应 CA 原子，未生成唯一空间变换。": "At least 3 non-collinear Cα atoms required for unique superposition.",
+    "仅忽略不改变实际分析角色的氢命名、C-H 补全和来源类型标注差异；HIS 质子化、形式电荷、重原子键级与共价连接差异仍为 NA。": "Only harmless H-naming/annotation differences are ignored; HIS protonation, formal charge, bond-order, or connectivity differences remain NA.",
+    "手动链对应包含来源中不存在的链。": "Manual chain mapping references a non-existent chain.",
+    "同一目标链不能同时对应多条参考链。": "One target chain cannot map to multiple reference chains.",
+    "残基序列存在多个等优对应，未推断唯一位点。": "Multiple equally optimal sequence alignments; no unique site assumed.",
+    "非标准残基的序列身份无法可靠对应。": "Non-standard residue cannot be reliably aligned by sequence.",
+    "目标受体没有可对应的残基。": "No mappable residues in target receptor.",
+    "参考受体没有可对应的残基。": "No mappable residues in reference receptor.",
+    "目标链未建立明确对应。": "No unambiguous mapping for target chain.",
+    "图片背景须为 current、white 或 transparent。": "Background must be current, white, or transparent.",
+    "图片导出后的三维场景恢复未完成：": "3D scene restoration after image export incomplete: ",
+    "计算任务不能重复启动。": "Calculation job is already running.",
+    "小分子化学结构快照或配体身份无效。": "Invalid small-molecule snapshot or ligand identity.",
+    "小分子化学结构快照包含重复原子 ID。": "Small-molecule snapshot contains duplicate atom IDs.",
+    "所选配体的完整化学快照已缺失，请重新分析。": "Complete chemical snapshot for ligand is missing; please re-analyze.",
+    "所选接触不在当前小分子结果中。": "Selected contact not found in small-molecule result.",
+    "完整接触图超过画布上限；请缩小目标范围，未省略任何接触。": "Contact diagram exceeds canvas limit; narrow target scope (no contacts dropped).",
+    "无法在完整画布中清晰放置全部结构，请缩小目标范围。": "Cannot place all structures cleanly on canvas; narrow target scope.",
+    "结构来源快照缺少必要信息。": "Structure source snapshot missing required fields.",
+    "结构来源检查须在读取结构的线程中执行。": "Structure source validation must run on reader thread.",
+    "结构来源检查已结束，请重新分析。": "Structure source check expired; please re-analyze.",
+    "分析来源的原子记录已失效，请重新分析。": "Source atom records invalidated; please re-analyze.",
+    "固定拓扑须由经过复制校验的输入创建。": "Fixed topology requires validated copied inputs.",
+    "固定拓扑键数据无效。": "Invalid bond data in fixed topology.",
+    "固定拓扑选区身份不完整。": "Incomplete selection identity in fixed topology.",
+    "固定拓扑占有率范围无效。": "Invalid occupancy range in fixed topology.",
+    "端点视图须由固定拓扑坐标创建。": "Endpoint view requires fixed-topology coordinates.",
+    "固定拓扑快照只接受不可变的原子元数据。": "Fixed topology accepts immutable atom metadata only.",
+    "固定拓扑原子 ID 须为唯一字符串。": "Fixed topology atom IDs must be unique strings.",
+    "无效的固定拓扑快照。": "Invalid fixed topology snapshot.",
+    "原子位置视图须使用已验证的不可变坐标。": "Atom position view requires validated immutable coordinates.",
+    "轨迹来源的对象身份、化学信息、选区或状态范围已变化，请重新分析。": "Trajectory source identity, chemistry, selection, or state range changed; please re-analyze.",
+    "该构象的原始结构或坐标已变化，请重新统计。": "Source structure or coordinates changed for this state; please re-run.",
+    "轨迹结构须在创建读取器的线程中读取。": "Trajectory must be read on the reader's creation thread.",
+    "轨迹读取器已关闭。": "Trajectory reader is closed.",
+    "state 必须是正整数。": "State must be a positive integer.",
+    "轨迹读取器须在创建它的线程中关闭。": "Trajectory reader must be closed on its creation thread.",
+    "无法核对该构象来源：": "Unable to validate state source: ",
+    "该构象的原子坐标范围与固定拓扑不一致。": "State coordinate span mismatches fixed topology.",
+    "该构象的坐标、化学信息或选区已变化。": "Coordinates, chemistry, or selection changed for this state.",
+    "无法核对构象来源：": "Unable to validate state source: ",
+    "该构象没有来源校验记录。": "No source validation record for this state.",
+    "目标": "Target",
+    "元素": "Element",
+    "形式电荷": "Formal charge",
+    "输入形式电荷": "Formal charge",
+    "最近": "Min",
+    "环心": "Centroid",
+    "中心": "Center",
+    "端点": "Endpoint",
+    "配位": "Coord.",
+    "段": "Seg",
+    "蛋白链": "Protein",
+    "整个对象": "Object",
+    "命名选区": "Selection",
+    "整条链": "Chain",
+    "全部蛋白链": "All Protein Chains",
+    "端点间距": "Endpoint Dist.",
+    "两环中心距": "Ring Centroid",
+    "切换到": "Switch to ",
+    "编号沿用": "Numbering:",
+    "待选择：": "Select: ",
+    "A/B 混合": "A/B Mixed",
+    "判据 ≤": "Cutoff ≤",
+    "阳离子–环中心距 · 阳离子": "Cation–ring centroid · cation",
+    "：选择仅含电荷基团的一部分，已跳过该基团的盐桥和阳离子–π 判定。": ": selection contains only part of a charged group; skipped for salt bridge & cation–π.",
+    "：未指明组氨酸互变异构或质子化状态，两个环氮的供受体角色仅作候选，未推定带正电。": ": HIS tautomer/protonation unspecified; ring nitrogens treated as H-bond candidates (neutral).",
+    "：电荷基团坐标不完整，已跳过。": ": incomplete charged-group coordinates; skipped.",
+    "；完整逐帧数据保留。": "; full per-frame data preserved.",
+    "：整列 NA，": ": entire column NA, ",
+    "两端重原子间距，桥接水为": "Endpoint heavy-atom distance; bridging water",
+    "/ 全部蛋白链": "/ All Protein Chains",
+    "。同链分析：A 选蛋白链，B 选已标记的残基／区域。": ". Intra-chain: select chain for A and marked region for B.",
+    "冲突对": "clash pair",
+    "A：": "A: ",
+    "B：": "B: ",
+    "构象序号": "State",
+    "状态说明": "Details",
+    "原子连接不同": "Atom connectivity differs",
+    "取消后未分析": "Not analyzed after cancellation",
+    "这个残基已锁定；在布局菜单中解锁后可移动。": "This residue is locked; unlock it in the Layout menu to move.",
+    "经水桥接示意；不表示两端直接氢键。": "Schematic water bridge; does not imply a direct hydrogen bond.",
+    "未提供残基内连接；未补造化学键。": "Intra-residue bonds not provided; no synthetic bonds inferred.",
+    "；另含 _states.csv 构象状态表": " (plus _states.csv state status table)"
+  },
+  "patterns": [
+    [
+      "^(符合判据|候选)\\s+(\\d+)\\s*条$",
+      "\\1 (\\2)"
+    ],
+    [
+      "^对象\\s+(.+?)\\s+没有状态\\s+(\\d+)。$",
+      "Object \\1 has no state \\2."
+    ],
+    [
+      "^已导出：(.+?)；另含 _states\\.csv 构象状态表$",
+      "Exported: \\1 (plus _states.csv state status table)"
+    ],
+    [
+      "^([^。；]+?)\\s*的\\s*([^。；]+?)\\s*(?:在多原子片段中)?没有残基内源连接；接触已保留，未补造化学键。?$",
+      "\\1 \\2 lacks intra-residue source bonds; contact kept without inventing bonds."
+    ],
+    [
+      "^([^。；]+?)\\s+([^。；]+?)\\s+的\\s+([^。；]+?)\\s+没有残基内源连接；接触已保留，未补造化学键。$",
+      "\\1 \\2 \\3 lacks intra-residue source bonds; contact kept without inventing bonds."
+    ],
+    [
+      "^对象\\s+([^。；]+)$",
+      "Object \\1"
+    ],
+    [
+      "^([^。；]+?)\\s+没有残基内源连接；接触已保留，未补造化学键。?$",
+      "\\1 lacks intra-residue source bonds; contact kept without inventing bonds."
+    ],
+    [
+      "^切换到(.+?)视图$",
+      "Switch to \\1 view"
+    ],
+    [
+      "^可比\\s*(\\d+)\\s*·\\s*化学角色/连接不同\\s*(\\d+)\\s*·\\s*原子范围不同\\s*(\\d+)\\s*·\\s*突变\\s*(\\d+)\\s*·\\s*歧义\\s*(\\d+)\\s*·\\s*缺失\\s*(\\d+)\\s*/\\s*(\\d+)$",
+      "Comparable \\1 · Chem/Bond \\2 · Scope \\3 · Mutated \\4 · Ambiguous \\5 · Gaps \\6/\\7"
+    ],
+    [
+      "^显示\\s*(\\d+)\\s*/\\s*(\\d+)\\s*条\\s*·\\s*共同\\s*(\\d+)\\s*·\\s*仅体系\\s*1\\s*(\\d+)\\s*·\\s*仅体系\\s*2\\s*(\\d+)\\s*·\\s*NA\\s*(\\d+)$",
+      "Showing \\1/\\2 · Shared \\3 · Sys 1 \\4 · Sys 2 \\5 · NA \\6"
+    ],
+    [
+      "^环中心距\\s*2\\.50–([0-9.]+)\\s*Å，取向容差\\s*([0-9.]+)°，较小偏移\\s*≤\\s*([0-9.]+)\\s*Å，至少一侧垂直高度\\s*≥\\s*2\\.00\\s*Å$",
+      "Centroid 2.50–\\1 Å, angle tol. \\2°, min offset ≤ \\3 Å, height ≥ 2.00 Å"
+    ],
+    [
+      "^总埋藏\\s*SASA\\s*=\\s*ΔA\\s*\\+\\s*ΔB：([0-9.]+)\\s*Å²\\s+平均界面面积\\s*=\\s*总埋藏\\s*/\\s*2：([0-9.]+)\\s*Å²$",
+      "Total Buried ΔA+ΔB: \\1 Å²   Mean Interface (Δ/2): \\2 Å²"
+    ],
+    [
+      "^单段\\s*2\\.40–([0-9.]+)\\s*Å，A–Ow–B\\s*角为\\s*([0-9.]+)°–([0-9.]+)°，供体氢角\\s*≥\\s*([0-9.]+)°$",
+      "Legs 2.40–\\1 Å, A–Ow–B \\2°–\\3°, D–H···A ≥ \\4°"
+    ],
+    [
+      "^([A-Za-z0-9_]+)\\s*侧为阳离子[（(](.+?)[）)]，距环面\\s*([0-9.]+)\\s*Å，横向偏移\\s*([0-9.]+)\\s*Å。$",
+      "Side \\1 cation (\\2): height \\3 Å, lateral offset \\4 Å."
+    ],
+    [
+      "^全部明细：共同\\s*(\\d+)\\s*·\\s*仅体系\\s*1\\s*(\\d+)\\s*·\\s*仅体系\\s*2\\s*(\\d+)\\s*·\\s*需核查\\s*(\\d+)$",
+      "All rows: Shared \\1 · Sys 1 \\2 · Sys 2 \\3 · Check \\4"
+    ],
+    [
+      "^(\\d+)\\s*×\\s*(\\d+)\\s*px\\s*·\\s*([0-9.]+)\\s*×\\s*([0-9.]+)\\s*mm\\s*·\\s*(\\d+)\\s*条接触$",
+      "\\1 × \\2 px · \\3 × \\4 mm · \\5 contacts"
+    ],
+    [
+      "^导出当前筛选\\s*(\\d+)\\s*条或全部\\s*(\\d+)\\s*条记录。CSV\\s*使用简洁表格；JSON\\s*和完整\\s*CSV\\s*保留全部数据。$",
+      "Export \\1 filtered or \\2 total contacts. Summary CSV is concise; JSON & Full CSV retain all fields."
+    ],
+    [
+      "^(.+?)\\s*的占有率全部为\\s*0。自动模式将其视为未提供占有率，保留所选的\\s*(\\d+)\\s*个原子坐标。若零值有实验含义，可选择严格模式。(.*)$",
+      "\\1 has all-zero occupancy; Auto mode retained \\2 atoms as unspecified occupancy (use Strict mode to exclude).\\3"
+    ],
+    [
+      "^中心距\\s*2\\.50–([0-9.]+)\\s*Å，垂直高度\\s*≥\\s*2\\.00\\s*Å，横向偏移\\s*≤\\s*([0-9.]+)\\s*Å$",
+      "Centroid 2.50–\\1 Å, height ≥ 2.00 Å, offset ≤ \\2 Å"
+    ],
+    [
+      "^空间冲突 / 异常近距[（(](\\d+)\\s*对\\s*<\\s*([0-9.]+)\\s*Å\\s*·\\s*(?:点击|单击)在三维中定位[）)]$",
+      "Steric Clashes (\\1 pairs < \\2 Å · click to locate in 3D)"
+    ],
+    [
+      "^([AB])\\s*侧为阳离子[（(](.+?)[）)]，距环面\\s*([0-9.]+)\\s*Å，横向偏移\\s*([0-9.]+)\\s*Å。$",
+      "Side \\1 cation (\\2): height \\3 Å, lateral offset \\4 Å."
+    ],
+    [
+      "^时间\\s*=\\s*起始时间\\s*\\+\\s*\\(原始构象编号\\s*−\\s*1\\)\\s*×\\s*帧间隔；帧间隔\\s*(.+?)\\s*ns。$",
+      "Time = t₀ + (state − 1) × Δt; interval \\1 ns."
+    ],
+    [
+      "^目标\\s*A\\s*(\\d+)\\s*个残基，目标\\s*B\\s*(\\d+)\\s*个残基；(\\d+)\\s*对接触、(\\d+)\\s*条记录。$",
+      "Target A: \\1 residues, Target B: \\2 residues; \\3 pairs, \\4 contacts."
+    ],
+    [
+      "^有\\s*(\\d+)\\s*个非标准残基未读到非零形式电荷，无法据此判断其溶液电荷状态。请核对配体质子化和键级。涉及残基：(.+?)。$",
+      "\\1 non-standard residue(s) have zero formal charge; protonation/charge state could not be inferred. Check ligand protonation: \\2."
+    ],
+    [
+      "^目标\\s*([A-Za-z0-9_]+)\\s*的\\s*(.+?)\\s*未读到非零形式电荷，无法据此确定这些残基是否提供(.+?)。$",
+      "Target \\1 (\\2) has zero formal charge; cannot confirm \\3."
+    ],
+    [
+      "^项目副本有\\s*(\\d+)\\s*处\\s*PyMOL\\s*类型与保存时不同；当前显示已保存的测量结果，重新分析将使用副本的当前类型。$",
+      "\\1 PyMOL atom type(s) differ from saved project; showing saved results until re-analyzed."
+    ],
+    [
+      "^三维热力图已生成[（(](\\d+)\\s*个接触残基已按出现率着色：淡黄→橙红；原受体已临时隐藏，点「清除热力图」复原[）)]。$",
+      "3D heatmap applied (\\1 receptor residues colored yellow → orange-red; original receptor hidden, click 'Clear Heatmap' to restore)."
+    ],
+    [
+      "^同链区域已就绪：受体\\s*A\\s*排除\\s*(\\d+)\\s*个残基[（(](\\d+)\\s*原子[）)]，B\\s*保持原选择。$",
+      "Intra-chain ready: Receptor A excluded \\1 residues (\\2 atoms); B kept intact."
+    ],
+    [
+      "^当前\\s*(\\d+)\\s*对残基、(\\d+)\\s*条接触；本次分析共有\\s*(\\d+)\\s*对残基、(\\d+)\\s*条接触。$",
+      "Showing \\1 pairs, \\2 contacts (total \\3 pairs, \\4 contacts)."
+    ],
+    [
+      "^已生成结合口袋表面[（(](\\d+)\\s*个受体残基副本\\s*(.+?)，透明度\\s*(\\d+)%[）)]；关闭即自动清除。$",
+      "Built pocket surface (\\1 receptor residues copy \\2, \\3% transparent); auto-cleared on toggle off."
+    ],
+    [
+      "^B\\s*至水氧\\s*(.+?)\\s*·\\s*水氧角\\s*(.+?)\\s*·\\s*两段\\s*(.+?)\\s*/\\s*(.+)$",
+      "B–Ow \\1 · ∠Ow \\2 · legs \\3 / \\4"
+    ],
+    [
+      "^共有\\s*(\\d+)\\s*·\\s*新增\\s*(\\d+)\\s*·\\s*丢失\\s*(\\d+)\\s*·\\s*NA\\s*(\\d+)$",
+      "Shared \\1 · Gained \\2 · Lost \\3 · NA \\4"
+    ],
+    [
+      "^已复制汇报图到剪贴板[（(](\\d+)\\s*×\\s*(\\d+)\\s*px[）)]，可直接\\s*Ctrl\\+V\\s*粘贴。$",
+      "Copied report chart to clipboard (\\1 × \\2 px); press Ctrl+V to paste."
+    ],
+    [
+      "^(.+?)\\s+(.+?)\\s+的\\s+(.+?)\\s+在多原子片段中没有残基内源连接；接触已保留，未补造化学键。$",
+      "\\1 \\2 \\3 lacks intra-residue source bonds; contact kept without inventing bonds."
+    ],
+    [
+      "^构象\\s*(\\d+)\\s+·\\s+A\\s*(\\d+)\\s*原子\\s+·\\s+B\\s*(\\d+)\\s*原子(.*)$",
+      "State \\1   ·   A: \\2 atoms   ·   B: \\3 atoms\\4"
+    ],
+    [
+      "^目标\\s*([AB])\\s*的\\s*(.+?)\\s*未读到非零形式电荷，无法据此确定这些残基是否提供(.+?)。$",
+      "Target \\1 (\\2) has zero formal charge; cannot confirm \\3."
+    ],
+    [
+      "^(.+?)\\s*·\\s*(.+?)链(.*?)\\s*·\\s*(\\d+)\\s*残基\\s*·\\s*目标\\s*(.+)$",
+      "\\1 · Chain \\2\\3 · \\4 residues · Target \\5"
+    ],
+    [
+      "^(\\d+)\\s*有效帧\\s*/\\s*(\\d+)\\s*所选构象(.*?)\\s*·\\s*(\\d+)\\s*组筛选接触$",
+      "\\1 valid / \\2 sampled states\\3 · \\4 filtered groups"
+    ],
+    [
+      "^A/B\\s*之间存在\\s*(\\d+)\\s*条输入化学键；面积描述选区的几何分界，不代表两个独立分子的结合界面。$",
+      "\\1 covalent bond(s) exist between A and B; SASA reflects geometric partition rather than non-covalent binding."
+    ],
+    [
+      "^紧?凑?总览\\s*·\\s*(\\d+)\\s*/\\s*(\\d+)\\s*条\\s*·\\s*(\\d+)\\s*处残基结构$",
+      "Overview · \\1/\\2 contacts · \\3 residues"
+    ],
+    [
+      "^(.+?)堆积，环面夹角\\s*([0-9.]+)°，双向投影的较小横向偏移\\s*([0-9.]+)\\s*Å。$",
+      "\\1 stacking; plane angle \\2°, min lateral offset \\3 Å."
+    ],
+    [
+      "^已检测到\\s*(\\d+)\\s*个\\s*state；按残基对、类型和证据统计，失败或不兼容构象记为\\s*NA。$",
+      "Detected \\1 state(s); grouped by pair, type, and status (failed states stay NA)."
+    ],
+    [
+      "^曲线含全部\\s*(\\d+)\\s*组筛选接触；排行／分布显示前\\s*(\\d+)\\s*组。NA\\s*不计入分母。$",
+      "Curve includes all \\1 filtered groups; ranking/timeline show top \\2 (NA excluded)."
+    ],
+    [
+      "^固定排布\\s*·\\s*(\\d+)\\s*/\\s*(\\d+)\\s*条\\s*·\\s*(\\d+)\\s*处残基结构$",
+      "Locked · \\1/\\2 contacts · \\3 residues"
+    ],
+    [
+      "^单条接触\\s*·\\s*(\\d+)\\s*/\\s*(\\d+)\\s*条\\s*·\\s*(\\d+)\\s*处残基结构$",
+      "Detail · \\1/\\2 contact · \\3 residues"
+    ],
+    [
+      "^有\\s*(\\d+)\\s*对非共价重原子距离小于\\s*1\\.5\\s*Å；请检查对象叠合、键连接及异常坐标。$",
+      "\\1 non-covalent heavy-atom pair(s) < 1.5 Å; check overlapping objects, bonds, or bad coordinates."
+    ],
+    [
+      "^在\\s*PyMOL\\s*中定位代表性中位构象\\s*#(\\d+)[（(]([0-9.]+)\\s*Å[）)]$",
+      "Locate median state #\\1 (\\2 Å) in PyMOL"
+    ],
+    [
+      "^没有可比较的受体残基对应[（(](.+?)[）)]。请在残基对应明细中核对链、化学角色、缺失和原子范围。$",
+      "No comparable receptor residue mappings (\\1). Check chains, chemistry, gaps, and atom scopes in Residue Mapping Details."
+    ],
+    [
+      "^同标配体\\s*(.+?)\\s+(.+?)\\s*的键连接不足以区分副本，请分配不同的链或残基号后重新分析。$",
+      "Duplicate ligand \\1 \\2 lacks bonds to separate copies; assign distinct chains or residue numbers."
+    ],
+    [
+      "^不可比较\\s*(\\d+)\\s*个受体位点；未对应接触\\s*(\\d+)\\s*处。点击查看原因和原始证据。$",
+      "\\1 incomparable site(s); \\2 unmapped contact(s). Click to inspect."
+    ],
+    [
+      "^在\\s*PyMOL\\s*中定位最小距离构象\\s*#(\\d+)[（(]([0-9.]+)\\s*Å[）)]$",
+      "Locate closest state #\\1 (\\2 Å) in PyMOL"
+    ],
+    [
+      "^([A-Za-z0-9_]+)\\s*侧阳离子\\s*·\\s*([A-Za-z0-9_]+)\\s*侧芳香环$",
+      "Side \\1 cation · Side \\2 aromatic ring"
+    ],
+    [
+      "^([A-Za-z0-9_]+)\\s*阳离子中心\\s*↔\\s*([A-Za-z0-9_]+)\\s*环心$",
+      "\\1 Cation ↔ \\2 Ring"
+    ],
+    [
+      "^(\\d+)\\s*/\\s*(\\d+)\\s*对\\s*·\\s*(\\d+)\\s*/\\s*(\\d+)\\s*条$",
+      "\\1/\\2 pairs · \\3/\\4 contacts"
+    ],
+    [
+      "^异号基团中心距离。A[（(](.+?)[）)](.+?)，B[（(](.+?)[）)](.+?)。$",
+      "Oppositely charged centroid distance: A (\\1) \\2, B (\\3) \\4."
+    ],
+    [
+      "^终止构象超出已载入的最大\\s*state[（(](\\d+)[）)]；静态对象不能当作多帧重复统计。$",
+      "End state exceeds max loaded state (\\1); static objects cannot be repeated as frames."
+    ],
+    [
+      "^A\\s*埋藏\\s*([0-9.]+)\\s*Å²\\s+B\\s*埋藏\\s*([0-9.]+)\\s*Å²$",
+      "Receptor ΔA: \\1 Å²   Ligand ΔB: \\2 Å²"
+    ],
+    [
+      "^(.+?)堆积\\s+·\\s+A\\s*环面\\s*(.+?)\\s+·\\s+B\\s*环面\\s*(.+)$",
+      "\\1 stacking · A plane \\2 · B plane \\3"
+    ],
+    [
+      "^金属\\s*(.+?)\\s*与配位原子\\s*(.+?)\\s*距离\\s*([0-9.]+)\\s*Å。$",
+      "Metal \\1 to coordinating atom \\2 distance \\3 Å."
+    ],
+    [
+      "^C–(.+?)···(.+?)\\s*卤键，∠C–X···Y\\s*使用碳原子\\s*(.+?)。$",
+      "C–\\1···\\2 halogen bond; ∠C–X···Y measured via carbon \\3."
+    ],
+    [
+      "^有效\\s*(\\d+)\\s*/\\s*(\\d+)\\s*个构象\\s*·\\s*(\\d+)\\s*组接触$",
+      "Valid \\1/\\2 states · \\3 contact groups"
+    ],
+    [
+      "^导出当前筛选\\s*·\\s*JSON\\s*完整数据…\\s*[（(](\\d+)\\s*条[）)]$",
+      "Export Filtered · Full JSON… (\\1)"
+    ],
+    [
+      "^A–水\\s+([0-9.]+\\s*Å)\\s*/\\s*水–B\\s+([0-9.]+\\s*Å)$",
+      "A–Ow \\1 / Ow–B \\2"
+    ],
+    [
+      "^判据\\s*≤\\s*(.+?)\\s*·\\s*A\\s*(.+?)\\s*/\\s*B\\s*(.+)$",
+      "Cutoff ≤ \\1 · A \\2 / B \\3"
+    ],
+    [
+      "^(.+?)：未指明组氨酸互变异构或质子化状态，两个环氮的供受体角色仅作候选，未推定带正电。$",
+      "\\1: HIS tautomer/protonation unspecified; ring nitrogens treated as H-bond candidates (neutral)."
+    ],
+    [
+      "^(\\d+)\\s*个对应位点存在不影响角色的输入表示差异；氢键的候选与满足判据状态分别保留。$",
+      "\\1 aligned site(s) have benign annotation differences; matched & candidate H-bonds remain separate."
+    ],
+    [
+      "^导出当前筛选\\s*·\\s*CSV\\s*简洁表格…\\s*[（(](\\d+)\\s*条[）)]$",
+      "Export Filtered · Summary CSV… (\\1)"
+    ],
+    [
+      "^已复制高清二维关系图到剪贴板[（(](\\d+)\\s*×\\s*(\\d+)\\s*px[）)]$",
+      "Copied HD 2D map to clipboard (\\1 × \\2 px)"
+    ],
+    [
+      "^原结构中同残基\\s*C–O\\s*距离为\\s*([0-9.]+)\\s*Å，请核对来源坐标。$",
+      "Intra-residue C–O distance in source is \\1 Å; verify input coordinates."
+    ],
+    [
+      "^导出全部\\s*·\\s*JSON\\s*完整数据…\\s*[（(](\\d+)\\s*条[）)]$",
+      "Export All · Full JSON… (\\1)"
+    ],
+    [
+      "^已选\\s*(\\d+)\\s*个配体\\s*/\\s*Pose；点击“开始批量分析”排队计算。$",
+      "\\1 ligands/poses selected; click 'Run Batch Analysis' to queue."
+    ],
+    [
+      "^CA\\s*拟合：(\\d+)\\s*个对应原子，RMSD\\s*([0-9.]+)\\s*Å。$",
+      "Cα fit: \\1 aligned atoms, RMSD \\2 Å."
+    ],
+    [
+      "^读取／分析构象\\s*(\\d+)\\s*·\\s*已完成\\s*(\\d+)/(\\d+)(.*)$",
+      "Analyzing state \\1 · \\2/\\3 done\\4"
+    ],
+    [
+      "^线半径须在\\s*([0-9.]+)\\s*至\\s*([0-9.]+)\\s*Å\\s*之间。$",
+      "Dash radius must be between \\1 and \\2 Å."
+    ],
+    [
+      "^导出全部\\s*·\\s*CSV\\s*简洁表格…\\s*[（(](\\d+)\\s*条[）)]$",
+      "Export All · Summary CSV… (\\1)"
+    ],
+    [
+      "^检测到\\s*(\\d+)\\s*处跨选区共价(?:／|/)二硫键[（(](.+)[）)]$",
+      "\\1 cross-selection covalent/disulfide bond(s) (\\2)"
+    ],
+    [
+      "^(.+?)\\s*·\\s*副本\\s*(\\d+)[（(]首原子\\s*#(\\d+)[）)]$",
+      "\\1 · Copy \\2 (first atom #\\3)"
+    ],
+    [
+      "^(.+?)\\s*–\\s*(.+?)\\s*配位\\s*·\\s*判据\\s*≤\\s*(.+)$",
+      "\\1–\\2 coord. · cutoff ≤ \\3"
+    ],
+    [
+      "^A–水氧\\s*([0-9.]+\\s*Å)，B–水氧\\s*([0-9.]+\\s*Å)$",
+      "A–Ow \\1, B–Ow \\2"
+    ],
+    [
+      "^(\\d+)\\s*个体系\\s*·\\s*(\\d+)\\s*/\\s*(\\d+)\\s*个位点$",
+      "\\1 systems · \\2/\\3 sites"
+    ],
+    [
+      "^(.+?)\\s*·\\s*(\\d+)\\s*条\\s*·\\s*([0-9.]+)\\s*Å$",
+      "\\1 · \\2 contact(s) · \\3 Å"
+    ],
+    [
+      "^二维残基接触关系图\\s*·\\s*(\\d+)\\s*对\\s*/\\s*(\\d+)\\s*条$",
+      "2D Residue Contact Map · \\1 pairs / \\2 contacts"
+    ],
+    [
+      "^已选择\\s*(\\d+)\\s*个残基；点击局部整理，或继续\\s*Ctrl＋点击多选。$",
+      "\\1 residue(s) selected; click Tidy or Ctrl+click more."
+    ],
+    [
+      "^(\\d+)\\s*个位点仅输入表示不同，实际分析角色一致；候选与满足判据仍分别统计。$",
+      "\\1 site(s) differ only in input annotations with identical roles; matched & candidate stay separate."
+    ],
+    [
+      "^卤素原子\\s*(.+?)\\s*缺少键连接，无法验证\\s*C–X···Y\\s*角。$",
+      "Halogen atom \\1 lacks bond connectivity; C–X···Y angle unverified."
+    ],
+    [
+      "^(.+?)：选择仅含电荷基团的一部分，已跳过该基团的盐桥和阳离子–π\\s*判定。$",
+      "\\1: selection contains only part of a charged group; skipped for salt bridge & cation–π."
+    ],
+    [
+      "^(\\d+)\\s*/\\s*(\\d+)\\s*位点\\s*·\\s*(\\d+)\\s*个体系$",
+      "\\1/\\2 sites · \\3 systems"
+    ],
+    [
+      "^(.+?)\\s*的蛋白链\\s*(.+?)[（(]segi\\s*(.+?)[）)]$",
+      "\\1 protein chain \\2 (segi \\3)"
+    ],
+    [
+      "^选区\\s+(.+?)：(\\d+)\\s*个残基，构象\\s*(\\d+)\\s*的快照$",
+      "Selection \\1: \\2 residues (State \\3 snapshot)"
+    ],
+    [
+      "^已保存\\s*(\\d+)\\s*×\\s*(\\d+)\\s*px\\s*·\\s*(.+)$",
+      "Saved \\1 × \\2 px · \\3"
+    ],
+    [
+      "^已复制高清图到剪贴板\\s*·\\s*(\\d+)\\s*×\\s*(\\d+)\\s*px$",
+      "Copied HD image to clipboard · \\1 × \\2 px"
+    ],
+    [
+      "^已保存项目\\s*·\\s*(\\d+)\\s*个体系[（(]含结构快照与布局[）)]$",
+      "Project saved · \\1 workspace(s) (with snapshots & layouts)"
+    ],
+    [
+      "^中位\\s*([0-9.]+)\\s*Å\\s*·\\s*最小\\s*([0-9.]+)$",
+      "Med \\1 Å · Min \\2"
+    ],
+    [
+      "^目标\\s*([A-Za-z0-9_]+)\\s*在本次过滤后没有可分析的重原子。$",
+      "Target \\1 has no analyzable heavy atoms after filtering."
+    ],
+    [
+      "^(.+?)\\s*·\\s*([A-Za-z0-9_-]+)链\\s*\\(配体\\)$",
+      "\\1 · Chain \\2 (Ligand)"
+    ],
+    [
+      "^金属中心至配位原子[（(]N/O/S/Se[）)]间距\\s*≤\\s*(.+)$",
+      "Metal–(N/O/S/Se) distance ≤ \\1"
+    ],
+    [
+      "^([0-9.]+)\\s*帧/秒\\s*·\\s*预计剩余\\s*(\\d+)\\s*秒$",
+      "\\1 states/s · ~\\2 s left"
+    ],
+    [
+      "^预计采样\\s*(\\d+)\\s*个构象[（(]已载入\\s*(\\d+)[）)]$",
+      "Sampling \\1 state(s) (\\2 loaded)"
+    ],
+    [
+      "^两端原子间距\\s+([0-9.]+\\s*Å)[（(]非两段水桥长度[）)]$",
+      "Endpoint distance \\1 (not water-bridge leg lengths)"
+    ],
+    [
+      "^项目副本使用构象\\s*1\\s*复现原构象\\s*(\\d+)\\s*的保存坐标。$",
+      "Restored copy uses state 1 to reproduce saved coordinates from original state \\1."
+    ],
+    [
+      "^批量分析完成：成功\\s*(\\d+)\\s*/\\s*(\\d+)\\s*个体系。$",
+      "Batch finished: \\1/\\2 workspaces succeeded."
+    ],
+    [
+      "^已复制到剪贴板\\s*·\\s*(\\d+)\\s*×\\s*(\\d+)\\s*px$",
+      "Copied to clipboard · \\1 × \\2 px"
+    ],
+    [
+      "^对象：(.+?)\\s*·\\s*片段：(.+?)\\s*·\\s*链：(.+)$",
+      "Object: \\1 · Seg: \\2 · Chain: \\3"
+    ],
+    [
+      "^A\\s*(\\d+)\\s*原子\\s*·\\s*B\\s*(\\d+)\\s*原子$",
+      "A: \\1 atoms · B: \\2 atoms"
+    ],
+    [
+      "^(\\d+)\\s*×\\s*(\\d+)\\s*px\\s*·\\s*保持画面比例$",
+      "\\1 × \\2 px · Keep aspect ratio"
+    ],
+    [
+      "^A受体\\s+(.+?)\\s*·\\s*([A-Za-z0-9_-]+)链$",
+      "A Rec. \\1 · Chain \\2"
+    ],
+    [
+      "^B配体\\s+(.+?)\\s*·\\s*([A-Za-z0-9_-]+)链$",
+      "B Lig. \\1 · Chain \\2"
+    ],
+    [
+      "^B选取\\s+(.+?)\\s*·\\s*([A-Za-z0-9_-]+)链$",
+      "B Sel. \\1 · Chain \\2"
+    ],
+    [
+      "^已导出离线报告\\s*·\\s*(\\d+)\\s*个体系，可直接用浏览器打开$",
+      "Exported offline report · \\1 workspace(s) (open in any browser)"
+    ],
+    [
+      "^有\\s*(\\d+)\\s*处重名残基无法区分副本，请在主界面手动指定。$",
+      "\\1 duplicate residue ID(s) cannot be separated automatically; specify manually in main panel."
+    ],
+    [
+      "^已载入项目\\s*·\\s*(\\d+)\\s*个体系\\s*·\\s*(.+)$",
+      "Project loaded · \\1 workspace(s) · \\2"
+    ],
+    [
+      "^恢复项目\\s*·\\s*(\\d+)\\s*/\\s*(\\d+)\\s*个体系$",
+      "Restoring project · \\1/\\2 workspaces"
+    ],
+    [
+      "^C–X···Y\\s+(.+?)\\s*·\\s*卤素供体\\s+(.+)$",
+      "C–X···Y \\1 · Halogen donor \\2"
+    ],
+    [
+      "^符合判据\\s*(\\d+)\\s*条，候选\\s*(\\d+)\\s*条。?$",
+      "\\1 matched, \\2 candidate."
+    ],
+    [
+      "^接触原子对\\s*(\\d+)\\s*·\\s*判据\\s*≤\\s*(.+)$",
+      "\\1 atom pairs · cutoff ≤ \\2"
+    ],
+    [
+      "^([AB])\\s*侧阳离子\\s*·\\s*([AB])\\s*侧芳香环$",
+      "Side \\1 cation · Side \\2 aromatic ring"
+    ],
+    [
+      "^选择中有\\s*(\\d+)\\s*个原子因替代构象或非正占有率被排除。$",
+      "\\1 atom(s) excluded due to alt-locs or non-positive occupancy."
+    ],
+    [
+      "^统计完成\\s*·\\s*用时\\s*([0-9.]+)\\s*秒(.*)$",
+      "Completed in \\1 s\\2"
+    ],
+    [
+      "^已局部整理\\s*(\\d+)\\s*个残基，保留其它位置；可一步撤销。$",
+      "Tidied \\1 residue(s); other positions kept (Undo available)."
+    ],
+    [
+      "^([AB])\\s*阳离子中心\\s*↔\\s*([AB])\\s*环心$",
+      "\\1 Cation ↔ \\2 Ring"
+    ],
+    [
+      "^已定位冲突对：(.+?)\\s*·\\s*([0-9.]+)\\s*Å$",
+      "Located clash: \\1 · \\2 Å"
+    ],
+    [
+      "^接触\\s*(.+?)\\s*的原子对与来源残基不一致，请重新分析。$",
+      "Contact \\1 atom pair mismatches source residue; please re-analyze."
+    ],
+    [
+      "^D–H···A\\s+(.+?)\\s*·\\s*供体\\s+(.+)$",
+      "D–H···A \\1 · Donor \\2"
+    ],
+    [
+      "^供体\\s+(.+?)\\s*·\\s*D–H···A\\s+(.+)$",
+      "Donor \\1 · D–H···A \\2"
+    ],
+    [
+      "^卤素\\s+(.+?)\\s*·\\s*C–X···Y\\s+(.+)$",
+      "Halogen \\1 · C–X···Y \\2"
+    ],
+    [
+      "^当前筛选范围\\s*·\\s*用时\\s*([0-9.]+)\\s*s$",
+      "Filtered scope · \\1 s"
+    ],
+    [
+      "^构象\\s*(\\d+)\\s*中未能读取到受体\\s*A\\s*原子。$",
+      "Could not read Receptor A atoms in state \\1."
+    ],
+    [
+      "^接触\\s*(.+?)\\s*的原子与来源残基不一致，请重新分析。$",
+      "Contact \\1 atom mismatches source residue; please re-analyze."
+    ],
+    [
+      "^总览\\s*·\\s*(\\d+)\\s*/\\s*(\\d+)\\s*条$",
+      "Overview · \\1/\\2"
+    ],
+    [
+      "^环面夹角\\s*(.+?)\\s*·\\s*较小偏移\\s*(.+)$",
+      "Plane angle \\1 · min offset \\2"
+    ],
+    [
+      "^当前记录未提供可用的\\s*(.+?)\\s*测量值。?(.*)$",
+      "No usable \\1 measurement in this record. \\2"
+    ],
+    [
+      "^目标\\s*([AB])\\s*在本次过滤后没有可分析的重原子。$",
+      "Target \\1 has no analyzable heavy atoms after filtering."
+    ],
+    [
+      "^体系\\s*1：(.+?)\\s*↔\\s*体系\\s*2：(.+)$",
+      "System 1: \\1  ↔  System 2: \\2"
+    ],
+    [
+      "^分布\\s*(\\d+)\\s*区间[（(]有效帧出现比例[）)]$",
+      "Timeline binned to \\1 intervals (occupancy %)"
+    ],
+    [
+      "^有效率\\s*([0-9.]+%)\\s*·\\s*异常不计入分母$",
+      "Valid \\1 · NA excluded from denominator"
+    ],
+    [
+      "^完整接触图排布空间不足；请增大图宽或选择更小的目标。(.*)$",
+      "Insufficient space for full contact layout; widen canvas or narrow target. \\1"
+    ],
+    [
+      "^接触\\s*(.+?)\\s*缺少受体残基化学快照，请重新分析。$",
+      "Contact \\1 missing receptor chemical snapshot; please re-analyze."
+    ],
+    [
+      "^图片最长边须为\\s*(\\d+)–(\\d+)\\s*的整数像素。$",
+      "Image long edge must be an integer in \\1–\\2 px."
+    ],
+    [
+      "^副本\\s*(\\d+)[（(]首原子\\s*#(\\d+)[）)]$",
+      "Copy \\1 (first atom #\\2)"
+    ],
+    [
+      "^最近疏水原子间距[（(](\\d+)\\s*对接触原子[）)]$",
+      "Min hydrophobic distance (\\1 atom pairs)"
+    ],
+    [
+      "^构象\\s*(\\d+)\\s*·\\s*占有率策略\\s*(.+)$",
+      "State \\1 · Occupancy Policy: \\2"
+    ],
+    [
+      "^正在分析\\s*\\((\\d+)/(\\d+)\\)：(.+?)…$",
+      "Analyzing (\\1/\\2): \\3…"
+    ],
+    [
+      "^主链\\s*Cα\\s*投影\\s*·\\s*(\\d+)\\s*位点$",
+      "Backbone Cα projection · \\1 sites"
+    ],
+    [
+      "^阳离子在\\s+(.+?)\\s*·\\s*偏移\\s+(.+)$",
+      "Cation on \\1 · offset \\2"
+    ],
+    [
+      "^查看结构提示[（(](\\d+)\\s*条(.*?)[）)]$",
+      "View diagnostics (\\1 warnings\\2)"
+    ],
+    [
+      "^（共\\s*(\\d+)\\s*条\\s*·\\s*点击依次定位）$",
+      " (\\1 total · click to cycle in 3D)"
+    ],
+    [
+      "^曲线\\s*(\\d+)\\s*区间[（(]均值及范围[）)]$",
+      "Curve binned to \\1 intervals (mean & range)"
+    ],
+    [
+      "^(\\d+)\\s*个重原子没有已知连接；未推断缺失化学键。$",
+      "\\1 heavy atom(s) lack source bonds; no bonds inferred."
+    ],
+    [
+      "^水桥单段最大距离至少为\\s*([0-9.]+)\\s*Å。$",
+      "Water-bridge max leg distance must be at least \\1 Å."
+    ],
+    [
+      "^已选择受体\\s*A\\s*·\\s*(\\d+)\\s*个原子$",
+      "Selected Receptor A · \\1 atoms"
+    ],
+    [
+      "^已选择配体\\s*B\\s*·\\s*(\\d+)\\s*个原子$",
+      "Selected Ligand B · \\1 atoms"
+    ],
+    [
+      "^正在分析\\s*\\((\\d+)/(\\d+)\\)：(.+)$",
+      "Analyzing (\\1/\\2): \\3"
+    ],
+    [
+      "^选区\\s+(.+?)\\s*·\\s*构象\\s*(\\d+)$",
+      "Selection \\1 · State \\2"
+    ],
+    [
+      "^阳离子–环中心距\\s*·\\s*阳离子\\s*([AB])$",
+      "Cation–ring centroid · cation \\1"
+    ],
+    [
+      "^D–H···A\\s*角使用结构中的氢\\s*(.+?)。$",
+      "D–H···A angle measured using explicit H \\1."
+    ],
+    [
+      "^点击仅查看这一条接触；原始记录编号\\s*(\\d+)。$",
+      "Click to isolate this contact (source record #\\1)."
+    ],
+    [
+      "^高度\\s*(.+?)\\s*·\\s*偏移\\s*(.+)$",
+      "Height \\1 · offset \\2"
+    ],
+    [
+      "^已选\\s*(\\d+)\\s*·\\s*Ctrl＋点击多选$",
+      "\\1 selected · Ctrl+click to multi-select"
+    ],
+    [
+      "^对象\\s+(.+?)\\s*没有状态\\s*(\\d+)。$",
+      "Object \\1 has no state \\2."
+    ],
+    [
+      "^(\\d+)\\s*对\\s*·\\s*(\\d+)\\s*条$",
+      "\\1 pairs · \\2 contacts"
+    ],
+    [
+      "^全部结果…\\s*[（(](\\d+)\\s*条[）)]$",
+      "All Results… (\\1)"
+    ],
+    [
+      "^当前筛选…\\s*[（(](\\d+)\\s*条[）)]$",
+      "Filtered Results… (\\1)"
+    ],
+    [
+      "^点击在\\s*PyMOL\\s*中三维定位该异常近距对$",
+      "Click to locate this close contact in PyMOL"
+    ],
+    [
+      "^●\\s*计算完成\\s*·\\s*(\\d+)\\s*残基$",
+      "● Done · \\1 residues"
+    ],
+    [
+      "^(.+?)须为不小于\\s*(\\d+)\\s*的整数。$",
+      "\\1 must be an integer ≥ \\2."
+    ],
+    [
+      "^残基\\s*(.+?)\\s*没有可用的二维化学坐标。$",
+      "Residue \\1 has no usable 2D chemical coordinates."
+    ],
+    [
+      "^(.+?)\\s*缺少可用\\s*Cα；轮廓在此断开。$",
+      "\\1 lacks usable Cα; contour broken here."
+    ],
+    [
+      "^·\\s*A\\s*已排除\\s*(\\d+)\\s*残基$",
+      "· A excluded \\1 residues"
+    ],
+    [
+      "^(.+?)\\s*为空，请重新选择并核对当前构象。$",
+      "\\1 is empty; reselect and check current state."
+    ],
+    [
+      "^正在更新\\s*(\\d+)\\s*个体系的接触对比。$",
+      "Updating comparison across \\1 systems…"
+    ],
+    [
+      "^显示\\s*/\\s*隐藏“(.+?)”列及差异明细$",
+      "Show/hide '\\1' column and differential rows"
+    ],
+    [
+      "^(\\d+)\\s*条记录；点击定位，再次点击返回。$",
+      "\\1 record(s); click to focus, click again to return."
+    ],
+    [
+      "^(\\d+)\\s*对残基可比较(.*?)。(.*)$",
+      "\\1 comparable residue pair(s)\\2. \\3"
+    ],
+    [
+      "^请选择扩展名为\\s*\\.(.+?)\\s*的文件。$",
+      "Please choose a .\\1 filename."
+    ],
+    [
+      "^·\\s*A\\s*排除\\s*(\\d+)\\s*残基$",
+      "· A excluded \\1 residues"
+    ],
+    [
+      "^(.+?)\\s*·\\s*环面夹角\\s+(.+)$",
+      "\\1 · plane angle \\2"
+    ],
+    [
+      "^(.+?)\\s*·\\s*(\\d+)\\s*个原子$",
+      "\\1 · \\2 atoms"
+    ],
+    [
+      "^重叠\\s*(\\d+)\\s*个原子，请调整选区。$",
+      "\\1 overlapping atoms; adjust selections."
+    ],
+    [
+      "^(.+?)\\s*–\\s*(.+?)\\s*配位键$",
+      "\\1–\\2 coord. bond"
+    ],
+    [
+      "^原始记录\\s*(\\d+)\\s*·\\s*(.+)$",
+      "Source #\\1 · \\2"
+    ],
+    [
+      "^(\\d+)\\s*/\\s*(\\d+)\\s*条明细$",
+      "\\1/\\2 rows"
+    ],
+    [
+      "^构象\\s*(\\d+)：出现；双击定位三维结构。$",
+      "State \\1: Present; double-click to locate in 3D."
+    ],
+    [
+      "^构象\\s*(\\d+)：(.+)$",
+      "State \\1: \\2"
+    ],
+    [
+      "^构象\\s*(\\d+)；双击可跳转到该构象详情。$",
+      "State \\1; double-click to inspect state details."
+    ],
+    [
+      "^最高\\s*(.+?)\\s+([0-9.]+%)$",
+      "Top \\1 \\2"
+    ],
+    [
+      "^配体包含\\s*(\\d+)\\s*个独立连接组分。$",
+      "Ligand contains \\1 disconnected component(s)."
+    ],
+    [
+      "^检测到\\s*(\\d+)\\s*处跨选区(.+)$",
+      "\\1 cross-selection \\2"
+    ],
+    [
+      "^分析完成\\s*·\\s*(\\d+)\\s*条接触$",
+      "Done · \\1 contacts"
+    ],
+    [
+      "^选区筛选\\s*·\\s*(\\d+)\\s*个残基$",
+      "Selection Filter · \\1 residues"
+    ],
+    [
+      "^批量分析已入库\\s*(\\d+)\\s*个体系。$",
+      "Added \\1 workspace(s) from batch screening."
+    ],
+    [
+      "^体系“(.+?)”的结构图无法生成：(.+)$",
+      "Could not render diagram for '\\1': \\2"
+    ],
+    [
+      "^计算溶剂可及表面\\s*(\\d+)/(\\d+)$",
+      "Computing SASA \\1/\\2"
+    ],
+    [
+      "^(\\d+)\\s*条记录；点击联动整个残基对。$",
+      "\\1 record(s); click to select residue pair."
+    ],
+    [
+      "^(\\d+)\\s*/\\s*(\\d+)\\s*条$",
+      "\\1 / \\2 contacts"
+    ],
+    [
+      "^残基对\\s*·\\s*(\\d+)\\s*条接触$",
+      "Pair · \\1 contacts"
+    ],
+    [
+      "^异号电荷基团的中心距\\s*≤\\s*(.+)$",
+      "Oppositely charged centroid distance ≤ \\1"
+    ],
+    [
+      "^体系\\s*(\\d+)\\s*·\\s*(.+)$",
+      "System \\1 · \\2"
+    ],
+    [
+      "^(\\d+)\\s*/\\s*(\\d+)\\s*组$",
+      "\\1 / \\2 groups"
+    ],
+    [
+      "^(\\d+)\\s*对接触；点击高亮关联连线。$",
+      "\\1 contact pair(s); click to highlight edges."
+    ],
+    [
+      "^([A-Za-z0-9_-]+)\\s+链$",
+      "Chain \\1"
+    ],
+    [
+      "^还需选择(.+?)，两侧就绪后才能应用。$",
+      "Still need \\1 before applying."
+    ],
+    [
+      "^A\\s*已排除\\s*(\\d+)\\s*残基$",
+      "A excluded \\1 residues"
+    ],
+    [
+      "^([AB])–Ow\\s*·\\s*(.+)$",
+      "\\1–Ow · \\2"
+    ],
+    [
+      "^(.+?)：电荷基团坐标不完整，已跳过。$",
+      "\\1: incomplete charged-group coordinates; skipped."
+    ],
+    [
+      "^仅异常\\s*NA\\s*\\((\\d+)\\)$",
+      "NA (\\1)"
+    ],
+    [
+      "^预计剩余\\s*([0-9.]+)\\s*秒$",
+      "~\\1 s left"
+    ],
+    [
+      "^两端重原子间距，桥接水为\\s*(.+)$",
+      "Endpoint distance; bridging water \\1"
+    ],
+    [
+      "^结构提示…[（(](\\d+)[）)]$",
+      "Warnings… (\\1)"
+    ],
+    [
+      "^已用\\s*([0-9.]+)\\s*秒$",
+      "Elapsed \\1 s"
+    ],
+    [
+      "^正在生成配体图\\s*·\\s*(.*)$",
+      "Generating 2D diagram · \\1"
+    ],
+    [
+      "^共价/二硫键\\s*(\\d+)\\s*条$",
+      "\\1 covalent/disulfide"
+    ],
+    [
+      "^疏水碳原子间距\\s*≤\\s*(.+)$",
+      "Hydrophobic C/S distance ≤ \\1"
+    ],
+    [
+      "^A\\s*至水氧\\s*·\\s*(.+)$",
+      "A–Ow · \\1"
+    ],
+    [
+      "^(.+?)堆积\\s*·\\s*环面投影$",
+      "\\1 stacking · ring projection"
+    ],
+    [
+      "^(.+?)：整列\\s*NA，(.+)$",
+      "\\1: entire column NA, \\2"
+    ],
+    [
+      "^中位\\s*([0-9.]+)\\s*Å$",
+      "Med \\1 Å"
+    ],
+    [
+      "^准备统计\\s*(\\d+)\\s*个构象$",
+      "Preparing \\1 states"
+    ],
+    [
+      "^核对来源\\s*(\\d+)/(\\d+)$",
+      "Validating sources \\1/\\2"
+    ],
+    [
+      "^显示\\s*/\\s*隐藏(.+?)接触$",
+      "Show/hide \\1 contacts"
+    ],
+    [
+      "^(\\d+)\\s*NA\\s*帧\\s*→$",
+      "\\1 NA states →"
+    ],
+    [
+      "^热图已定位至构象\\s*#(\\d+)。$",
+      "Heatmap scrolled to state #\\1."
+    ],
+    [
+      "^阈值\\s*([0-9.]+)\\s*Å$",
+      "Cutoff \\1 Å"
+    ],
+    [
+      "^找不到本次会话中的分析结果：(.+)$",
+      "Analysis result not found in session: \\1"
+    ],
+    [
+      "^([A-Za-z0-9_-]+)链$",
+      "Chain \\1"
+    ],
+    [
+      "^(.+?)\\s*/\\s*全部蛋白链$",
+      "\\1 / All Protein Chains"
+    ],
+    [
+      "^含\\s*(\\d+)\\s*对空间冲突$",
+      "\\1 steric clashes"
+    ],
+    [
+      "^已导出\\s*(\\d+)\\s*条记录$",
+      "Exported \\1 records"
+    ],
+    [
+      "^当前场景没有状态\\s*(\\d+)。$",
+      "Current scene has no state \\1."
+    ],
+    [
+      "^(.+?)\\s*·\\s*端点间距$",
+      "\\1 · Endpoint Dist."
+    ],
+    [
+      "^空间冲突\\s*(\\d+)\\s*对$",
+      "\\1 steric clashes"
+    ],
+    [
+      "^（含\\s*(\\d+)\\s*NA）$",
+      " (\\1 NA)"
+    ],
+    [
+      "^整个对象\\s*·\\s*(.+)$",
+      "Object · \\1"
+    ],
+    [
+      "^命名选区\\s*·\\s*(.+)$",
+      "Selection · \\1"
+    ],
+    [
+      "^共\\s*(\\d+)\\s*条接触$",
+      "\\1 contacts"
+    ],
+    [
+      "^跳过\\s*(.+?)：(.+)$",
+      "Skipped \\1: \\2"
+    ],
+    [
+      "^体系\\s*(\\d+)：(.+)$",
+      "System \\1: \\2"
+    ],
+    [
+      "^连续\\s*([0-9.]+%)$",
+      "Streak \\1"
+    ],
+    [
+      "^仅有效\\s*\\((\\d+)\\)$",
+      "Valid (\\1)"
+    ],
+    [
+      "^等\\s*(\\d+)\\s*个残基$",
+      "and \\1 residue(s)"
+    ],
+    [
+      "^([0-9.]+)\\s*帧/秒$",
+      "\\1 states/s"
+    ],
+    [
+      "^提示\\s*\\((\\d+)\\)$",
+      "Warnings (\\1)"
+    ],
+    [
+      "^(.+?)\\s*\\(配体\\)$",
+      "\\1 (Ligand)"
+    ],
+    [
+      "^A受体\\s*·\\s*(.+)$",
+      "A Rec. · \\1"
+    ],
+    [
+      "^B选取\\s*·\\s*(.+)$",
+      "B Sel. · \\1"
+    ],
+    [
+      "^蛋白链\\s*·\\s*(.+)$",
+      "Protein · \\1"
+    ],
+    [
+      "^整条链\\s*·\\s*(.+)$",
+      "Chain · \\1"
+    ],
+    [
+      "^第\\s*(\\d+)\\s*构象$",
+      "State \\1"
+    ],
+    [
+      "^·\\s*构象\\s*(\\d+)$",
+      "· State \\1"
+    ],
+    [
+      "^半透明口袋\\s*(\\d+)%$",
+      "Pocket \\1%"
+    ],
+    [
+      "^全部\\s*\\((\\d+)\\)$",
+      "All (\\1)"
+    ],
+    [
+      "^提示\\s*(\\d+)\\s*条$",
+      "\\1 warnings"
+    ],
+    [
+      "^未知的相互作用类型：(.+)$",
+      "Unknown interaction type: \\1"
+    ],
+    [
+      "^阳离子–π\\s*(\\d+)$",
+      "Cat–π \\1"
+    ],
+    [
+      "^(\\d+)\\s*处残基结构$",
+      "\\1 residues"
+    ],
+    [
+      "^配体\\s*·\\s*(.+)$",
+      "Ligand · \\1"
+    ],
+    [
+      "^(\\d+)\\s*对疏水原子$",
+      "\\1 hydrophobic atom pairs"
+    ],
+    [
+      "^输入形式电荷\\s+(.+)$",
+      "Formal charge \\1"
+    ],
+    [
+      "^([0-9.]+)\\s*秒$",
+      "\\1 s"
+    ],
+    [
+      "^判据\\s*≤\\s*(.+)$",
+      "Cutoff ≤ \\1"
+    ],
+    [
+      "^金属配位\\s*(\\d+)$",
+      "Metal \\1"
+    ],
+    [
+      "^仅体系1\\s*(\\d+)$",
+      "Sys 1 Only \\1"
+    ],
+    [
+      "^仅体系2\\s*(\\d+)$",
+      "Sys 2 Only \\1"
+    ],
+    [
+      "^透明度\\s*(\\d+)%$",
+      "Transparency \\1%"
+    ],
+    [
+      "^仅筛选受体残基：(.+)$",
+      "Filter Receptor Residue: \\1"
+    ],
+    [
+      "^仅筛选配体残基：(.+)$",
+      "Filter Ligand Residue: \\1"
+    ],
+    [
+      "^原始记录\\s*(\\d+)$",
+      "Source #\\1"
+    ],
+    [
+      "^(.+?)须为有限数值。$",
+      "\\1 must be a finite number."
+    ],
+    [
+      "^π–π\\s*(\\d+)$",
+      "π–π \\1"
+    ],
+    [
+      "^(\\d+)\\s*条接触$",
+      "\\1 contacts"
+    ],
+    [
+      "^(\\d+)\\s*对残基$",
+      "\\1 residue pairs"
+    ],
+    [
+      "^(\\d+)\\s*个原子$",
+      "\\1 atoms"
+    ],
+    [
+      "^形式电荷\\s+(.+)$",
+      "Formal charge \\1"
+    ],
+    [
+      "^(\\d+)\\s*条提示$",
+      "\\1 warnings"
+    ],
+    [
+      "^(\\d+)\\s*条记录$",
+      "\\1 records"
+    ],
+    [
+      "^目标\\s+([AB])$",
+      "Target \\1"
+    ],
+    [
+      "^需核查\\s*(\\d+)$",
+      "Check \\1"
+    ],
+    [
+      "^编号沿用\\s+(.+)$",
+      "Numbering: \\1"
+    ],
+    [
+      "^最近\\s*#(\\d+)$",
+      "Closest #\\1"
+    ],
+    [
+      "^中位\\s*#(\\d+)$",
+      "Median #\\1"
+    ],
+    [
+      "^(\\d+)\\s*类接触$",
+      "\\1 interaction types"
+    ],
+    [
+      "^(\\d+)\\s*体系$",
+      "\\1 Systems"
+    ],
+    [
+      "^符合\\s*(\\d+)$",
+      "Matched \\1"
+    ],
+    [
+      "^候选\\s*(\\d+)$",
+      "Cand. \\1"
+    ],
+    [
+      "^疏水\\s*(\\d+)$",
+      "Hydroph. \\1"
+    ],
+    [
+      "^氢键\\s*(\\d+)$",
+      "H-Bond \\1"
+    ],
+    [
+      "^盐桥\\s*(\\d+)$",
+      "Salt \\1"
+    ],
+    [
+      "^水桥\\s*(\\d+)$",
+      "Water \\1"
+    ],
+    [
+      "^卤键\\s*(\\d+)$",
+      "Halogen \\1"
+    ],
+    [
+      "^共同\\s*(\\d+)$",
+      "Shared \\1"
+    ],
+    [
+      "^(\\d+)\\s*构象$",
+      "\\1 states"
+    ],
+    [
+      "^构象\\s*(\\d+)$",
+      "State \\1"
+    ],
+    [
+      "^接触\\s*(\\d+)$",
+      "Contact \\1"
+    ],
+    [
+      "^源结构键级：(.+)$",
+      "Source bond order: \\1"
+    ],
+    [
+      "^共价\\s*(\\d+)$",
+      "Covalent (\\1)"
+    ],
+    [
+      "^警告\\s*(\\d+)$",
+      "Warnings (\\1)"
+    ],
+    [
+      "^全部\\s+(\\d+)$",
+      "All \\1"
+    ],
+    [
+      "^体系\\s*(\\d+)$",
+      "System \\1"
+    ],
+    [
+      "^桥接水\\s+(.+)$",
+      "Bridging water \\1"
+    ],
+    [
+      "^(\\d+)\\s*帧$",
+      "\\1 frames"
+    ],
+    [
+      "^元素\\s+(.+)$",
+      "Element \\1"
+    ],
+    [
+      "^最近\\s+(.+)$",
+      "Min \\1"
+    ],
+    [
+      "^环心\\s+(.+)$",
+      "Centroid \\1"
+    ],
+    [
+      "^中心\\s+(.+)$",
+      "Center \\1"
+    ],
+    [
+      "^端点\\s+(.+)$",
+      "Endpt \\1"
+    ],
+    [
+      "^配位\\s+(.+)$",
+      "Coord \\1"
+    ],
+    [
+      "^(\\d+)\\s*组$",
+      "\\1 groups"
+    ],
+    [
+      "^(\\d+)\\s*条$",
+      "\\1 contacts"
+    ],
+    [
+      "^段\\s+(.+)$",
+      "Seg \\1"
+    ],
+    [
+      "^本次分析的原子数$",
+      "Atom counts for this analysis"
+    ],
+    [
+      "^总计：(\\d+)$",
+      "Total: \\1"
+    ],
+    [
+      "^_接触差异$",
+      "_contact_diff"
+    ],
+    [
+      "^已定位(.+?)：(.+?)\\s*·\\s*([0-9.]+)\\s*Å$",
+      "Located \\1: \\2 · \\3 Å"
+    ],
+    [
+      "^(.+?)\\s*·\\s*未评估$",
+      "\\1 · N/A"
+    ],
+    [
+      "^待选择：(.+)$",
+      "Select: \\1"
+    ],
+    [
+      "^请选择(.+)$",
+      "Select \\1"
+    ],
+    [
+      "^选区\\s+(.+)$",
+      "Selection \\1"
+    ],
+    [
+      "^切换到(.+)$",
+      "Switch to \\1"
+    ],
+    [
+      "^目标\\s+([AB])\\s+(.+)$",
+      "Target \\1 · \\2"
+    ],
+    [
+      "^目标\\s+([AB])\\s*·\\s*(.+)$",
+      "Target \\1 · \\2"
+    ],
+    [
+      "^([^，,]+?)\\s*·\\s*([^，,0-9]+?)\\s+(\\d+)\\s*条$",
+      "\\1 · \\2 \\3"
+    ],
+    [
+      "^目标\\s+([A-Za-z0-9_]+)\\s*·\\s*(.+)$",
+      "Target \\1 · \\2"
+    ],
+    [
+      "^目标\\s+([A-Za-z0-9_]+)\\s+(.+)$",
+      "Target \\1 · \\2"
+    ],
+    [
+      "^(.+?)…[（(](\\d+)\\s*条[）)]$",
+      "\\1… (\\2)"
+    ]
+  ],
+  "phrases": [
+    [
+      "未检测到显式氢原子，建议加氢复核。",
+      "No explicit hydrogens detected; consider adding H atoms for angle verification."
+    ],
+    [
+      "未检测到结晶水分子。",
+      "No crystallographic water molecules detected."
+    ],
+    [
+      "经水桥接示意；不表示两端直接氢键。",
+      "Water-bridged interaction (not a direct H-bond)."
+    ],
+    [
+      "两段水桥距离未提供。",
+      "Water-bridge leg distances not provided."
+    ],
+    [
+      "未提供残基内连接；未补造化学键。",
+      "No intra-residue source bonds; no bonds inferred."
+    ],
+    [
+      "接触标注对应引线，不代表额外相互作用。",
+      "Label leader line (not an extra interaction)."
+    ],
+    [
+      "这个残基已锁定；在布局菜单中解锁后可移动。",
+      "Residue locked; unlock in Layout menu to move."
+    ],
+    [
+      "同链肽键截断 (~)",
+      "Intra-chain peptide cut (~)"
+    ],
+    [
+      "源二硫键连接",
+      "Source disulfide bond"
+    ],
+    [
+      "二维排版不代表三维距离",
+      "2D layout not to 3D scale"
+    ],
+    [
+      "非共价相互作用",
+      "non-covalent interactions"
+    ],
+    [
+      "配体接触对比",
+      "Ligand Comparison"
+    ],
+    [
+      "多构象接触统计",
+      "Ensemble Statistics"
+    ],
+    [
+      "界面埋藏面积",
+      "Buried Interface SASA"
+    ],
+    [
+      "三维热点热力图",
+      "3D Hotspot Heatmap"
+    ],
+    [
+      "结合口袋表面",
+      "Pocket Surface"
+    ],
+    [
+      "半透明结合口袋",
+      "Translucent Pocket"
+    ],
+    [
+      "白底出版级舞台",
+      "Publication White Stage"
+    ],
+    [
+      "分析与显示设置",
+      "Analysis & Display Settings"
+    ],
+    [
+      "配体相互作用图",
+      "Ligand Interaction Diagram"
+    ],
+    [
+      "相互作用分析",
+      "Interaction Inspector"
+    ],
+    [
+      "结构提示与诊断",
+      "Structural Diagnostics"
+    ],
+    [
+      "受体残基对应",
+      "Receptor Residue Mapping"
+    ],
+    [
+      "残基对应",
+      "Residue Mapping"
+    ],
+    [
+      "清除热力图",
+      "Clear Heatmap"
+    ],
+    [
+      "原子碰撞",
+      "Steric Clash"
+    ],
+    [
+      "氢键供体",
+      "H-Bond Donor"
+    ],
+    [
+      "氢键受体",
+      "H-Bond Acceptor"
+    ],
+    [
+      "卤素供体",
+      "Halogen Donor"
+    ],
+    [
+      "卤键受体",
+      "Halogen Acceptor"
+    ],
+    [
+      "金属配位",
+      "Metal Coord."
+    ],
+    [
+      "阳离子–π",
+      "Cation–π"
+    ],
+    [
+      "π–π 堆积",
+      "π–π Stacking"
+    ],
+    [
+      "疏水接触",
+      "Hydrophobic"
+    ],
+    [
+      "符合几何判据",
+      "Geometry verified"
+    ],
+    [
+      "符合氢键判据",
+      "H-Bond matched"
+    ],
+    [
+      "候选氢键",
+      "Candidate H-bond"
+    ],
+    [
+      "氢键",
+      "H-Bond"
+    ],
+    [
+      "盐桥",
+      "Salt Bridge"
+    ],
+    [
+      "水桥",
+      "Water Bridge"
+    ],
+    [
+      "卤键",
+      "Halogen Bond"
+    ],
+    [
+      "共价键",
+      "Covalent Bond"
+    ],
+    [
+      "二硫键",
+      "Disulfide Bond"
+    ],
+    [
+      "符合判据",
+      "Matched"
+    ],
+    [
+      "未评估",
+      "N/A"
+    ],
+    [
+      "未测",
+      "N/A"
+    ],
+    [
+      "未定",
+      "Undet."
+    ],
+    [
+      "候选",
+      "Candidate"
+    ],
+    [
+      "受体区域 A",
+      "Receptor Region A"
+    ],
+    [
+      "选取区域 B",
+      "Selected Region B"
+    ],
+    [
+      "受体 A",
+      "Receptor A"
+    ],
+    [
+      "配体 B",
+      "Ligand B"
+    ],
+    [
+      "目标 B",
+      "Target B"
+    ],
+    [
+      "目标 A",
+      "Target A"
+    ],
+    [
+      "目标：",
+      "Targets: "
+    ],
+    [
+      "桥水：",
+      "Bridge water: "
+    ],
+    [
+      "旧快照 · ",
+      "Stale snapshot · "
+    ],
+    [
+      "判据 ≤ ",
+      "Cutoff ≤ "
+    ],
+    [
+      "多构象",
+      "Ensemble"
+    ],
+    [
+      "占空率",
+      "Occupancy"
+    ],
+    [
+      "出现率",
+      "Occupancy"
+    ],
+    [
+      "供体 ",
+      "Donor "
+    ],
+    [
+      "残基对",
+      "Residue Pairs"
+    ],
+    [
+      "残基",
+      "Residue"
+    ],
+    [
+      "配体",
+      "Ligand"
+    ],
+    [
+      "受体",
+      "Receptor"
+    ],
+    [
+      "构象",
+      "State"
+    ],
+    [
+      "接触",
+      "Contact"
+    ],
+    [
+      "距离",
+      "Distance"
+    ],
+    [
+      "夹角",
+      "Angle"
+    ],
+    [
+      "偏移",
+      "Offset"
+    ],
+    [
+      "高度",
+      "Height"
+    ],
+    [
+      "宽度",
+      "Width"
+    ],
+    [
+      "透明度",
+      "Transparency"
+    ],
+    [
+      "背景",
+      "Background"
+    ],
+    [
+      "分辨率",
+      "DPI"
+    ],
+    [
+      "导出",
+      "Export"
+    ],
+    [
+      "复制",
+      "Copy"
+    ],
+    [
+      "清除",
+      "Clear"
+    ],
+    [
+      "取消",
+      "Cancel"
+    ],
+    [
+      "关闭",
+      "Close"
+    ],
+    [
+      "刷新",
+      "Refresh"
+    ],
+    [
+      "重置",
+      "Reset"
+    ],
+    [
+      "锁定",
+      "Lock"
+    ],
+    [
+      "解锁",
+      "Unlock"
+    ],
+    [
+      "链",
+      "Chain"
+    ],
+    [
+      "；另含 _states.csv 构象状态表",
+      "; also saved _states.csv state summary"
+    ],
+    [
+      "，查看原因",
+      " — view details"
+    ],
+    [
+      "显示或隐藏",
+      "Toggle "
+    ],
+    [
+      "多肽化学相互作用图 · ",
+      "Peptide Interaction Diagram · "
+    ],
+    [
+      "配体二维化学相互作用图 · ",
+      "2D Ligand Interaction Diagram · "
+    ],
+    [
+      "A/B 混合 · ",
+      "A/B Mixed · "
+    ],
+    [
+      " · 片段 ",
+      " · Seg "
+    ],
+    [
+      " · 几何证据摘要",
+      " · Evidence Summary"
+    ],
+    [
+      " · 几何证据",
+      " · Geometric Evidence"
+    ],
+    [
+      " · 经水",
+      " · Water"
+    ],
+    [
+      " · 桥接水 ",
+      " · Water "
+    ],
+    [
+      " · 旧快照",
+      " · Stale Snapshot"
+    ],
+    [
+      "选区 · ",
+      "Selection · "
+    ],
+    [
+      "当前筛选",
+      "Filtered"
+    ],
+    [
+      "全部结果",
+      "All Results"
+    ],
+    [
+      "结构提示",
+      "Diagnostics"
+    ],
+    [
+      "分析参数",
+      "Parameters"
+    ],
+    [
+      "残基编号",
+      "Residue Number"
+    ],
+    [
+      "原子坐标",
+      "Atom Coordinates"
+    ],
+    [
+      "化学快照",
+      "Chemical Snapshot"
+    ],
+    [
+      "固定拓扑",
+      "Fixed Topology"
+    ],
+    [
+      "占有率策略",
+      "Occupancy Policy"
+    ],
+    [
+      "三维结构",
+      "3D Structure"
+    ],
+    [
+      "三维视图",
+      "3D View"
+    ],
+    [
+      "二维关系图",
+      "2D Contact Map"
+    ],
+    [
+      "配体结构图",
+      "2D Ligand Diagram"
+    ],
+    [
+      "相互作用",
+      "Interaction"
+    ],
+    [
+      "结合口袋",
+      "Binding Pocket"
+    ],
+    [
+      "空间冲突",
+      "Steric Clash"
+    ],
+    [
+      "异常近距",
+      "Close Contact"
+    ],
+    [
+      "源结构",
+      "Source Structure"
+    ],
+    [
+      "原结构",
+      "Source Structure"
+    ],
+    [
+      "不可比较",
+      "Incomparable"
+    ],
+    [
+      "可比较",
+      "Comparable"
+    ],
+    [
+      "未对应",
+      "Unmapped"
+    ],
+    [
+      "未指定",
+      "Unassigned"
+    ],
+    [
+      "未记录",
+      "Unrecorded"
+    ],
+    [
+      "剪贴板",
+      "Clipboard"
+    ],
+    [
+      "有效帧",
+      "Valid Frames"
+    ],
+    [
+      "体系",
+      "System"
+    ],
+    [
+      "选区",
+      "Selection"
+    ],
+    [
+      "对象",
+      "Object"
+    ],
+    [
+      "片段",
+      "Segment"
+    ],
+    [
+      "原子",
+      "Atom"
+    ],
+    [
+      "提示",
+      "Warning"
+    ],
+    [
+      "明细",
+      "Details"
+    ],
+    [
+      "总览",
+      "Overview"
+    ],
+    [
+      "编号",
+      "ID"
+    ],
+    [
+      "状态",
+      "Status"
+    ],
+    [
+      "类型",
+      "Type"
+    ],
+    [
+      "证据",
+      "Evidence"
+    ],
+    [
+      "参数",
+      "Parameters"
+    ],
+    [
+      "图表",
+      "Chart"
+    ],
+    [
+      "图片",
+      "Image"
+    ],
+    [
+      "脚本",
+      "Script"
+    ],
+    [
+      "项目",
+      "Project"
+    ],
+    [
+      "报告",
+      "Report"
+    ],
+    [
+      "文件",
+      "File"
+    ],
+    [
+      "目录",
+      "Directory"
+    ],
+    [
+      "失败",
+      "Failed"
+    ],
+    [
+      "无效",
+      "Invalid"
+    ],
+    [
+      "有效",
+      "Valid"
+    ],
+    [
+      "已保存",
+      "Saved"
+    ],
+    [
+      "已导出",
+      "Exported"
+    ],
+    [
+      "已载入",
+      "Loaded"
+    ],
+    [
+      "已取消",
+      "Cancelled"
+    ],
+    [
+      "已清除",
+      "Cleared"
+    ],
+    [
+      "已定位",
+      "Located"
+    ],
+    [
+      "已选择",
+      "Selected"
+    ],
+    [
+      "正在",
+      ""
+    ],
+    [
+      "无法",
+      "Unable to "
+    ],
+    [
+      "请选择",
+      "Please select "
+    ],
+    [
+      "请先",
+      "Please first "
+    ]
+  ]
+}

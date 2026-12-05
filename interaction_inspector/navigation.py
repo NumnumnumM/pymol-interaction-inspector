@@ -1,6 +1,6 @@
 """Small native view navigation and an explicit summary of active filters."""
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 
 _VIEWS = (("pair", "残基对"), ("contact", "接触"), ("ligand", "配体图"), ("map", "残基图"))
@@ -26,10 +26,11 @@ class ViewNavigation(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.inline = QtWidgets.QWidget(self)
+        self.inline = QtWidgets.QFrame(self)
+        self.inline.setObjectName("iiSegTrack")
         row = QtWidgets.QHBoxLayout(self.inline)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
+        row.setContentsMargins(2, 2, 2, 2)
+        row.setSpacing(2)
         self.button_group = QtWidgets.QButtonGroup(self)
         self.button_group.setExclusive(True)
         for key, title in _VIEWS:
@@ -43,8 +44,7 @@ class ViewNavigation(QtWidgets.QWidget):
             button.clicked.connect(lambda _checked=False, value=key: self._activate(value))
             self.button_group.addButton(button)
             self.buttons[key] = button
-            row.addWidget(button)
-        row.addStretch(1)
+            row.addWidget(button, 1)
         layout.addWidget(self.inline)
 
         self.compact = QtWidgets.QWidget(self)
@@ -75,8 +75,8 @@ class ViewNavigation(QtWidgets.QWidget):
         self.set_current("pair")
 
     def inline_width(self):
-        """The measured space needed by the three labels, not a screen breakpoint."""
-        return sum(button.sizeHint().width() for button in self.buttons.values()) + 4 * max(0, len(self.buttons) - 1)
+        """The measured space needed by the four segmented labels."""
+        return sum(button.sizeHint().width() for button in self.buttons.values()) + 2 * max(0, len(self.buttons) - 1) + 6
 
     def sizeHint(self):
         return QtCore.QSize(self.inline_width(), self._height())
@@ -85,7 +85,7 @@ class ViewNavigation(QtWidgets.QWidget):
         return QtCore.QSize(64, self._height())
 
     def _height(self):
-        return max([30] + [button.sizeHint().height() for button in self.buttons.values()])
+        return max([30] + [button.sizeHint().height() + 4 for button in self.buttons.values()])
 
     def set_current(self, key):
         """Synchronise from an existing page without emitting a navigation request."""
@@ -169,20 +169,22 @@ class ViewNavigation(QtWidgets.QWidget):
         self.menu.setPalette(theme.palette(self.menu.palette()))
         self.setStyleSheet("""
             QWidget#iiViewNavigation {background:transparent;}
+            QFrame#iiSegTrack {background:%(canvas)s; border:1px solid %(divider)s; border-radius:7px;}
             QPushButton#iiViewChoice {background:transparent; color:%(muted)s;
-                font:14px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-                border:0; border-bottom:2px solid transparent; border-radius:0; padding:4px 6px;}
-            QPushButton#iiViewChoice:hover {color:%(text)s; background:%(hover)s;}
-            QPushButton#iiViewChoice:checked {color:%(accent)s; border-bottom-color:%(accent)s;}
-            QPushButton#iiViewChoice:disabled {color:%(disabled_ink)s; border-bottom-color:transparent;}
-            QToolButton#iiViewButton {background:transparent; color:%(muted)s;
-                font:14px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-                border:0; border-radius:0; padding:4px 16px 4px 6px;}
-            QToolButton#iiViewButton:hover {color:%(text)s; background:%(hover)s;}
-            QToolButton#iiViewButton:disabled {color:%(disabled_ink)s;}
-            QMenu {background:%(base)s; color:%(text)s; border:1px solid %(border)s;
-                border-radius:0; padding:8px;}
-            QMenu::item {padding:8px 12px; border-left:3px solid transparent;}
+                font:12.5px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+                border:0; border-radius:5px; padding:4px 6px;}
+            QPushButton#iiViewChoice:hover:!checked {color:%(text)s; background:%(hover)s;}
+            QPushButton#iiViewChoice:checked {background:%(raised)s; color:%(text)s; font-weight:600;
+                border:1px solid %(border)s;}
+            QPushButton#iiViewChoice:disabled {color:%(disabled_ink)s; background:transparent; border:0;}
+            QToolButton#iiViewButton {background:%(surface)s; color:%(text)s;
+                font:12.5px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+                border:1px solid %(border)s; border-radius:6px; padding:4px 20px 4px 8px;}
+            QToolButton#iiViewButton:hover {color:%(text)s; background:%(hover)s; border-color:%(border_strong)s;}
+            QToolButton#iiViewButton:disabled {color:%(disabled_ink)s; background:%(base)s; border-color:%(divider)s;}
+            QMenu {background:%(surface)s; color:%(text)s; border:1px solid %(border)s;
+                border-radius:0; padding:6px;}
+            QMenu::item {padding:7px 14px; border-radius:4px; border-left:3px solid transparent;}
             QMenu::item:selected {background:%(selected)s; color:%(select_ink)s;}
         """ % values)
         self.ensurePolished()
@@ -260,8 +262,8 @@ class FilterSummary(QtWidgets.QWidget):
             QLabel#iiFilterSummaryText {background:transparent; color:%(muted)s;
                 font:12px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;}
             QPushButton#iiFilterReset {background:transparent; color:%(accent)s; border:0;
-                border-radius:2px; padding:3px 6px;
-                font:12px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;}
+                border-radius:5px; padding:3px 8px;
+                font:600 12px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;}
             QPushButton#iiFilterReset:hover {background:%(hover)s; color:%(text)s;}
             QPushButton#iiFilterReset:disabled {color:%(disabled_ink)s;}
         """ % theme.values)

@@ -4,10 +4,11 @@ from html import escape
 from string import Template
 import sys
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 from . import __url__
 from . import theme as theme_module
+from .i18n import install_live_i18n, tr
 
 
 REPOSITORY_URL = __url__
@@ -21,16 +22,31 @@ QDialog#iiAbout QWidget {
     font-size:14px;
 }
 QDialog#iiAbout QLabel {background:transparent; color:$text;}
-QDialog#iiAbout QLabel#iiAboutTitle {font-size:20px; font-weight:600;}
+QDialog#iiAbout QLabel#iiAboutTitle {font-size:21px; font-weight:600;}
 QDialog#iiAbout QLabel#iiAboutSubtitle, QDialog#iiAbout QLabel#iiAboutCaption {color:$muted;}
+QDialog#iiAbout QLabel#iiAboutVersion {
+    background:$surface; color:$text; border:1px solid $border;
+    border-radius:6px; padding:2px 8px; font-weight:600;
+}
+QDialog#iiAbout QFrame#iiAboutCard {
+    background:$surface; border:1px solid $divider; border-radius:8px;
+}
+QDialog#iiAbout QLabel#iiAboutKbd {
+    color:$muted; font-size:12px;
+}
 QDialog#iiAbout QFrame#iiAboutDivider {background:$border; border:0;}
 QDialog#iiAbout QPushButton {
     background:$raised; color:$text; border:1px solid $border;
-    border-radius:2px; padding:6px 10px;
+    border-radius:6px; padding:7px 12px; font-weight:500;
 }
-QDialog#iiAbout QPushButton:hover {background:$hover;}
-QDialog#iiAbout QPushButton:pressed {background:$surface;}
+QDialog#iiAbout QPushButton:hover {background:$hover; border-color:$accent;}
+QDialog#iiAbout QPushButton:pressed {background:$pressed;}
 QDialog#iiAbout QPushButton:focus {border-color:$focus;}
+QDialog#iiAbout QPushButton#iiAboutPrimary {
+    background:$primary; color:$button_ink; border:1px solid $primary; font-weight:600;
+}
+QDialog#iiAbout QPushButton#iiAboutPrimary:hover {background:$primary_hover; border-color:$primary_hover;}
+QDialog#iiAbout QPushButton#iiAboutPrimary:pressed {background:$primary_pressed; border-color:$primary_pressed;}
 """)
 
 
@@ -49,8 +65,11 @@ class AboutDialog(QtWidgets.QDialog):
         self.setWindowModality(QtCore.Qt.NonModal)
         self.setModal(False)
         self.setMinimumWidth(320)
-        self.resize(480, 330)
+        self.resize(480, 360)
         self.setAutoFillBackground(True)
+        self._copy_reset = QtCore.QTimer(self)
+        self._copy_reset.setSingleShot(True)
+        self._copy_reset.timeout.connect(lambda: self.copy_button.setText(tr("复制信息")))
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 16)
@@ -72,12 +91,13 @@ class AboutDialog(QtWidgets.QDialog):
         details = QtWidgets.QGridLayout()
         details.setHorizontalSpacing(18)
         details.setVerticalSpacing(7)
-        self.version_label = self._label(_version())
+        self.version_label = self._label(_version(), "iiAboutVersion")
+        self.version_label.setSizePolicy(QtWidgets.QSizePolicy.Maximum, QtWidgets.QSizePolicy.Fixed)
         version_caption = self._label("版本", "iiAboutCaption")
         version_caption.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                       QtWidgets.QSizePolicy.Fixed)
         details.addWidget(version_caption, 0, 0)
-        details.addWidget(self.version_label, 0, 1)
+        details.addWidget(self.version_label, 0, 1, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         details.setColumnStretch(1, 1)
         layout.addLayout(details)
 
@@ -93,10 +113,26 @@ class AboutDialog(QtWidgets.QDialog):
         self.repository_label.linkActivated.connect(self._open_repository_link)
         layout.addWidget(self.repository_label)
 
+        shortcuts_card = QtWidgets.QFrame(self)
+        shortcuts_card.setObjectName("iiAboutCard")
+        sc_layout = QtWidgets.QVBoxLayout(shortcuts_card)
+        sc_layout.setContentsMargins(12, 8, 12, 8)
+        sc_layout.setSpacing(3)
+        sc_title = QtWidgets.QLabel("常用快捷键", shortcuts_card)
+        sc_title.setObjectName("iiAboutCaption")
+        sc_title.setStyleSheet("font-size:12px; font-weight:600;")
+        sc_body = QtWidgets.QLabel("Ctrl+F 搜索残基 · Esc 返回三维总览 · Ctrl+Shift+C 复制单行论文引用", shortcuts_card)
+        sc_body.setObjectName("iiAboutKbd")
+        sc_body.setWordWrap(True)
+        sc_layout.addWidget(sc_title)
+        sc_layout.addWidget(sc_body)
+        layout.addWidget(shortcuts_card)
+
         layout.addStretch(1)
         buttons = QtWidgets.QHBoxLayout()
         buttons.setSpacing(8)
-        self.github_button = QtWidgets.QPushButton("打开GitHub", self)
+        self.github_button = QtWidgets.QPushButton("打开 GitHub", self)
+        self.github_button.setObjectName("iiAboutPrimary")
         self.copy_button = QtWidgets.QPushButton("复制信息", self)
         self.close_button = QtWidgets.QPushButton("关闭", self)
         self.github_button.clicked.connect(self.open_repository)
@@ -109,7 +145,9 @@ class AboutDialog(QtWidgets.QDialog):
         buttons.setStretch(1, 1)
         buttons.setStretch(2, 1)
         layout.addLayout(buttons)
+        self.close_button.setFocus()
         self.apply_theme(theme or theme_module.PluginTheme(theme_module.host_background()))
+        install_live_i18n(self)
 
     def _label(self, text, name=None):
         label = QtWidgets.QLabel(text, self)
@@ -139,6 +177,12 @@ class AboutDialog(QtWidgets.QDialog):
 
     def copy_information(self):
         QtWidgets.QApplication.clipboard().setText(self.information_text())
+        self.copy_button.setText(tr("已复制 ✓"))
+        self._copy_reset.start(1600)
+
+    def closeEvent(self, event):
+        self._copy_reset.stop()
+        super().closeEvent(event)
 
     def open_repository(self):
         """Only the fixed HTTPS project address can leave this dialog."""

@@ -7,8 +7,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from pymol import cmd
-    from pymol.Qt import QtCore, QtWidgets
-    from PyQt5 import QtTest
+    from interaction_inspector.qt_compat import QtCore, QtWidgets, import_qt_submodule
+    QtTest = import_qt_submodule("QtTest")
     from interaction_inspector import bridge
     from interaction_inspector.targets import (Target, available_targets, target_options,
                                                TargetSelectionComboBox, LigandTargetDialog)

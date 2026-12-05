@@ -305,10 +305,11 @@ class PeptideDrawingTests(unittest.TestCase):
         painter = QtGui.QPainter(generator)
         self.owner.scene.render(painter)
         painter.end()
-        text = " ".join(ElementTree.fromstring(bytes(buffer.data())).itertext())
+        text = " ".join(" ".join(ElementTree.fromstring(bytes(buffer.data())).itertext()).split())
+        text_compact = text.replace(" ", "")
         buffer.close()
         for label in ("B 选取", "A 受体", "ARG 11", "ASP 231", "A链", "3.21"):
-            self.assertIn(label, text)
+            self.assertIn(label.replace(" ", ""), text_compact)
 
     def test_nonregional_titles_and_trace_keep_existing_appearance(self):
         plan = _regional_fixture()

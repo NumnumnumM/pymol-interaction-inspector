@@ -166,17 +166,59 @@ def _endpoints(row, ligand, receptor):
 
 
 def _segment_box(a, b, box):
-    lo, hi = 0., 1.
-    dx, dy = b[0]-a[0], b[1]-a[1]
-    for p, q in zip((-dx, dx, -dy, dy),
-                    (a[0]-box[0], box[0]+box[2]-a[0], a[1]-box[1], box[1]+box[3]-a[1])):
-        if abs(p) < 1e-10:
-            if q < 0:
-                return False
-        elif p < 0:
-            lo = max(lo, q/p)
-        else:
-            hi = min(hi, q/p)
+    ax, ay = a
+    bx, by = b
+    x0, y0, w, h = box
+    x1 = x0 + w
+    if (ax < x0 and bx < x0) or (ax > x1 and bx > x1):
+        return False
+    y1 = y0 + h
+    if (ay < y0 and by < y0) or (ay > y1 and by > y1):
+        return False
+    dx = bx - ax
+    dy = by - ay
+    lo = 0.0
+    hi = 1.0
+    if -1e-10 < dx < 1e-10:
+        if ax < x0 or ax > x1:
+            return False
+    elif dx > 0.0:
+        t = (x0 - ax) / dx
+        if t > lo:
+            lo = t
+        t = (x1 - ax) / dx
+        if t < hi:
+            hi = t
+        if lo > hi:
+            return False
+    else:
+        t = (x1 - ax) / dx
+        if t > lo:
+            lo = t
+        t = (x0 - ax) / dx
+        if t < hi:
+            hi = t
+        if lo > hi:
+            return False
+    if -1e-10 < dy < 1e-10:
+        if ay < y0 or ay > y1:
+            return False
+    elif dy > 0.0:
+        t = (y0 - ay) / dy
+        if t > lo:
+            lo = t
+        t = (y1 - ay) / dy
+        if t < hi:
+            hi = t
+        if lo > hi:
+            return False
+    else:
+        t = (y1 - ay) / dy
+        if t > lo:
+            lo = t
+        t = (y0 - ay) / dy
+        if t < hi:
+            hi = t
         if lo > hi:
             return False
     return True

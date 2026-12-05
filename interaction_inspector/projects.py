@@ -12,7 +12,8 @@ from .engine import _parameters
 FORMAT = "interaction-inspector-project"
 SCHEMA = 1
 MAX_BYTES = 128 * 1024 * 1024
-KINDS = {"hbond", "hydrophobic", "salt_bridge", "pi_stacking", "cation_pi", "water_bridge"}
+KINDS = {"hbond", "hydrophobic", "salt_bridge", "pi_stacking", "cation_pi",
+         "water_bridge", "halogen_bond", "metal_coordination"}
 
 
 class ProjectError(ValueError):

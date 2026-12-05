@@ -9,8 +9,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from pymol import cmd
-    from pymol.Qt import QtCore, QtWidgets
-    from PyQt5 import QtTest
+    from interaction_inspector.qt_compat import QtCore, QtWidgets, import_qt_submodule
+    QtTest = import_qt_submodule("QtTest")
     from interaction_inspector import bridge, ui
 except ImportError:
     QtWidgets = None
@@ -150,7 +150,10 @@ class TargetEditorTests(unittest.TestCase):
             self.owner.analyze()
             self.pump()
             # Analysis yields a paint frame before reading the fresh request.
-            QtTest.QTest.qWait(25)
+            for _ in range(12):
+                if deferred.called:
+                    break
+                QtTest.QTest.qWait(15)
         self.assertTrue(deferred.called)
         self.assertEqual(tuple(self.owner._analysis_request[k] for k in ("selection_a", "selection_b")), expressions)
         self.assertTrue(self.owner._busy)

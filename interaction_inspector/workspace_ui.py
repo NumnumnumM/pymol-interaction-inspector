@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 from pymol import cmd
-from pymol.Qt import QtCore
+from .qt_compat import QtCore
 
 from . import bridge
 from .workspaces import source_objects, workspace_title
@@ -26,6 +26,10 @@ class WorkspaceMixin:
         target = self.result.get("name") if self.result is not None else None
         box.setCurrentIndex(max(0, box.findData(target)))
         box.blockSignals(False)
+        if hasattr(self, "workspace_count_badge"):
+            count = len(self._workspaces)
+            self.workspace_count_badge.setText("{} 体系".format(count))
+            self.workspace_count_badge.setVisible(count > 0)
         self.clear_workspaces_action.setEnabled(bool(self._workspaces) and not self._busy)
         self._sync_extended_actions()
 

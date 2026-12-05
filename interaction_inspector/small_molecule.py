@@ -7,6 +7,7 @@ coordinates and no missing chemistry is perceived or supplied here.
 
 from collections import Counter, defaultdict
 from copy import deepcopy
+from functools import lru_cache
 import bisect
 import math
 
@@ -112,10 +113,35 @@ def _union(boxes):
     return _box([(b[0], b[1]) for b in boxes]+[(b[0]+b[2], b[1]+b[3]) for b in boxes])
 
 
+@lru_cache(maxsize=32)
+def _cached_ring_offsets(count, rx, ry):
+    angles, lengths, last = [0.], [0.], (0., -ry)
+    for i in range(1, 721):
+        angle = i*math.tau/720
+        point = (rx*math.sin(angle), -ry*math.cos(angle))
+        angles.append(angle)
+        lengths.append(lengths[-1]+math.dist(last, point))
+        last = point
+    offsets = []
+    for i in range(count):
+        # Offset by half a slot: one/two receptor structures sit at the sides,
+        # rather than covering the central ligand caption above its structure.
+        fraction = (i+.5)/count if count > 1 else .25
+        target = fraction*lengths[-1]
+        hi = min(720, max(1, bisect.bisect_left(lengths, target)))
+        lo = hi-1
+        angle = angles[lo]+(angles[hi]-angles[lo])*(target-lengths[lo])/(lengths[hi]-lengths[lo] or 1.)
+        offsets.append((rx*math.sin(angle), -ry*math.cos(angle)))
+    return tuple(offsets)
+
+
 def _ring_slots(count, center, rx, ry):
     """Even arc spacing keeps the ellipse's top and bottom from crowding."""
     if not count:
         return []
+    cx, cy = center
+    if type(rx) is float and type(ry) is float and rx > 0. and ry > 0. and math.isfinite(rx) and math.isfinite(ry):
+        return [(cx + ox, cy + oy) for ox, oy in _cached_ring_offsets(count, rx, ry)]
     angles, lengths, last = [0.], [0.], (0., -ry)
     for i in range(1, 721):
         angle = i*math.tau/720
@@ -125,14 +151,12 @@ def _ring_slots(count, center, rx, ry):
         last = point
     result = []
     for i in range(count):
-        # Offset by half a slot: one/two receptor structures sit at the sides,
-        # rather than covering the central ligand caption above its structure.
         fraction = (i+.5)/count if count > 1 else .25
         target = fraction*lengths[-1]
         hi = min(720, max(1, bisect.bisect_left(lengths, target)))
         lo = hi-1
         angle = angles[lo]+(angles[hi]-angles[lo])*(target-lengths[lo])/(lengths[hi]-lengths[lo] or 1.)
-        result.append((center[0]+rx*math.sin(angle), center[1]-ry*math.cos(angle)))
+        result.append((cx+rx*math.sin(angle), cy-ry*math.cos(angle)))
     return result
 
 

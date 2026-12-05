@@ -106,17 +106,24 @@ def _aromatic_bonds(ring, graph, atoms, ring_edges):
     return electrons == 6
 
 
-def _ring_specs(atoms, graph, selected):
+def _ring_specs(atoms, graph, selected, residues=None):
     """Discover chemical ring membership without retaining any frame geometry."""
     from .engine import _AA, _check_cancel, _reskey
-    members = defaultdict(list)
     wanted = {_reskey(atoms[i]) for i in selected}
-    for n, (i, atom) in enumerate(atoms.items()):
-        if n % 256 == 0:
-            _check_cancel()
-        key = _reskey(atom)
-        if key in wanted and atom["elem"] in _RING_ELEMENTS:
-            members[key].append(i)
+    if residues is not None:
+        members = {}
+        for key in wanted:
+            ring_atoms = [i for i in residues.get(key, ()) if atoms[i]["elem"] in _RING_ELEMENTS]
+            if ring_atoms:
+                members[key] = ring_atoms
+    else:
+        members = defaultdict(list)
+        for n, (i, atom) in enumerate(atoms.items()):
+            if n & 255 == 0:
+                _check_cancel()
+            key = _reskey(atom)
+            if key in wanted and atom["elem"] in _RING_ELEMENTS:
+                members[key].append(i)
     specifications = []
     for key, ids in sorted(members.items()):
         _check_cancel()

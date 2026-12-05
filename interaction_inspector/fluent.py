@@ -3,7 +3,7 @@
 import ctypes
 import sys
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtGui, QtWidgets
 
 
 # Application filters see every widget mutation, including thousands of action

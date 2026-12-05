@@ -323,8 +323,10 @@ def build_peptide_model(structure, rows, candidate, visible_indices=None):
         selected.append(row)
     selected.sort(key=lambda row: (key_order[row["ligandFragment"]],
                   row["receptorFragment"],
-                  ("hbond", "hydrophobic", "salt_bridge", "pi_stacking", "cation_pi", "water_bridge").index(row["type"])
-                  if row.get("type") in ("hbond", "hydrophobic", "salt_bridge", "pi_stacking", "cation_pi", "water_bridge") else 99,
+                  ("hbond", "hydrophobic", "salt_bridge", "pi_stacking", "cation_pi",
+                   "water_bridge", "halogen_bond", "metal_coordination").index(row["type"])
+                  if row.get("type") in ("hbond", "hydrophobic", "salt_bridge", "pi_stacking",
+                                         "cation_pi", "water_bridge", "halogen_bond", "metal_coordination") else 99,
                   row["index"]))
     for number, row in enumerate(selected, 1):
         row["number"] = number

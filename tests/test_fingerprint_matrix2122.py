@@ -49,9 +49,9 @@ class TypedFingerprintTableTests(unittest.TestCase):
     def test_type_axes_group_source_labels_and_reordered_residues(self):
         t = self.table
         t.set_matrix(self.matrix, [4, 2])
-        self.assertEqual(t.columnCount(), 8)
+        self.assertEqual(t.columnCount(), len(KINDS) + 2)
         self.assertEqual(t.rowCount(), 6)
-        self.assertEqual([t.horizontalHeaderItem(c).text() for c in range(2, 8)],
+        self.assertEqual([t.horizontalHeaderItem(c).text() for c in range(2, len(KINDS) + 2)],
                          [TYPE_NAMES[k] for k in KINDS])
         self.assertEqual(t.rowSpan(0, 0), 3)
         self.assertEqual(t.item(0, 0).text(), 'PHE 5')
@@ -88,7 +88,7 @@ class TypedFingerprintTableTests(unittest.TestCase):
         add_contact(changed, 103, 'hbond', 'matched')
         matrix = build_fingerprint([self.records[0], changed])
         self.table.set_matrix(matrix, [2])
-        self.assertEqual(self.table.columnSpan(1, 2), 6)
+        self.assertEqual(self.table.columnSpan(1, 2), len(KINDS))
         self.assertEqual(self.table.item(1, 2).text(), 'NA · 不可比较')
         self.assertIn(matrix['rows'][2]['cells'][1]['reason'], self.table.item(1, 2).toolTip())
         self.assertIn('GLU 103', self.table.item(1, 2).toolTip())
@@ -128,7 +128,7 @@ class TypedFingerprintTableTests(unittest.TestCase):
         events = []
         t.currentCellChanged.connect(lambda *a: events.append(a))
         t.set_matrix(changed, [2])
-        self.assertEqual(t.columnSpan(1, 2), 6)
+        self.assertEqual(t.columnSpan(1, 2), len(KINDS))
         t.setCurrentCell(1, 2)
         self.assertEqual(len(events), 1)
         t.set_matrix(self.matrix, [4])
@@ -139,9 +139,9 @@ class TypedFingerprintTableTests(unittest.TestCase):
         self.assertEqual(t.rowCount(), 0)
         self.assertIsNone(t.source_at(0, 2))
         t.set_matrix(self.matrix, [])
-        self.assertEqual(t.columnCount(), 8)
+        self.assertEqual(t.columnCount(), len(KINDS) + 2)
         self.assertEqual(t.rowCount(), 0)
-        for row, col in ((-1, 0), (0, -1), (0, 8), (100, 2)):
+        for row, col in ((-1, 0), (0, -1), (0, len(KINDS) + 2), (100, 2)):
             self.assertIsNone(t.source_at(row, col))
 
     def test_background_follows_sidebar_and_narrow_window_scrolls_locally(self):

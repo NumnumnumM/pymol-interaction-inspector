@@ -45,8 +45,8 @@ class FreeEditReplayTests(unittest.TestCase):
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 try:
     from pymol import cmd
-    from pymol.Qt import QtCore,QtGui,QtWidgets
-    from PyQt5 import QtSvg,QtTest
+    from interaction_inspector.qt_compat import QtCore,QtGui,QtWidgets,import_qt_submodule
+    QtSvg=import_qt_submodule('QtSvg');QtTest=import_qt_submodule('QtTest')
     from interaction_inspector import bridge,ui
     from interaction_inspector.structure_guard import check_signature
 except ImportError:
