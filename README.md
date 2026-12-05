@@ -1,79 +1,101 @@
 # Interaction Inspector
 
-在 PyMOL 中分析蛋白–小分子、多肽或蛋白之间的相互作用，结合二维化学结构与三维定位查看接触细节。
+在 PyMOL 中分析蛋白–小分子、多肽或蛋白之间的非共价相互作用，提供原子级二维化学结构图、多构象接触统计工作台、多配体接触对比与中英文双语界面。
 
-**v2.17.0** · [下载安装包](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.17.0.zip) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
-
-## 界面预览
+**v2.17.0** · [GitHub Release](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.17.0) · [下载安装包 (ZIP)](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.17.0/interaction_inspector-2.17.0.zip) · [更新记录](CHANGELOG.md) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
 
 <p align="center">
-  <a href="docs/images/ensemble-report-2.16.0.png"><img src="docs/images/ensemble-report-2.16.0.png" alt="多构象汇报画板：接触数量变化、出现率排行和接触分布" width="820"></a>
+  <a href="docs/images/diagram-b1-2.17.0.png"><img src="docs/images/diagram-b1-2.17.0.png" alt="v2.17.0 原子级二维配体相互作用图（1IEP / Imatinib）" width="860"></a>
 </p>
 
-选择受体 A 和配体／第二蛋白 B，即可分析氢键、疏水接触、盐桥、π–π 堆积、阳离子–π、水桥、卤键与金属配位（含空间冲突提示）。支持同链区域自动排除、接触筛选、单条详情、三维定位及中英文界面实时切换。
+<p align="center">
+  <sub>公开结构 <a href="https://www.rcsb.org/structure/1IEP">1IEP</a>（Abl 激酶 / Imatinib <code>STI</code>）在 v2.17.0 原子级二维相互作用图中的实际渲染效果 · 另见<a href="docs/images/diagram-export-2.17.0.png">白底出版级导出图</a></sub>
+</p>
 
-图示为公开 3PTB 生成的 4 个验证位姿，并非 MD 轨迹。二维出图另见[化学结构导出预览](docs/images/diagram-export-2.12.0.png)。
+## 核心功能
 
-配体图生成时显示进度条、当前阶段和已用时间，主界面与独立窗口同步；[进度提示示例](docs/images/diagram-progress-2.16.2.png) · [验证记录](docs/validation-2.16.2.md)。
-
-## 主要功能
-
-| 功能 | 用法与结果 |
+| 模块 | 说明 |
 | --- | --- |
-| 二维出图预览 | 独立设置白底／透明／当前背景、尺寸、DPI、字号与线宽，预览后保存 PNG／SVG，侧栏主题保持不变。 |
-| 浏览与编辑模式 | 配体图中直接切换模式；编辑时显示局部整理、撤销／重做与锁定工具。Ctrl＋点击多选残基，只整理所选未锁定结构。 |
-| 配体接触对比 | 共用体系选择与受体对应，在六类型矩阵和双体系差异明细之间切换；保留原始证据、条数、距离及 CSV／JSON。 |
-| 稳定筛选与后台排布 | 筛选时保持完整总览的位置，淡化未命中结构；需要时按当前筛选紧凑重排。 |
-| 项目与离线报告 | `.iiproj` 保存多体系、结构快照、筛选和布局；HTML 可离线缩放、搜索并查看接触证据。 |
-| 多构象汇报画板 | 在同一体系的已载入轨迹中统计接触出现比例，绘制数量变化、出现率排行和接触分布；可设置时间轴，导出 SVG／PDF／300 dpi PNG，保留完整数据与按需热图。 |
-| 界面埋藏面积 | 计算重原子 SASA 与每残基埋藏面积，并在独立结构副本上着色。 |
-| 中英文双语界面 | 顶部 **··· → 语言 / Language** 或设置面板支持简体中文与 English 实时切换，覆盖全部窗口、多构象表、二维图与离线报告。 |
-| 结合口袋与三维热点 | 支持半透明结合口袋透明度自定义，以及多构象接触出现率三维热点热力图一键投影与复原。 |
+| **8 种相互作用与空间冲突** | 检测氢键、疏水接触、盐桥、π–π 堆积、阳离子–π、水桥、**卤键**与**金属配位**，并提示近距空间冲突；严格区分「符合判据」与「候选」证据状态，所有距离与角度阈值均可在设置中调整。 |
+| **原子级二维配体图（B1）** | 保留真实键线化学拓扑与原子锚点，彩色虚线标示接触类型与距离；支持浏览／编辑模式切换、拖拽微调、多选局部整理、锁定与撤销／重做，以及白底／透明／深色主题的 PNG／SVG 矢量导出。 |
+| **多构象接触统计工作台** | 面向多 state／轨迹体系，集成**汇报画板**（接触数量变化、高频排行、出现分布与单接触距离演变）、支持万帧级流畅滚动的**冻结首列虚拟热图**、构象状态筛选表，以及一键将残基出现率（0–100%）投影着色的**三维热点热力图**（自动临时隐藏原受体消除重影，一键复原）。 |
+| **统一配体接触对比** | 支持批量载入多配体并与同一受体比对，在 8 类型矩阵总览与双体系差异明细间切换，直接查看原子对距离并在 PyMOL 中三维定位。 |
+| **原生侧栏与三维舞台** | 稳定停靠于 PyMOL 侧栏，支持鼠标自由调宽与明暗主题自适应；内置可自定义透明度的半透明结合口袋、单条接触三维聚焦、界面埋藏面积（SASA）着色与高清场景导出。 |
+| **中英文双语实时切换** | 在顶部 **··· → 语言 / Language** 或设置面板中一键切换 **简体中文 / English** 并自动记忆，同步覆盖主侧栏、全部 13 个子窗口、多构象虚拟表、二维图、SVG 与离线 HTML 报告。 |
+| **多体系项目与离线报告** | `.iiproj` 保存多体系结构快照、筛选条件与二维布局；导出单文件离线 HTML 报告，无需 PyMOL 或联网即可缩放、检索并复核每条接触的几何证据。 |
 
-项目操作与配体接触对比、多构象接触统计、界面面积工具位于顶部 **···** 菜单；详细步骤见[使用指南](docs/usage.md)。接触数、出现率和埋藏面积均不等同于结合能或亲和力。
+> 接触条数、出现率与界面埋藏面积均依据输入结构与几何判据计算，不等同于结合自由能或亲和力；缺少显式氢时的「候选氢键」在导出与统计中始终保持候选标记。
 
-## 结构图示
+## 界面实景预览
+
+### 主侧栏与中英文实时切换
+
+<p align="center">
+  <a href="docs/images/sidebar-bilingual-2.17.0.png"><img src="docs/images/sidebar-bilingual-2.17.0.png" alt="v2.17.0 主侧栏简体中文与 English 双语实时切换对比（1IEP / Imatinib）" width="840"></a>
+</p>
+
+<p align="center">
+  <sub>同一分析结果（<code>1IEP</code> / <code>STI</code>）在 PyMOL 侧栏中实时切换 <strong>简体中文</strong>（左）与 <strong>English</strong>（右）的界面对比。</sub>
+</p>
+
+### 多构象接触统计与冻结首列虚拟热图
 
 <table>
   <tr>
-    <th width="50%">编辑与局部整理</th>
-    <th width="50%">配体接触对比</th>
+    <th width="50%">汇报画板与单接触距离演变</th>
+    <th width="50%">残基 × 构象虚拟热图（首列冻结）</th>
   </tr>
   <tr>
-    <td align="center"><a href="docs/images/editing-2.12.0.png"><img src="docs/images/editing-2.12.0.png" alt="浏览／编辑切换、多个残基选择与局部整理工具" width="450"></a></td>
-    <td align="center"><a href="docs/images/fingerprint-2.12.4.png"><img src="docs/images/fingerprint-2.12.4.png" alt="同受体多个体系的接触类型、候选证据与原始记录" width="450"></a></td>
+    <td align="center"><a href="docs/images/ensemble-workbench-2.17.0.png"><img src="docs/images/ensemble-workbench-2.17.0.png" alt="v2.17.0 多构象汇报画板与单接触距离演变面板" width="460"></a></td>
+    <td align="center"><a href="docs/images/ensemble-heatmap-2.17.0.png"><img src="docs/images/ensemble-heatmap-2.17.0.png" alt="v2.17.0 残基 × 构象冻结首列虚拟热图" width="460"></a></td>
   </tr>
   <tr>
-    <td>公开 3PTB／BEN，v2.12.0 实际窗口。</td>
-    <td>公开 3PTB／BEN 的两个生成位姿，v2.12.4 统一对比窗口；并非两种实验配体。</td>
+    <td>集成 KPI 概览、8 类型筛选、数量变化曲线、出现分布、距离演变折线及三维热力图入口，支持 SVG／PDF／300 dpi PNG 导出与一键复制剪贴板。</td>
+    <td>按需虚拟渲染海量构象，首列固定显示残基对与类型色条；实色块为符合判据、空心框为候选、斜纹为 NA 构象，支持构象跳转与格宽切换。</td>
   </tr>
 </table>
 
-**图例**：橙色标题为受体 A，蓝色标题为配体／选取区域 B；接触线按类型着色，长虚线表示符合判据，点线表示候选；编号对应类型与距离索引。点击图片可查看原图。
+<p><sub>注：上图使用公开 <a href="https://www.rcsb.org/structure/3PTB">3PTB</a>（Trypsin / <code>BEN</code>）生成的 12 个扰动验证位姿展示多构象工作台，并非真实 MD 轨迹。</sub></p>
 
-示例结构：[3PTB](https://www.rcsb.org/structure/3PTB)、[1EVE](https://www.rcsb.org/structure/1EVE)、[4HHB](https://www.rcsb.org/structure/4HHB)。更多图例：[多肽总览](docs/images/peptide-overview.png) · [界面面积](docs/images/interface-area-2.11.0.png) · [小分子](docs/images/small-molecule.png) · [单条详情](docs/images/contact-detail.png) · [同链区域](docs/images/same-chain-region.png)（历史版本实图，版本见文件名与说明）。
+### 统一配体接触对比与出版级二维出图
+
+<table>
+  <tr>
+    <th width="50%">配体接触对比（8 类型矩阵 + 详情）</th>
+    <th width="50%">二维结构图白底出版级导出</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/images/comparison-2.17.0.png"><img src="docs/images/comparison-2.17.0.png" alt="v2.17.0 配体接触对比窗口（8 类型矩阵与差异统计）" width="460"></a></td>
+    <td align="center"><a href="docs/images/diagram-export-2.17.0.png"><img src="docs/images/diagram-export-2.17.0.png" alt="v2.17.0 二维配体相互作用图白底出版级导出（1IEP / Imatinib）" width="460"></a></td>
+  </tr>
+  <tr>
+    <td>对比 <code>3PTB / BEN</code> 晶体位姿与扰动位姿：顶部统计共同与独有位点，左侧 8 类型矩阵清晰区分符合判据与候选接触，右侧直达原子对距离与三维定位。</td>
+    <td>由 <code>1IEP / STI</code> 实时导出的白底高清结构图：自动整理无重叠标签、保留化学键拓扑、接触索引表与完整类型图例，可直接用于论文与汇报。</td>
+  </tr>
+</table>
+
+更多历史与专项图例：[多肽总览](docs/images/peptide-overview.png) · [界面埋藏面积](docs/images/interface-area-2.11.0.png) · [同链区域分析](docs/images/same-chain-region.png) · [配体图进度提示](docs/images/diagram-progress-2.16.2.png)
 
 ## 安装
 
-1. 下载 [interaction_inspector-2.17.0.zip](https://github.com/NumnumnumM/pymol-interaction-inspector/raw/refs/heads/main/dist/interaction_inspector-2.17.0.zip)，无需解压。
-2. 在 PyMOL 中选择 `Plugin → Plugin Manager → Install New Plugin`，安装该 ZIP。
-3. 重启 PyMOL，从插件菜单打开 **Interaction Inspector（相互作用分析）**。
+1. 前往 [GitHub Release v2.17.0](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.17.0) 下载 [`interaction_inspector-2.17.0.zip`](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.17.0/interaction_inspector-2.17.0.zip)（无需解压）。
+2. 在 PyMOL 中打开 `Plugin → Plugin Manager → Install New Plugin`，选择该 ZIP 文件完成安装。
+3. 重启 PyMOL，从 `Plugin` 菜单打开 **Interaction Inspector（相互作用分析）**。
 
-升级前先返回总览或清除本次分析，再保存会话；升级后重启并重新分析。
+> 升级旧版本前建议先返回总览或清除本次临时舞台再保存会话；升级安装完成后重启 PyMOL 即可生效。
 
-## 快速使用
+## 快速上手
 
-1. 载入复合物，在下拉框搜索并选择 **受体 A** 与 **配体／第二蛋白 B**，确认两侧就绪后点击 **分析**。
-2. 在接触列表中筛选和定位；切换 **配体图**，点击编号查看单条结构详情；点击 **返回全部接触** 回到总览。
-3. 点击 **独立窗口** 放大阅读，通过 **导出** 保存结果与图片；顶部 **体系** 下拉框切换复合物，**··· → 项目** 保存项目或离线报告。
-
-同链残基／区域可先在 PyMOL 标记，点击 **刷新选区** 后在 B 的下拉框选择；默认开启自动排除。需要整对象、整链或手动表达式时，打开 **高级选择**。结果依赖输入结构与阈值；“候选氢键”表示证据尚不完整，接触数不代表结合亲和力。
+1. **选择目标并分析**：在 PyMOL 载入复合物后，搜索并选择 **受体 A** 与 **配体／第二蛋白 B**，点击 **分析**（同链残基／区域可先在 PyMOL 中选取并点击刷新，默认自动排除自身重叠）。
+2. **筛选与三维定位**：通过 8 类型胶囊按钮、残基搜索与证据筛选快速定位关键接触，单击查看几何证据并同步三维聚焦。
+3. **二维结构图与导出**：切换至 **配体图** 或点击独立窗口放大浏览／编辑，使用 **出图预览** 导出白底／透明／深色 PNG 或 SVG；底部 **导出** 支持 CSV／JSON 与离线 HTML 报告。
+4. **高级分析与语言切换**：底部快捷栏与顶部 **···** 菜单可打开 **配体接触对比**、**多构象接触统计**（含三维热力图）、**界面埋藏面积**、**项目管理** 与 **语言 / Language** 实时切换；**设置** 中可自定义全部几何阈值与半透明结合口袋透明度。
 
 ## 文档与开发
 
-[完整使用指南](docs/usage.md) · [更新记录](CHANGELOG.md) · [验证记录](docs/validation.md) · [反馈问题](https://github.com/NumnumnumM/pymol-interaction-inspector/issues)
+[完整使用指南](docs/usage.md) · [更新记录](CHANGELOG.md) · [验证记录](docs/validation.md) · [Releases](https://github.com/NumnumnumM/pymol-interaction-inspector/releases) · [反馈问题](https://github.com/NumnumnumM/pymol-interaction-inspector/issues)
 
-已在 Windows、PyMOL 3.1.8、Qt 5.15.15 环境验证。图形界面需要带 Qt 的桌面版 PyMOL，二维布局无需额外安装 RDKit。
+已在 Windows、PyMOL 3.1.8、Qt 5.15.15 环境下完成全部 881 项自动化单元测试验证。图形界面需要桌面版 PyMOL，二维化学布局与多语言切换均无需额外安装 RDKit 或第三方依赖。
 
 ```console
 python -m unittest discover -s tests
