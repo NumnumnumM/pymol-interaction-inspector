@@ -13,7 +13,32 @@ native Qt6 attribute or mutating ``QApplication`` style/palette state).
 from enum import Enum
 from importlib import import_module
 
-from pymol.Qt import QtCore, QtGui, QtWidgets
+
+def _import_qt():
+    """Import Qt modules from pymol.Qt, falling back to standalone Qt bindings."""
+    last_error = None
+    for package in ("pymol.Qt", "PyQt5", "PyQt6", "PySide6", "PySide2"):
+        try:
+            root = import_module(package)
+            core = getattr(root, "QtCore", None) or import_module(package + ".QtCore")
+            gui = getattr(root, "QtGui", None) or import_module(package + ".QtGui")
+            widgets = getattr(root, "QtWidgets", None) or import_module(package + ".QtWidgets")
+            return core, gui, widgets
+        except ImportError as exc:
+            last_error = exc
+    raise ImportError(
+        "No compatible Qt binding found (tried pymol.Qt, PyQt5, PyQt6, PySide6, PySide2)."
+    ) from last_error
+
+
+QtCore, QtGui, QtWidgets = _import_qt()
+
+if not hasattr(QtCore, "Signal") and hasattr(QtCore, "pyqtSignal"):
+    QtCore.Signal = QtCore.pyqtSignal
+if not hasattr(QtCore, "Slot") and hasattr(QtCore, "pyqtSlot"):
+    QtCore.Slot = QtCore.pyqtSlot
+if not hasattr(QtCore, "Property") and hasattr(QtCore, "pyqtProperty"):
+    QtCore.Property = QtCore.pyqtProperty
 
 
 IS_QT6 = getattr(QtCore, "QT_VERSION", 0) >= 0x060000 or not hasattr(QtCore.Qt, "AlignLeft")

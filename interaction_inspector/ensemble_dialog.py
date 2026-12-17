@@ -806,10 +806,7 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.heatmap.set_theme(theme)
         self.frames.set_theme(theme)
         self.contacts.viewport().update()
-        if self.statistics is not None:
-            self._update_report()
-        else:
-            self._update_report()
+        self._update_report()
 
     def _set_busy(self, busy):
         self._busy = busy

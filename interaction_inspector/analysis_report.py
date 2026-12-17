@@ -55,7 +55,7 @@ def _residue(value):
         return str(value or "")
     chain = parts[-2]
     if is_default_language():
-        return parts[-1] + " · " + (chain if chain != "-" else "空链") + "链"
+        return parts[-1] + " · " + ((chain + "链") if chain != "-" else "空链")
     return parts[-1] + " · " + (tr("空链") if chain == "-" else ("Chain " + chain))
 
 
@@ -92,76 +92,162 @@ def report_page(result, title, svg, contacts, indices=None):
                 snapshot_status=result.get("source_validation", {}).get("status", "unknown"))
 
 
+_I18N_ZH = {
+    "light_mode": "白底 / 浅色",
+    "dark_mode": "深色模式",
+    "print_pdf": "打印 / PDF",
+    "github_home": "GitHub 主页",
+    "subtitle": "离线交互报告 · 点击图中接触编号或右侧表格查看几何证据。图示表示输入结构与判据下的接触，不代表结合能；二维排布不代表三维距离。",
+    "select_system": "选择体系",
+    "kpi_total": "筛选接触总数",
+    "kpi_matched": "符合判据",
+    "kpi_matched_sub": "满足距离与角度条件",
+    "kpi_candidate": "候选接触",
+    "kpi_candidate_sub": "缺显式氢或需复核",
+    "kpi_min": "最近接触距离",
+    "fit_view": "查看全图",
+    "zoom_out": "缩小",
+    "zoom_in": "放大",
+    "download_svg": "下载 SVG",
+    "pan_zoom_hint": "拖动平移 · Ctrl＋滚轮缩放",
+    "evidence_title": "接触证据",
+    "evidence_empty": "选择一条接触查看详细几何参数。",
+    "search_placeholder": "搜索残基、链或相互作用类型…",
+    "search_aria": "搜索接触",
+    "col_num": "编号",
+    "col_pair": "A ↔ B",
+    "col_type": "类型",
+    "col_dist": "距离 / Å",
+    "params_summary": "分析参数与结构提示",
+    "footer": "无需安装 PyMOL 或联网即可阅读。保留候选证据状态、原始接触索引和参数；缺少显式氢的候选氢键不会因导出而变为已验证氢键。",
+    "show_all": "全部显示",
+    "count_suffix": " 条",
+    "orig_total_prefix": "原分析共 ",
+    "state_sep": " · 构象 ",
+    "clash_present_prefix": "含 ",
+    "clash_present_suffix": " 对空间冲突 (< 1.5 Å)",
+    "clash_none": "无异常近距冲突 (< 1.5 Å)",
+    "copy_citation": "复制引用",
+    "copied": "已复制",
+    "status_candidate": "候选",
+    "status_matched": "符合判据",
+    "candidate_prefix": "候选 ",
+    "donor_center_prefix": "供体 / 中心：目标 ",
+    "angle_pi_plane": "环面夹角",
+    "geometry_details": "几何明细",
+    "clash_block_title": "空间冲突 (< 1.5 Å):",
+    "plugin_version_prefix": "插件版本：",
+    "rules_version_prefix": "测量规则版本：",
+    "names": {
+        "hbond": "氢键",
+        "hydrophobic": "疏水接触",
+        "salt_bridge": "盐桥",
+        "pi_stacking": "π–π 堆积",
+        "cation_pi": "阳离子–π",
+        "water_bridge": "水桥",
+        "halogen_bond": "卤键",
+        "metal_coordination": "金属配位",
+    },
+}
+
+_I18N_EN = {
+    "light_mode": "Light Mode",
+    "dark_mode": "Dark Mode",
+    "print_pdf": "Print / PDF",
+    "github_home": "GitHub",
+    "subtitle": "Offline interactive report · Click any contact on the diagram or table to inspect geometric evidence. 2D layout is not to 3D scale.",
+    "select_system": "Select System",
+    "kpi_total": "Filtered Contacts",
+    "kpi_matched": "Matched",
+    "kpi_matched_sub": "Distance & angle verified",
+    "kpi_candidate": "Candidate Contacts",
+    "kpi_candidate_sub": "Missing H or needs review",
+    "kpi_min": "Min Distance",
+    "fit_view": "Fit View",
+    "zoom_out": "Zoom out",
+    "zoom_in": "Zoom in",
+    "download_svg": "Download SVG",
+    "pan_zoom_hint": "Drag to pan · Ctrl+wheel to zoom",
+    "evidence_title": "Contact Evidence",
+    "evidence_empty": "Select a contact to inspect detailed geometry.",
+    "search_placeholder": "Filter residues, chains, or interaction types…",
+    "search_aria": "Filter contacts",
+    "col_num": "#",
+    "col_pair": "A ↔ B",
+    "col_type": "Type",
+    "col_dist": "Distance (Å)",
+    "params_summary": "Parameters & Diagnostics",
+    "footer": "Standalone offline report — no PyMOL or internet required. Preserves candidate status, source indices, and analysis parameters.",
+    "show_all": "Show All",
+    "count_suffix": "",
+    "orig_total_prefix": "Original total: ",
+    "state_sep": " · State ",
+    "clash_present_prefix": "",
+    "clash_present_suffix": " steric clash(es) (< 1.5 Å)",
+    "clash_none": "No steric clashes (< 1.5 Å)",
+    "copy_citation": "Copy Citation",
+    "copied": "Copied",
+    "status_candidate": "Candidate",
+    "status_matched": "Matched",
+    "candidate_prefix": "Candidate ",
+    "donor_center_prefix": "Donor / Center: Target ",
+    "angle_pi_plane": "Ring plane angle",
+    "geometry_details": "Geometry Details",
+    "clash_block_title": "Steric Clashes (< 1.5 Å):",
+    "plugin_version_prefix": "Plugin Version: ",
+    "rules_version_prefix": "Rules Version: ",
+    "names": {
+        "hbond": "H-Bond",
+        "hydrophobic": "Hydrophobic",
+        "salt_bridge": "Salt Bridge",
+        "pi_stacking": "π–π Stacking",
+        "cation_pi": "Cation–π",
+        "water_bridge": "Water Bridge",
+        "halogen_bond": "Halogen Bond",
+        "metal_coordination": "Metal Coord.",
+    },
+}
+
+
+def _safe_json(payload):
+    """Serialize JSON safely for embedding inside an inline HTML <script> block."""
+    data = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    for token, replacement in (("&", "\\u0026"), ("<", "\\u003c"), (">", "\\u003e"),
+                               ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
+        data = data.replace(token, replacement)
+    return data
+
+
+def _report_i18n():
+    from .i18n import is_default_language, is_english, tr
+    if is_default_language():
+        return _I18N_ZH
+    if is_english():
+        return _I18N_EN
+    localized = {}
+    for key, value in _I18N_ZH.items():
+        if isinstance(value, dict):
+            localized[key] = {k: tr(v) for k, v in value.items()}
+        else:
+            localized[key] = tr(value)
+    return localized
+
+
 def render_report(pages, title="Interaction Inspector · 相互作用分析报告"):
-    from .i18n import get_language, is_default_language, tr
+    from .i18n import get_language, tr
     if not pages:
         raise ProjectError(tr("没有可以导出的分析体系。"))
     for page in pages:
         safe_svg(page.get("svg", ""))
-    # Never embed raw user text as markup or an executable script boundary.
-    data = json.dumps(pages, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    for token, replacement in (("&", "\\u0026"), ("<", "\\u003c"), (">", "\\u003e"),
-                               ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
-        data = data.replace(token, replacement)
-    html_tpl = _HTML
-    if not is_default_language():
-        html_tpl = html_tpl.replace('<html lang="zh-CN">', f'<html lang="{get_language().replace("_", "-")}">')
-        for zh_s, en_s in (
-            ("离线交互报告 · 点击图中接触编号或右侧表格查看几何证据。图示表示输入结构与判据下的接触，不代表结合能；二维排布不代表三维距离。",
-             "Offline interactive report · Click any contact on the diagram or table to inspect geometric evidence. 2D layout is not to 3D scale."),
-            ("无需安装 PyMOL 或联网即可阅读。保留候选证据状态、原始接触索引和参数；缺少显式氢的候选氢键不会因导出而变为已验证氢键。",
-             "Standalone offline report — no PyMOL or internet required. Preserves candidate status, source indices, and analysis parameters."),
-            ("选择一条接触查看详细几何参数。", "Select a contact to inspect detailed geometry."),
-            ("搜索残基、链或相互作用类型…", "Filter residues, chains, or interaction types…"),
-            ("拖动平移 · Ctrl＋滚轮缩放", "Drag to pan · Ctrl+wheel to zoom"),
-            ("分析参数与结构提示", "Parameters & Diagnostics"),
-            ("满足距离与角度条件", "Distance & angle verified"),
-            ("缺显式氢或需复核", "Missing H or needs review"),
-            ("白底 / 浅色", "Light Mode"),
-            ("深色模式", "Dark Mode"),
-            ("打印 / PDF", "Print / PDF"),
-            ("GitHub 主页", "GitHub"),
-            ("选择体系", "Select System"),
-            ("筛选接触总数", "Filtered Contacts"),
-            ("符合判据", "Matched"),
-            ("候选接触", "Candidate Contacts"),
-            ("最近接触距离", "Min Distance"),
-            ("查看全图", "Fit View"),
-            ("下载 SVG", "Download SVG"),
-            ("接触证据", "Contact Evidence"),
-            ("搜索接触", "Filter contacts"),
-            ("距离 / Å", "Distance (Å)"),
-            ("编号", "#"),
-            ("类型", "Type"),
-            ("缩小", "Zoom out"),
-            ("放大", "Zoom in"),
-            ("氢键", "H-Bond"),
-            ("疏水接触", "Hydrophobic"),
-            ("盐桥", "Salt Bridge"),
-            ("π–π 堆积", "π–π Stacking"),
-            ("阳离子–π", "Cation–π"),
-            ("水桥", "Water Bridge"),
-            ("卤键", "Halogen Bond"),
-            ("金属配位", "Metal Coord."),
-            ("全部显示", "Show All"),
-            ("原分析共 ", "Original total: "),
-            (" 条 · 构象 ", " · State "),
-            (" 条'", "'"),
-            (" 对空间冲突 (< 1.5 Å)", " steric clash(es) (< 1.5 Å)"),
-            ("无异常近距冲突 (< 1.5 Å)", "No steric clashes (< 1.5 Å)"),
-            ("含 ", ""),
-            ("复制引用", "Copy Citation"),
-            ("已复制", "Copied"),
-            ("供体 / 中心：目标 ", "Donor / Center: Target "),
-            ("几何明细", "Geometry Details"),
-            ("空间冲突 (< 1.5 Å):", "Steric Clashes (< 1.5 Å):"),
-            ("插件版本：", "Plugin Version: "),
-            ("测量规则版本：", "Rules Version: "),
-            ("'候选 '", "'Candidate '"),
-            ("'候选'", "'Candidate'"),
-        ):
-            html_tpl = html_tpl.replace(zh_s, en_s)
-    return html_tpl.replace("__REPORT_TITLE__", escape(tr(title))).replace("__REPORT_DATA__", data)
+    html_lang = get_language().replace("_", "-")
+    i18n_data = _report_i18n()
+    tokens = {
+        "__REPORT_LANG__": escape(html_lang),
+        "__REPORT_TITLE__": escape(tr(title)),
+        "__REPORT_I18N__": _safe_json(i18n_data),
+        "__REPORT_DATA__": _safe_json(pages),
+    }
+    return re.sub(r"__REPORT_(?:LANG|TITLE|I18N|DATA)__", lambda m: tokens[m.group(0)], _HTML)
 
 
 def write_report(pages, path, title="Interaction Inspector · 相互作用分析报告"):
@@ -169,7 +255,7 @@ def write_report(pages, path, title="Interaction Inspector · 相互作用分析
 
 
 _HTML = r'''<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="__REPORT_LANG__"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; object-src 'none'">
 <title>__REPORT_TITLE__</title><style>
 :root{
@@ -237,27 +323,31 @@ footer{margin-top:18px;font-size:12px;color:var(--muted);border-top:1px solid va
 @media print{body{background:#fff;color:#111}.head-actions,.toolbar,.chips,.search{display:none!important}.card,.kpi{box-shadow:none;break-inside:avoid}.table-scroll{max-height:none;overflow:visible}}
 </style></head><body><div class="wrap">
 <header><div class="brand"><span class="dot"></span><h1>__REPORT_TITLE__</h1></div>
-<div class="head-actions"><button id="themeBtn" type="button">白底 / 浅色</button><button id="printBtn" type="button">打印 / PDF</button><a href="https://github.com/NumnumnumM/pymol-interaction-inspector" target="_blank" rel="noopener noreferrer">GitHub 主页</a></div></header>
-<p class="subtitle">离线交互报告 · 点击图中接触编号或右侧表格查看几何证据。图示表示输入结构与判据下的接触，不代表结合能；二维排布不代表三维距离。</p>
-<nav><select id="systems" aria-label="选择体系"></select><span id="scope" class="muted"></span></nav>
+<div class="head-actions"><button id="themeBtn" type="button" data-i18n="light_mode"></button><button id="printBtn" type="button" data-i18n="print_pdf"></button><a href="https://github.com/NumnumnumM/pymol-interaction-inspector" target="_blank" rel="noopener noreferrer" data-i18n="github_home"></a></div></header>
+<p class="subtitle" data-i18n="subtitle"></p>
+<nav><select id="systems" data-i18n-aria="select_system"></select><span id="scope" class="muted"></span></nav>
 <section class="kpis" id="kpis">
- <div class="kpi"><div class="kpi-lbl">筛选接触总数</div><div class="kpi-val" id="kpiTotal">—</div><div class="kpi-sub" id="kpiTotalSub"></div></div>
- <div class="kpi"><div class="kpi-lbl">符合判据</div><div class="kpi-val" id="kpiMatched" style="color:var(--ok)">—</div><div class="kpi-sub">满足距离与角度条件</div></div>
- <div class="kpi"><div class="kpi-lbl">候选接触</div><div class="kpi-val" id="kpiCandidate" style="color:var(--warn)">—</div><div class="kpi-sub">缺显式氢或需复核</div></div>
- <div class="kpi"><div class="kpi-lbl">最近接触距离</div><div class="kpi-val" id="kpiMin" style="color:var(--accent)">—</div><div class="kpi-sub" id="kpiClashSub"></div></div>
+ <div class="kpi"><div class="kpi-lbl" data-i18n="kpi_total"></div><div class="kpi-val" id="kpiTotal">—</div><div class="kpi-sub" id="kpiTotalSub"></div></div>
+ <div class="kpi"><div class="kpi-lbl" data-i18n="kpi_matched"></div><div class="kpi-val" id="kpiMatched" style="color:var(--ok)">—</div><div class="kpi-sub" data-i18n="kpi_matched_sub"></div></div>
+ <div class="kpi"><div class="kpi-lbl" data-i18n="kpi_candidate"></div><div class="kpi-val" id="kpiCandidate" style="color:var(--warn)">—</div><div class="kpi-sub" data-i18n="kpi_candidate_sub"></div></div>
+ <div class="kpi"><div class="kpi-lbl" data-i18n="kpi_min"></div><div class="kpi-val" id="kpiMin" style="color:var(--accent)">—</div><div class="kpi-sub" id="kpiClashSub"></div></div>
 </section>
 <div class="chips" id="chips"></div>
 <main>
- <section class="card"><div class="toolbar"><button id="fit" type="button">查看全图</button><button id="out" type="button" aria-label="缩小">−</button><button id="in" type="button" aria-label="放大">＋</button><button id="dlSvg" type="button">下载 SVG</button><span class="muted">拖动平移 · Ctrl＋滚轮缩放</span></div><div id="diagram" class="diagram"></div></section>
- <section class="card"><div id="evidence" class="evidence"><h2>接触证据</h2><p class="muted">选择一条接触查看详细几何参数。</p></div><input id="query" class="search" placeholder="搜索残基、链或相互作用类型…" aria-label="搜索接触"><div class="table-scroll"><table><thead><tr><th>编号</th><th>A ↔ B</th><th>类型</th><th>距离 / Å</th></tr></thead><tbody id="rows"></tbody></table></div><details><summary>分析参数与结构提示</summary><pre id="parameters"></pre></details></section>
+ <section class="card"><div class="toolbar"><button id="fit" type="button" data-i18n="fit_view"></button><button id="out" type="button" data-i18n-aria="zoom_out">−</button><button id="in" type="button" data-i18n-aria="zoom_in">+</button><button id="dlSvg" type="button" data-i18n="download_svg"></button><span class="muted" data-i18n="pan_zoom_hint"></span></div><div id="diagram" class="diagram"></div></section>
+ <section class="card"><div id="evidence" class="evidence"><h2 data-i18n="evidence_title"></h2><p class="muted" data-i18n="evidence_empty"></p></div><input id="query" class="search" data-i18n-placeholder="search_placeholder" data-i18n-aria="search_aria"><div class="table-scroll"><table><thead><tr><th data-i18n="col_num"></th><th data-i18n="col_pair"></th><th data-i18n="col_type"></th><th data-i18n="col_dist"></th></tr></thead><tbody id="rows"></tbody></table></div><details><summary data-i18n="params_summary"></summary><pre id="parameters"></pre></details></section>
 </main>
-<footer>无需安装 PyMOL 或联网即可阅读。保留候选证据状态、原始接触索引和参数；缺少显式氢的候选氢键不会因导出而变为已验证氢键。</footer>
+<footer data-i18n="footer"></footer>
 </div>
-<script id="report-data" type="application/json">__REPORT_DATA__</script><script>
+<script id="report-i18n" type="application/json">__REPORT_I18N__</script><script id="report-data" type="application/json">__REPORT_DATA__</script><script>
 "use strict";
+const I18N=JSON.parse(document.getElementById('report-i18n').textContent);
 const pages=JSON.parse(document.getElementById('report-data').textContent), $=id=>document.getElementById(id);
-const names={hbond:'氢键',hydrophobic:'疏水接触',salt_bridge:'盐桥',pi_stacking:'π–π 堆积',cation_pi:'阳离子–π',water_bridge:'水桥',halogen_bond:'卤键',metal_coordination:'金属配位'};
+const names=I18N.names||{};
 const colors={hbond:'#4dc9db',hydrophobic:'#f0b14b',salt_bridge:'#c596dc',pi_stacking:'#7aaef0',cation_pi:'#eb92ae',water_bridge:'#6cd4b8',halogen_bond:'#f27c5e',metal_coordination:'#a6d65c'};
+document.querySelectorAll('[data-i18n]').forEach(n=>{const k=n.dataset.i18n;if(I18N[k]!=null)n.textContent=I18N[k]});
+document.querySelectorAll('[data-i18n-placeholder]').forEach(n=>{const k=n.dataset.i18nPlaceholder;if(I18N[k]!=null)n.placeholder=I18N[k]});
+document.querySelectorAll('[data-i18n-aria]').forEach(n=>{const k=n.dataset.i18nAria;if(I18N[k]!=null)n.setAttribute('aria-label',I18N[k])});
 let page=null,selected=null,originalBox=null,drag=null,activeKinds=new Set(Object.keys(names));
 const el=(tag,value,cls)=>{const node=document.createElement(tag);if(value!=null)node.textContent=value;if(cls)node.className=cls;return node};
 pages.forEach((p,i)=>{const option=el('option',p.title);option.value=i;$('systems').appendChild(option)});
@@ -274,7 +364,7 @@ function buildChips(){
   wrap.appendChild(btn);
  });
  if(present.size>1){
-  const rst=el('button','全部显示','chip');rst.type='button';
+  const rst=el('button',I18N.show_all,'chip');rst.type='button';
   rst.onclick=()=>{activeKinds=new Set(Object.keys(names));buildChips();table()};
   wrap.appendChild(rst);
  }
@@ -284,13 +374,13 @@ function updateKpis(){
  const matched=rows.filter(r=>r.status!=='candidate').length;
  const cand=rows.length-matched;
  const minD=rows.length?Math.min(...rows.map(r=>Number(r.distance))):null;
- $('kpiTotal').textContent=rows.length+' 条';
- $('kpiTotalSub').textContent='原分析共 '+page.total+' 条 · 构象 '+page.state;
- $('kpiMatched').textContent=matched+' 条';
- $('kpiCandidate').textContent=cand+' 条';
+ $('kpiTotal').textContent=rows.length+I18N.count_suffix;
+ $('kpiTotalSub').textContent=I18N.orig_total_prefix+page.total+I18N.state_sep+page.state;
+ $('kpiMatched').textContent=matched+I18N.count_suffix;
+ $('kpiCandidate').textContent=cand+I18N.count_suffix;
  $('kpiMin').textContent=minD!=null?minD.toFixed(2)+' Å':'—';
  const clashes=(page.clashes||[]).length;
- $('kpiClashSub').textContent=clashes?'含 '+clashes+' 对空间冲突 (< 1.5 Å)':'无异常近距冲突 (< 1.5 Å)';
+ $('kpiClashSub').textContent=clashes?I18N.clash_present_prefix+clashes+I18N.clash_present_suffix:I18N.clash_none;
  if(clashes)$('kpiClashSub').style.color='var(--danger)';else $('kpiClashSub').style.color='';
 }
 function choose(index){
@@ -299,18 +389,18 @@ function choose(index){
  const out=$('evidence');out.replaceChildren();
  const head=el('div',null,'ev-head');
  head.appendChild(el('h2',row.a+' ↔ '+row.b));
- const cp=el('button','复制引用');cp.type='button';
- cp.onclick=()=>{const txt=row.a+' ··· '+row.b+' | '+(names[row.kind]||row.kind)+' ('+(row.status==='candidate'?'候选':'符合判据')+') | '+Number(row.distance).toFixed(2)+' Å'+(row.angle!=null?' | '+Number(row.angle).toFixed(1)+'°':'');if(navigator.clipboard)navigator.clipboard.writeText(txt);cp.textContent='已复制';setTimeout(()=>cp.textContent='复制引用',1400)};
+ const cp=el('button',I18N.copy_citation);cp.type='button';
+ cp.onclick=()=>{const stTxt=row.status==='candidate'?I18N.status_candidate:I18N.status_matched;const txt=row.a+' ··· '+row.b+' | '+(names[row.kind]||row.kind)+' ('+stTxt+') | '+Number(row.distance).toFixed(2)+' Å'+(row.angle!=null?' | '+Number(row.angle).toFixed(1)+'°':'');if(navigator.clipboard)navigator.clipboard.writeText(txt);cp.textContent=I18N.copied;setTimeout(()=>cp.textContent=I18N.copy_citation,1400)};
  head.appendChild(cp);out.appendChild(head);
  const badges=el('div');badges.style.marginTop='6px';
  const tp=el('span',names[row.kind]||row.kind,'pill');tp.style.border='1px solid '+(colors[row.kind]||'var(--border)');tp.style.color=colors[row.kind]||'var(--text)';
- const st=el('span',row.status==='candidate'?'候选':'符合判据','pill');st.style.border='1px solid '+(row.status==='candidate'?'var(--warn)':'var(--ok)');st.style.color=row.status==='candidate'?'var(--warn)':'var(--ok)';
+ const st=el('span',row.status==='candidate'?I18N.status_candidate:I18N.status_matched,'pill');st.style.border='1px solid '+(row.status==='candidate'?'var(--warn)':'var(--ok)');st.style.color=row.status==='candidate'?'var(--warn)':'var(--ok)';
  badges.appendChild(tp);badges.appendChild(st);out.appendChild(badges);
  out.appendChild(el('div',Number(row.distance).toFixed(2)+' Å','distance'));
- if(row.angle!=null){const al=row.kind==='halogen_bond'?'∠C–X···Y ':'∠D–H···A ';out.appendChild(el('p',al+Number(row.angle).toFixed(1)+'°','muted'))}
- if(row.donor_side)out.appendChild(el('p','供体 / 中心：目标 '+row.donor_side,'muted'));
+ if(row.angle!=null){const al=row.kind==='halogen_bond'?'∠C–X···Y ':row.kind==='water_bridge'?'∠A–Ow–B ':row.kind==='pi_stacking'?(I18N.angle_pi_plane||'∠')+' ':'∠D–H···A ';out.appendChild(el('p',al+Number(row.angle).toFixed(1)+'°','muted'))}
+ if(row.donor_side)out.appendChild(el('p',I18N.donor_center_prefix+row.donor_side,'muted'));
  if(row.notes)out.appendChild(el('p',row.notes,'muted'));
- if(Object.keys(row.geometry||{}).length){const d=document.createElement('details');d.appendChild(el('summary','几何明细'));d.appendChild(el('pre',JSON.stringify(row.geometry,null,2)));out.appendChild(d)}
+ if(Object.keys(row.geometry||{}).length){const d=document.createElement('details');d.appendChild(el('summary',I18N.geometry_details));d.appendChild(el('pre',JSON.stringify(row.geometry,null,2)));out.appendChild(d)}
 }
 function table(){
  const q=$('query').value.trim().toLowerCase();$('rows').replaceChildren();
@@ -320,7 +410,7 @@ function table(){
   tr.appendChild(el('td',r.a+' ↔ '+r.b));
   const tdType=document.createElement('td');
   const dot=el('span',null,'type-dot');dot.style.background=colors[r.kind]||'var(--muted)';
-  tdType.appendChild(dot);tdType.appendChild(document.createTextNode((r.status==='candidate'?'候选 ':'')+(names[r.kind]||r.kind)));
+  tdType.appendChild(dot);tdType.appendChild(document.createTextNode((r.status==='candidate'?I18N.candidate_prefix:'')+(names[r.kind]||r.kind)));
   tr.appendChild(tdType);
   tr.appendChild(el('td',Number(r.distance).toFixed(2)));
   tr.onclick=()=>choose(r.index);$('rows').appendChild(tr);
@@ -332,14 +422,14 @@ function zoom(factor){const image=svg();if(!image)return;const b=image.viewBox.b
 function show(index){
  page=pages[index];selected=null;activeKinds=new Set(Object.keys(names));$('query').value='';
  $('diagram').innerHTML=page.svg;const image=svg();originalBox=image?image.getAttribute('viewBox'):null;
- $('scope').textContent=page.rows.length+' / '+page.total+' 条 · 构象 '+page.state+' · v'+page.version;
- const clashText=(page.clashes||[]).length?'\n\n空间冲突 (< 1.5 Å):\n'+page.clashes.map(c=>c.a+'('+c.a_atom+') ↔ '+c.b+'('+c.b_atom+') : '+c.distance+' Å').join('\n'):'';
- $('parameters').textContent='插件版本：'+(page.version||'unknown')+'\n测量规则版本：'+(page.rules_version||'unknown')+'\n\n'+JSON.stringify(page.parameters,null,2)+'\n\n'+page.warnings.join('\n\n')+clashText;
- $('evidence').replaceChildren(el('h2','接触证据'),el('p','选择一条接触查看详细几何参数。','muted'));
+ $('scope').textContent=page.rows.length+' / '+page.total+I18N.count_suffix+I18N.state_sep+page.state+' · v'+page.version;
+ const clashText=(page.clashes||[]).length?'\n\n'+I18N.clash_block_title+'\n'+page.clashes.map(c=>c.a+'('+c.a_atom+') ↔ '+c.b+'('+c.b_atom+') : '+c.distance+' Å').join('\n'):'';
+ $('parameters').textContent=I18N.plugin_version_prefix+(page.version||'unknown')+'\n'+I18N.rules_version_prefix+(page.rules_version||'unknown')+'\n\n'+JSON.stringify(page.parameters,null,2)+'\n\n'+page.warnings.join('\n\n')+clashText;
+ $('evidence').replaceChildren(el('h2',I18N.evidence_title),el('p',I18N.evidence_empty,'muted'));
  if(image)image.querySelectorAll('.contact-hit').forEach(n=>{n.addEventListener('click',()=>choose(Number(n.dataset.index)));n.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose(Number(n.dataset.index))}})});
  updateKpis();buildChips();table();
 }
-$('themeBtn').onclick=()=>{const light=document.body.classList.toggle('light');$('themeBtn').textContent=light?'深色模式':'白底 / 浅色'};
+$('themeBtn').onclick=()=>{const light=document.body.classList.toggle('light');$('themeBtn').textContent=light?I18N.dark_mode:I18N.light_mode};
 $('printBtn').onclick=()=>window.print();
 $('dlSvg').onclick=()=>{const image=svg();if(!image)return;const blob=new Blob([image.outerHTML],{type:'image/svg+xml;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(page.title||'diagram').replace(/[^\w.-]+/g,'_')+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)};
 $('systems').onchange=()=>show(Number($('systems').value));$('query').oninput=table;$('in').onclick=()=>zoom(1.25);$('out').onclick=()=>zoom(.8);$('fit').onclick=()=>{if(svg()&&originalBox)svg().setAttribute('viewBox',originalBox)};

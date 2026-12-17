@@ -9,7 +9,7 @@ from .qt_compat import QtCore, QtGui, QtWidgets
 from . import bridge
 from .bridge import _model_selection
 from .controls import TargetComboBox
-from .engine import _WATER
+from .engine import _METALS, _WATER
 from .i18n import is_default_language, retranslate_widget_tree, tr
 from .theme import PluginTheme
 
@@ -38,6 +38,7 @@ class Target:
     state: int
     indices: tuple
     scope: bool = False
+    metal: bool = False
 
     def resolved(self):
         # PyMOL treats some quoted identifiers as patterns. Confirm membership
@@ -126,8 +127,10 @@ def available_targets(state=None):
             if atom.resn.upper() not in _WATER:
                 residues[atom.segi, atom.chain, atom.resi, atom.resn].append(atom)
         for (segi, chain, resi, resn), atoms in sorted(residues.items()):
-            if len({a.name for a in atoms}) < 2 or all(a.symbol.upper() in ('H', 'D') for a in atoms):
+            has_metal = any(a.symbol.upper() in _METALS for a in atoms)
+            if (len({a.name for a in atoms}) < 2 and not has_metal) or all(a.symbol.upper() in ('H', 'D') for a in atoms):
                 continue
+            metal_ion = has_metal and len({a.name for a in atoms}) == 1
             label = '{} / {} {}'.format(_chain_label(model, segi, chain), resn, resi)
             field_expr = ' and '.join((model_expr, _field('segi', segi), _field('chain', chain),
                                        _field('resi', resi), _field('resn', resn), 'not polymer'))
@@ -141,14 +144,26 @@ def available_targets(state=None):
                 if len(copies) > 1:
                     copy_label += ' · 副本 {}（首原子 #{}）'.format(number, indices[0])
                     expr = _index_expression(model, indices)
-                ligands.append(Target(model, copy_label, expr, effective, indices))
+                ligands.append(Target(model, copy_label, expr, effective, indices, metal=metal_ion))
     return receptors, ligands, unresolved
 
 
 def _private_objects():
-    """Known plugin-owned displays; never filter user objects by name prefix."""
-    return {name for result in bridge._RESULTS.values()
-            for name in [result.get('name'), *result.get('scene_objects', {}).values()] if name}
+    """Known plugin-owned displays and copy objects; never filter user objects by name prefix."""
+    from sys import modules
+    names = {
+        name for result in bridge._RESULTS.values()
+        for name in [result.get('name'), *result.get('scene_objects', {}).values()] if name
+    }
+    names.update(name for name in bridge._CLASH_CGO.values() if name)
+    names.update(name for name in bridge._COVALENT_CGO.values() if name)
+    stage = modules.get(__package__ + '.stage_controls')
+    if stage is not None:
+        names.update(stage.private_stage_objects())
+    surface = modules.get(__package__ + '.interface_area_dialog')
+    if surface is not None:
+        names.update(surface.private_surface_objects())
+    return names
 
 
 def _membership(expression, state):
@@ -194,7 +209,8 @@ def target_options(state=None, advanced=False, role=None):
         append('protein', '蛋白链 · ' + target.label, target.resolved(), target)
     if advanced or str(role or '').upper() != 'A':
         for target in ligands:
-            append('ligand', '配体 · ' + target.label, target.resolved(), target)
+            prefix = '金属 · ' if target.metal else '配体 · '
+            append('ligand', prefix + target.label, target.resolved(), target)
     private = bridge.display_selections()
     chain_members = [((target.model, target.state), set(target.indices))
                      for target in receptors if not target.scope]

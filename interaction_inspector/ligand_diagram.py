@@ -1589,8 +1589,8 @@ class LigandDiagram(QtWidgets.QWidget):
             device.setOutputDevice(svg_buffer)
             device.setSize(QtCore.QSize(math.ceil(width), math.ceil(height)))
             device.setViewBox(QtCore.QRect(0, 0, math.ceil(width), math.ceil(height)))
-            device.setTitle(title)
-            device.setDescription(description)
+            device.setTitle("")
+            device.setDescription("")
             scale = 1
         elif suffix == ".png":
             scale = 2
@@ -1668,8 +1668,11 @@ class LigandDiagram(QtWidgets.QWidget):
                 edge.hovered = hovered
             self._update_highlights()
         if suffix == ".svg":
-            data = svg_buffer.data()
+            from .i18n import tr
+            from .svg_xml import apply_svg_metadata
+            svg_bytes = apply_svg_metadata(svg_buffer.data(), title=tr(title), description=tr(description))
             svg_buffer.close()
+            data = QtCore.QByteArray(svg_bytes)
         else:
             buffer = QtCore.QBuffer()
             buffer.open(QtCore.QIODevice.WriteOnly)

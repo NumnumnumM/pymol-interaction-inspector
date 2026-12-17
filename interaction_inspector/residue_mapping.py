@@ -10,7 +10,8 @@ import math
 import re
 
 from .comparison import ComparisonError, _atoms
-from .engine import _prepare, _histidine_roles, _roles, _hydrophobic
+from .engine import (_METALS, _NB_ELEMENTS, _WATER, _prepare, _histidine_roles,
+                     _is_lewis_base_donor, _roles, _hydrophobic)
 
 _CODES = dict(zip('ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR TRP TYR VAL'.split(),
                   'ARNDCQEGHILKMFPSTWYV'))
@@ -91,8 +92,10 @@ def receptor_chains(record):
         for atom in contexts[key]:
             if atom['elem'] in {'H','D','T'}:continue
             donor,acceptor,_hydrogens,ambiguous=_roles(atom['id'],eligible,graph,histidines)
+            lewis=(_is_lewis_base_donor(atom['id'],eligible,graph,histidines)
+                   if atom['elem'] in {'N','O','S','SE'} else None)
             chemistry.append([atom['name'],atom['elem'],atom['formal_charge'],
-                              donor,acceptor,ambiguous,_hydrophobic(atom['id'],eligible,graph)])
+                              donor,acceptor,ambiguous,_hydrophobic(atom['id'],eligible,graph),lewis])
         chemistry.sort(key=repr)
         input_atoms=sorted(([a['name'],a['elem'],a['formal_charge'],bool(a.get('donor')),
                             a.get('acceptor')] for a in contexts[key]),key=repr)
@@ -111,6 +114,88 @@ def receptor_chains(record):
     if not result:
         raise ComparisonError('受体 A 中没有可用于对应的蛋白残基。请选择蛋白作为受体 A。')
     return result
+
+
+def receptor_nonprotein_sites(record):
+    """Extract eligible non-water metal ions and cofactors in receptor A."""
+    structure, raw_atoms, selected = _atoms(record)
+    eligible, graph = _prepare(
+        list(raw_atoms.values()), structure.get('bonds', ()), selected,
+        set(structure.get('ids_b', ())), [],
+        (record.get('parameters') or {}).get('occupancy_policy', 'auto'),
+        [tuple(scope) for scope in structure.get('nonzero_scopes', ())],
+    )
+    residue_context = defaultdict(list)
+    for aid, atom in eligible.items():
+        residue_context[residue_identity(atom)].append(aid)
+    histidines = _histidine_roles(eligible, graph, residue_context)
+    groups = defaultdict(list)
+    for aid in selected.intersection(eligible):
+        atom = eligible[aid]
+        resn = atom['resn']
+        if atom.get('is_protein') or resn in _CODES or resn in _ALIASES:
+            continue
+        if resn.upper() in _WATER:
+            continue
+        groups[residue_identity(raw_atoms[aid])].append(atom)
+    groups = {
+        key: members for key, members in groups.items()
+        if any(a['elem'] in _NB_ELEMENTS or a['elem'] in _METALS for a in members)
+    }
+    if not groups:
+        return []
+    contexts = defaultdict(list)
+    for aid, atom in eligible.items():
+        key = residue_identity(raw_atoms[aid])
+        if key in groups:
+            contexts[key].append(atom)
+    bond_groups, raw_bonds = defaultdict(list), defaultdict(list)
+    for i, j, order in structure.get('bonds', ()):
+        if i not in eligible or j not in eligible:
+            continue
+        try:
+            order = float(order)
+        except (ValueError, TypeError):
+            order = str(order)
+        if isinstance(order, float) and not math.isfinite(order):
+            raise ComparisonError('受体包含无效键级。')
+        ki, kj = residue_identity(raw_atoms[i]), residue_identity(raw_atoms[j])
+        if ki == kj and ki in groups:
+            entry = sorted((eligible[i]['name'], eligible[j]['name'])) + [order]
+            raw_bonds[ki].append(entry)
+            if all(eligible[x]['elem'] not in {'H', 'D', 'T'} for x in (i, j)):
+                bond_groups[ki].append(entry)
+    sites = []
+    for key in sorted(groups, key=lambda k: (k[:3], _resi_order({'key': k}), k[4])):
+        members = groups[key]
+        heavy = sorted([a['name'], a['elem']] for a in members if a['elem'] not in {'H', 'D', 'T'})
+        chemistry = []
+        for atom in contexts[key]:
+            if atom['elem'] in {'H', 'D', 'T'}:
+                continue
+            donor, acceptor, _hydrogens, ambiguous = _roles(atom['id'], eligible, graph, histidines)
+            lewis = (_is_lewis_base_donor(atom['id'], eligible, graph, histidines)
+                     if atom['elem'] in {'N', 'O', 'S', 'SE'} else None)
+            chemistry.append([
+                atom['name'], atom['elem'], atom['formal_charge'],
+                donor, acceptor, ambiguous, _hydrophobic(atom['id'], eligible, graph), lewis,
+            ])
+        chemistry.sort(key=repr)
+        input_atoms = sorted(
+            ([a['name'], a['elem'], a['formal_charge'], bool(a.get('donor')), a.get('acceptor')]
+             for a in contexts[key]),
+            key=repr,
+        )
+        bonds = sorted(bond_groups[key], key=repr)
+        site_kind = ('metal' if heavy and all(elem in _METALS for _name, elem in heavy)
+                     else 'cofactor')
+        sites.append(dict(
+            key=list(key), site_kind=site_kind, heavy_atoms=heavy,
+            chemical_signature=[chemistry, bonds],
+            input_signature=[input_atoms, sorted(raw_bonds[key], key=repr)],
+            selected_atom_ids=sorted((a['id'] for a in members), key=str),
+        ))
+    return sites
 
 
 @lru_cache(maxsize=64)
@@ -332,9 +417,105 @@ def plan_mapping(reference, target, chain_map=None, min_identity=.35, min_covera
     for t,tc in tb.items():
         if t not in mapped_targets:
             missing += [dict(reference_residue=None,target_residue=res['key'],status='unmapped_chain',reason='目标链未建立明确对应。') for res in tc['residues']]
+
+    ref_sites = receptor_nonprotein_sites(reference)
+    tgt_sites = receptor_nonprotein_sites(target)
+    if ref_sites or tgt_sites:
+        site_candidates = []
+        target_claims = Counter()
+        for r_site in ref_sites:
+            r_key = tuple(r_site['key'])
+            r_chain_key = r_key[:3]
+            _r_obj, r_segi, r_chain, r_resi, r_resn = r_key
+            if r_chain_key in rb:
+                if r_chain_key not in selected:
+                    site_candidates.append((r_site, 'unmapped_chain', None))
+                    continue
+                t_chain_key = selected[r_chain_key]
+                cands = [
+                    ts for ts in tgt_sites
+                    if tuple(ts['key'][:3]) == t_chain_key
+                    and ts['key'][3] == r_resi
+                    and ts['key'][4].upper() == r_resn.upper()
+                ]
+            else:
+                cands = [
+                    ts for ts in tgt_sites
+                    if tuple(ts['key'][:3]) not in tb
+                    and ts['key'][1] == r_segi
+                    and ts['key'][2] == r_chain
+                    and ts['key'][3] == r_resi
+                    and ts['key'][4].upper() == r_resn.upper()
+                ]
+            site_candidates.append((r_site, 'match', cands))
+            if len(cands) == 1:
+                target_claims[tuple(cands[0]['key'])] += 1
+        matched_tgt_sites = set()
+        ambiguous_tgt_sites = set()
+        for r_site, mode, cands in site_candidates:
+            r_key = tuple(r_site['key'])
+            if mode == 'unmapped_chain':
+                missing.append(dict(
+                    reference_residue=r_site['key'], target_residue=None,
+                    status='unmapped_chain', reason=reasons.get(r_key[:3], '未指定目标链。'),
+                ))
+                continue
+            if not cands:
+                missing.append(dict(
+                    reference_residue=r_site['key'], target_residue=None,
+                    status='missing_target', reason='目标受体缺少对应的金属离子或辅因子位点。',
+                ))
+                continue
+            if len(cands) > 1 or target_claims[tuple(cands[0]['key'])] > 1:
+                ambiguous_tgt_sites.update(tuple(ts['key']) for ts in cands)
+                missing.append(dict(
+                    reference_residue=r_site['key'], target_residue=None,
+                    status='ambiguous', reason='目标受体存在多个同标识的非蛋白位点，无法建立唯一对应。',
+                ))
+                continue
+            t_site = cands[0]
+            matched_tgt_sites.add(tuple(t_site['key']))
+            if r_site['key'][4] != t_site['key'][4]:
+                status, reason = 'variant', '非蛋白位点的残基标签不同。'
+            elif r_site['heavy_atoms'] != t_site['heavy_atoms']:
+                status, reason = 'partial_scope', '对应金属或辅因子的所选重原子名称或元素不同。'
+            elif r_site['chemical_signature'] != t_site['chemical_signature']:
+                status, reason = 'chemistry', '对应金属或辅因子的元素、形式电荷、键级或供受体化学状态不同。'
+            else:
+                status, reason = 'same', ''
+            pair = dict(
+                reference_residue=r_site['key'], target_residue=t_site['key'],
+                status=status, reason=reason, reference_ca_id=None, target_ca_id=None,
+            )
+            pair['representation_difference'] = status == 'same' and r_site['input_signature'] != t_site['input_signature']
+            if pair['representation_difference']:
+                pair['reason'] = '氢名称、补氢范围或输入类型标注不同；重原子化学与分析角色一致，可比较。'
+            pairs.append(pair)
+        for t_site in tgt_sites:
+            t_key = tuple(t_site['key'])
+            if t_key in matched_tgt_sites:
+                continue
+            if t_key in ambiguous_tgt_sites:
+                missing.append(dict(
+                    reference_residue=None, target_residue=t_site['key'],
+                    status='ambiguous', reason='目标受体存在多个同标识的非蛋白位点，无法建立唯一对应。',
+                ))
+            elif t_key[:3] in tb and t_key[:3] not in mapped_targets:
+                missing.append(dict(
+                    reference_residue=None, target_residue=t_site['key'],
+                    status='unmapped_chain', reason='目标链未建立明确对应。',
+                ))
+            else:
+                missing.append(dict(
+                    reference_residue=None, target_residue=t_site['key'],
+                    status='missing_reference', reason='参考受体没有对应的金属离子或辅因子位点。',
+                ))
+
     status_counts=dict(Counter(p['status'] for p in pairs+missing))
     representation_count=sum(p.get('representation_difference',False) for p in pairs)
-    return dict(schema_version=1,reference_chains=refs,target_chains=targets,chains=chains,pairs=pairs,
+    return dict(schema_version=1,reference_chains=refs,target_chains=targets,
+        reference_nonprotein=ref_sites,target_nonprotein=tgt_sites,
+        chains=chains,pairs=pairs,
         missing=missing,usable_pairs=sum(p['status']=='same' for p in pairs),
         status_counts=status_counts,representation_differences=representation_count,
         fit=rigid_fit(ca_ref,ca_target),min_identity=min_identity,min_coverage=min_coverage,

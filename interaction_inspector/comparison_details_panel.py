@@ -2,7 +2,7 @@
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .controls import TargetComboBox
-from .cross_comparison_dialog import _table, _item
+from .comparison_widgets import _table, _item
 from .fingerprint import TYPE_NAMES
 from .fingerprint_matrix import COLORS, DISTANCE_LABELS, QuietFocusDelegate
 from .residue_mapping import residue_label

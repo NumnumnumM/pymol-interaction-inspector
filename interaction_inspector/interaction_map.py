@@ -517,7 +517,7 @@ class InteractionMap(QtWidgets.QWidget):
         font = QtGui.QFont(self.font())
         font.setPixelSize(12)
         for side, names in enumerate(sides):
-            heading = self.scene.addSimpleText("目标 " + ("A" if side == 0 else "B"), font)
+            heading = self.scene.addSimpleText(tr("目标 " + ("A" if side == 0 else "B")), font)
             heading.setBrush(QtGui.QColor(values["side_a" if side == 0 else "side_b"]))
             heading.setPos(column_x[side]+4, 6)
             compact_counts = Counter(_short(name) for name in names)
@@ -531,8 +531,8 @@ class InteractionMap(QtWidgets.QWidget):
                 y = 38 + (graph_height/2 if len(names) == 1 else order*graph_height/max(1, len(names)-1))
                 item.setPos(column_x[side], y)
                 related = [pair for pair in grouped if pair[side] == residue]
-                item.setToolTip(_tooltip(["目标 " + key[0], residue,
-                                           "{} 对接触；点击高亮关联连线。".format(len(related))]))
+                item.setToolTip(_tooltip([tr("目标 " + key[0]), residue,
+                                           tr("{} 对接触；点击高亮关联连线。".format(len(related)))]))
                 self.scene.addItem(item)
                 self.node_items[key] = item
         for pair, indices in grouped.items():
@@ -784,7 +784,7 @@ class InteractionMap(QtWidgets.QWidget):
         image.setText("Selection B", str(self.result.get("selection_b", "")))
         image.setText("Source status", validation.get("status", "unknown"))
         image.setText("Source validation reason", validation.get("reason", ""))
-        image.setText("Description", _DISCLAIMER + " 仅包含当前筛选记录。")
+        image.setText("Description", tr(_DISCLAIMER) + " " + tr("仅包含当前筛选记录。"))
         image.fill(QtGui.QColor(self.theme.values["base"]))
         painter = QtGui.QPainter(image)
         try:
@@ -824,8 +824,8 @@ class InteractionMap(QtWidgets.QWidget):
             device.setSize(QtCore.QSize(w_px, h_px))
             device.setViewBox(QtCore.QRect(0, 0, w_px, h_px))
             device.setResolution(96)
-            device.setTitle("二维残基接触关系图")
-            device.setDescription(_DISCLAIMER + " 仅包含当前筛选记录。")
+            device.setTitle("")
+            device.setDescription("")
             painter = QtGui.QPainter(device)
             if not painter.isActive():
                 raise ValueError("无法创建 SVG 二维关系图。")
@@ -833,7 +833,13 @@ class InteractionMap(QtWidgets.QWidget):
                 self._paint_export(painter, bounds, logical_width, header, entries, validation, scale=1.0)
             finally:
                 painter.end()
-            data = buffer.data()
+            from .svg_xml import apply_svg_metadata
+            svg_bytes = apply_svg_metadata(
+                buffer.data(),
+                title=tr("二维残基接触关系图"),
+                description=tr(_DISCLAIMER) + " " + tr("仅包含当前筛选记录。"),
+            )
+            data = QtCore.QByteArray(svg_bytes)
             buffer.close()
             output = QtCore.QSaveFile(str(path))
             if not output.open(QtCore.QIODevice.WriteOnly):

@@ -188,7 +188,8 @@ class ProjectMixin:
         generator.setOutputDevice(buffer)
         generator.setSize(QtCore.QSize(math.ceil(rect.width()), math.ceil(rect.height())))
         generator.setViewBox(QtCore.QRect(0, 0, math.ceil(rect.width()), math.ceil(rect.height())))
-        generator.setTitle("Interaction Inspector · chemical contact diagram")
+        generator.setTitle("")
+        generator.setDescription("")
         painter = QtGui.QPainter(generator)
         try:
             painter.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.TextAntialiasing)
@@ -196,7 +197,11 @@ class ProjectMixin:
             graph.render_figure(painter, rect, rect)
         finally:
             painter.end()
-        text = bytes(buffer.data()).decode("utf-8")
+        from .svg_xml import apply_svg_metadata
+        text = apply_svg_metadata(
+            bytes(buffer.data()).decode("utf-8"),
+            title="Interaction Inspector · chemical contact diagram",
+        )
         buffer.close()
         return text
 

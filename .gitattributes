@@ -1,7 +1,9 @@
-# Keep shipped Python bytes identical to the verified release sources.
-*.py -text
-*.zip binary
+*.py text eol=lf
+*.json text eol=lf
 *.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.zip binary
 LICENSE text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf

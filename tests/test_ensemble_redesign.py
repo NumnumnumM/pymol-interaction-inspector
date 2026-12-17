@@ -4,11 +4,11 @@ import os
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from interaction_inspector.ensemble_chart_data import (
+    active_frame_summary, build_chart_data, contact_metrics, distance_threshold,
+)
 try:
     from pymol.Qt import QtCore, QtGui, QtWidgets
-    from interaction_inspector.ensemble_chart_data import (
-        active_frame_summary, build_chart_data, contact_metrics, distance_threshold,
-    )
     from interaction_inspector.ensemble_dialog import EnsembleDialog
     from interaction_inspector.theme import PluginTheme
 except ImportError:

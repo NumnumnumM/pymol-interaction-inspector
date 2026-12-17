@@ -95,7 +95,11 @@ def _write_csv(result, stream):
     ]
     kinds = {row['type'] for row in result['interactions']}
     if 'hbond' in kinds:
-        fields.extend(('D_H_A_deg', 'donor_side'))
+        fields.append('D_H_A_deg')
+    if 'halogen_bond' in kinds:
+        fields.append('C_X_Y_deg')
+    if kinds.intersection(('hbond', 'halogen_bond', 'metal_coordination')):
+        fields.append('donor_side')
     if 'hydrophobic' in kinds:
         fields.append('atom_pair_count')
     if 'salt_bridge' in kinds:
@@ -139,6 +143,7 @@ def _write_csv(result, stream):
             'a_chain': a_chain, 'b_chain': b_chain,
             'distance_definition': _DISTANCE_DEFINITIONS[row['type']],
             'D_H_A_deg': _number(row.get('angle'), 1) if row['type'] == 'hbond' else '',
+            'C_X_Y_deg': _number(row.get('angle'), 1) if row['type'] == 'halogen_bond' else '',
             'donor_side': row.get('donor_side'),
             'atom_pair_count': len(row.get('atom_pairs') or ()) if row['type'] == 'hydrophobic' else '',
             'nearest_atom_distance_A': (_number(min(pair[2] for pair in salt_pairs))
@@ -161,7 +166,7 @@ def _write_csv(result, stream):
 def _write_detailed_csv(result, stream):
     fields = (
         'interaction', 'type', 'status', 'a_residue', 'b_residue', 'a_atoms',
-        'b_atoms', 'distance_A', 'D_H_A_deg', 'donor_side', 'atom_pairs',
+        'b_atoms', 'distance_A', 'D_H_A_deg', 'C_X_Y_deg', 'donor_side', 'atom_pairs',
         'notes', 'selection_a', 'selection_b', 'state', 'rules_version',
         *DEFAULTS, 'occupancy_policy', 'water_selection', 'distance_definition',
         'subtype', 'cation_side', 'ring_angle_deg', 'lateral_offset_A', 'height_A',
@@ -193,6 +198,8 @@ def _write_detailed_csv(result, stream):
             'b_atoms': ' | '.join(map(atom_label, row['b_ids'])),
             'distance_A': format(row['distance'], '.4f'),
             'D_H_A_deg': (format(row['angle'], '.3f') if row['type'] == 'hbond'
+                          and row['angle'] is not None else ''),
+            'C_X_Y_deg': (format(row['angle'], '.3f') if row['type'] == 'halogen_bond'
                           and row['angle'] is not None else ''),
             'donor_side': row['donor_side'], 'notes': row['notes'],
             'occupancy_policy': result['parameters'].get('occupancy_policy', 'strict'),

@@ -85,8 +85,16 @@ class AnalysisToolsMixin:
         items = payload.get("items") or ()
         if not items:
             return
+        if self._busy:
+            for prepared, _computed, _label in items:
+                bridge.discard_analysis(prepared)
+            self._notice("当前分析尚未完成，已放弃入库本次批量结果，请完成后重试。")
+            return
+        succeeded = 0
+        failed = []
         last_result = None
         for prepared, computed, label in items:
+            result = None
             try:
                 result = bridge.publish_analysis(
                     prepared, computed, radius=self.line_width.value(),
@@ -101,14 +109,35 @@ class AnalysisToolsMixin:
                 if result["name"] in self._workspaces:
                     self._workspaces[result["name"]]["title"] = label
                 last_result = result
-            except Exception:
+                succeeded += 1
+            except Exception as error:
+                if result is not None and result.get("name") not in self._workspaces:
+                    bridge.clear_result(result)
                 bridge.discard_analysis(prepared)
+                failed.append((str(label), str(error)))
+        def _failure_detail():
+            from .i18n import is_default_language, tr
+            if is_default_language():
+                detail = "；".join("{}（{}）".format(lbl, err) for lbl, err in failed[:3])
+                if len(failed) > 3:
+                    detail += " 等 {} 项".format(len(failed))
+                return detail
+            detail = "; ".join("{} ({})".format(tr(lbl), tr(err)) for lbl, err in failed[:3])
+            if len(failed) > 3:
+                detail += " " + tr("等 {} 项".format(len(failed)))
+            return detail
+
         if last_result is not None:
             self._sync_workspace_selector()
             self._sync_extended_actions()
-            self._notice("批量分析已入库 {} 个体系。".format(len(items)))
+            if failed:
+                self._notice("批量分析已入库 {} 个体系，{} 个失败：{}".format(succeeded, len(failed), _failure_detail()))
+            else:
+                self._notice("批量分析已入库 {} 个体系。".format(succeeded))
             if payload.get("open_comparison") or self._tool_dialogs.get("fingerprint") is not None:
                 self.open_fingerprint()
+        elif failed:
+            self._notice("批量分析入库失败（{} 个）：{}".format(len(failed), _failure_detail()))
 
     def open_cross_comparison(self, _checked=False):
         return self.open_fingerprint(_checked, view='details')

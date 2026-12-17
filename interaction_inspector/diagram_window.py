@@ -147,6 +147,7 @@ class DiagramView(EditDragViewMixin,QtWidgets.QGraphicsView):
         super().__init__(owner.scene, parent)
         self.owner=owner
         self.mode = "width"
+        self._last_outer_size = None
         self.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.TextAntialiasing)
         self.setDragMode(QtWidgets.QGraphicsView.ScrollHandDrag)
@@ -161,6 +162,7 @@ class DiagramView(EditDragViewMixin,QtWidgets.QGraphicsView):
 
     def _fit(self, mode):
         self.mode = mode
+        self._last_outer_size = self.size()
         bounds = self.sceneRect()
         if bounds.isEmpty():
             return
@@ -223,7 +225,10 @@ class DiagramView(EditDragViewMixin,QtWidgets.QGraphicsView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.mode in ("width", "all") and not self.owner.has_active_drag():
+        outer = self.size()
+        if (self.mode in ("width", "all") and not self.owner.has_active_drag()
+                and outer != self._last_outer_size):
+            self._last_outer_size = outer
             self._fit(self.mode)
 
     def drawForeground(self,painter,rect):

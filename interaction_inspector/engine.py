@@ -262,11 +262,13 @@ def _prepare(atoms, bonds, a, b, warnings, policy, nonzero_scopes, filter_counts
 def _selected_endpoints(selected, atoms, counts):
     """Partition conformer-eligible selected atoms into exclusive endpoint categories."""
     endpoints = set()
-    counts.update(excluded_hydrogen=0, excluded_element=0, excluded_water=0)
+    counts.update(excluded_hydrogen=0, excluded_element=0, excluded_water=0, analyzable_metal=0)
     for i in selected.intersection(atoms):
         atom = atoms[i]
         if atom["elem"] in _H:
             counts["excluded_hydrogen"] += 1
+        elif atom["elem"] in _METALS:
+            counts["analyzable_metal"] += 1
         elif atom["elem"] not in _NB_ELEMENTS:
             counts["excluded_element"] += 1
         elif atom["resn"] in _WATER:
@@ -448,7 +450,48 @@ def _hbonds(i, j, distance, roles, atoms, min_angle):
     return [_row("hbond", "candidate", [i], [j], atoms, distance, note, [[i, j, distance]], side=side)]
 
 
-def _halogen_bonds(i, j, distance, atoms, graph, min_angle):
+def _is_lewis_base_donor(i, atoms, graph, histidines):
+    """Return True when atom ``i`` plausibly has an accessible lone pair (not cationic/hypervalent)."""
+    atom = atoms[i]
+    if atom["formal_charge"] > 0:
+        return False
+    elem = atom["elem"]
+    resn, name = atom["resn"], atom["name"]
+    neighbors = graph[i]
+    # Exclude direct CONECT metal links when counting covalent valence/coordination.
+    cov_neighbors = [j for j in neighbors if atoms[j]["elem"] not in _METALS]
+    cov_heavy = [j for j in cov_neighbors if atoms[j]["elem"] not in _H]
+    if elem == "N":
+        if i in histidines and not histidines[i][1]:
+            return False
+        if resn == "LYS" and name == "NZ":
+            return False
+        if resn == "ARG" and name in {"NE", "NH1", "NH2"}:
+            return False
+        if resn in {"HIP", "HSP"} and name in {"ND1", "NE2"}:
+            return False
+        if len(cov_neighbors) >= 4:
+            return False
+        terminal_oxygens = sum(
+            1 for j in cov_heavy
+            if atoms[j]["elem"] == "O"
+            and sum(1 for k in graph[j] if atoms[k]["elem"] not in _H and atoms[k]["elem"] not in _METALS) == 1
+        )
+        if terminal_oxygens >= 2 and len(cov_heavy) >= 3:
+            return False
+        eff_order = sum(1.5 if neighbors[j] == 4 else float(neighbors[j]) for j in cov_neighbors)
+        if eff_order >= 4.0:
+            return False
+    elif elem in ("S", "SE"):
+        if len(cov_heavy) >= 3:
+            return False
+    elif elem == "O":
+        if len(cov_neighbors) >= 3:
+            return False
+    return True
+
+
+def _halogen_bonds(i, j, distance, atoms, graph, min_angle, halogen_acceptors=None):
     """Detect C–X···Y (X=Cl/Br/I, Y=O/N/S) sigma-hole halogen bonds."""
     found = []
     for x, y, side in ((i, j, "A"), (j, i, "B")):
@@ -457,6 +500,11 @@ def _halogen_bonds(i, j, distance, atoms, graph, min_angle):
         if elem_x not in _HALOGENS or elem_y not in _HALOGEN_ACCEPTORS:
             continue
         if atoms[y]["resn"] in _WATER:
+            continue
+        if halogen_acceptors is not None:
+            if y not in halogen_acceptors:
+                continue
+        elif not _is_lewis_base_donor(y, atoms, graph, {}):
             continue
         carbons = [c for c in graph[x] if atoms[c]["elem"] == "C"]
         if carbons:
@@ -480,7 +528,7 @@ def _halogen_bonds(i, j, distance, atoms, graph, min_angle):
     return found
 
 
-def _metal_coordinations(metals, donors, metal_side, atoms, coordinate, max_distance):
+def _metal_coordinations(metals, donors, metal_side, atoms, coordinate, max_distance, excluded=None):
     """Detect metal-ion coordination bonds M···(N/O/S/Se)."""
     if not metals or not donors:
         return []
@@ -488,7 +536,7 @@ def _metal_coordinations(metals, donors, metal_side, atoms, coordinate, max_dist
     d_points = [(d, coordinate(d)) for d in sorted(donors)]
     found = []
     for m, d, distance in _nearby(m_points, d_points, max_distance):
-        if m == d:
+        if m == d or (excluded is not None and excluded(m, d)):
             continue
         a_ids, b_ids = ([m], [d]) if metal_side == "A" else ([d], [m])
         pairs = [[m, d, distance]] if metal_side == "A" else [[d, m, distance]]
@@ -594,7 +642,7 @@ def summarize(interactions):
     return [totals[key] for key in sorted(totals)]
 
 
-def _applicability(rows, selected_residues, uncharged, waters, metals_present=False):
+def _applicability(rows, selected_residues, uncharged, waters, metals_present=False, metals_by_side=None):
     """Report input limitations independently of the evidence observed in any row."""
     kinds = ("hbond", "hydrophobic", "salt_bridge", "pi_stacking", "cation_pi",
              "water_bridge", "halogen_bond", "metal_coordination")
@@ -602,12 +650,23 @@ def _applicability(rows, selected_residues, uncharged, waters, metals_present=Fa
               for kind in kinds}
     for row in rows:
         result[row["type"]][row["status"]] += 1
+    if metals_by_side is None:
+        metals_by_side = {"A": bool(metals_present), "B": bool(metals_present)}
+    any_metals = bool(metals_present or any(metals_by_side.values()))
     for side, keys in selected_residues.items():
         if not keys:
+            side_has_metal = bool(metals_by_side.get(side))
             reason = {"code": "no_active_target_atoms", "side": side,
                       "message": "目标 {} 在本次过滤后没有可分析的重原子。".format(side)}
             for kind, entry in result.items():
-                if kind == "metal_coordination" and metals_present:
+                if kind == "metal_coordination":
+                    if side_has_metal:
+                        continue
+                    entry["status"] = "unavailable"
+                    entry["reasons"].append({
+                        "code": "no_active_target_atoms", "side": side,
+                        "message": "目标 {} 在本次过滤后没有可分析的重原子或金属离子。".format(side),
+                    })
                     continue
                 entry["status"] = "unavailable"
                 entry["reasons"].append(dict(reason))
@@ -631,7 +690,7 @@ def _applicability(rows, selected_residues, uncharged, waters, metals_present=Fa
         result["water_bridge"]["status"] = "unavailable"
         result["water_bridge"]["reasons"].append({
             "code": "no_water_oxygen", "message": "本次水分子范围内没有可用水氧坐标。"})
-    if not metals_present:
+    if not any_metals:
         result["metal_coordination"]["status"] = "unavailable"
         result["metal_coordination"]["reasons"].append({
             "code": "no_metal_ion", "message": "所选目标中不包含配位金属离子。"})
@@ -671,8 +730,6 @@ def _chemical_plan(atoms, bonds, a, b, p, nonzero_scopes):
     b = _selected_endpoints(raw_b, atoms, filter_counts["B"])
     if not (a or metals_a) or not (b or metals_b):
         warnings.append("过滤水、氢及不可用构象后，至少一侧无可分析的重原子或金属离子。")
-    metal_donors_a = {i for i in a if atoms[i]["elem"] in _METAL_DONORS}
-    metal_donors_b = {i for i in b if atoms[i]["elem"] in _METAL_DONORS}
     residues = defaultdict(list)
     reskeys = {}
     objects = {}
@@ -696,12 +753,24 @@ def _chemical_plan(atoms, bonds, a, b, p, nonzero_scopes):
         warnings.append("部分原子缺少键连接，其疏水性质和氢键几何可能无法判定。")
     histidines = _histidine_roles(atoms, graph, residues)
     roles, hydrophobic = {}, set()
+    halogen_acceptors = set()
+    metal_donors_a, metal_donors_b = set(), set()
     for n, i in enumerate(a | b):
         if n & 255 == 0:
             _check_cancel()
         roles[i] = _roles(i, atoms, graph, histidines)
         if _hydrophobic(i, atoms, graph):
             hydrophobic.add(i)
+        elem = atoms[i]["elem"]
+        if elem in _HALOGEN_ACCEPTORS or elem in _METAL_DONORS:
+            if _is_lewis_base_donor(i, atoms, graph, histidines):
+                if elem in _HALOGEN_ACCEPTORS and atoms[i]["resn"] not in _WATER:
+                    halogen_acceptors.add(i)
+                if elem in _METAL_DONORS:
+                    if i in a:
+                        metal_donors_a.add(i)
+                    if i in b:
+                        metal_donors_b.add(i)
     from .aromatic import _ring_specs, _pi_members
     group_warnings = set()
     ga = _charge_groups(atoms, graph, a, residues, group_warnings)
@@ -723,6 +792,7 @@ def _chemical_plan(atoms, bonds, a, b, p, nonzero_scopes):
                 pi_members=(_pi_members(ring_specs[0], ga, atoms),
                             _pi_members(ring_specs[1], gb, atoms)),
                 metals_a=metals_a, metals_b=metals_b,
+                halogen_acceptors=halogen_acceptors,
                 metal_donors_a=metal_donors_a, metal_donors_b=metal_donors_b)
 
 
@@ -792,7 +862,8 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
         if distance <= p["hbond_distance"]:
             rows.extend(_hbonds(i, j, distance, roles, atoms, p["hbond_angle"]))
         if distance <= p["halogen_distance"]:
-            rows.extend(_halogen_bonds(i, j, distance, atoms, graph, p["halogen_angle"]))
+            rows.extend(_halogen_bonds(i, j, distance, atoms, graph, p["halogen_angle"],
+                                       plan.get("halogen_acceptors")))
     clashes.sort(key=lambda item: (item["distance"], item["a_id"], item["b_id"]))
     if very_close:
         warnings.append("有 {} 对非共价重原子距离小于 1.5 Å；请检查对象叠合、键连接及异常坐标。".format(very_close))
@@ -829,9 +900,21 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
                                       ring_specs=plan["ring_specs"], pi_members=plan['pi_members']))
     _report(88, "计算单水桥与金属配位")
     rows.extend(water_interactions(atoms, graph, a, b, roles, p, excluded, warnings, waters=waters))
+    def metal_excluded(m, d):
+        _check_cancel()
+        if objects[m] != objects[d]:
+            return False
+        # Direct 1–2 CONECT between metal and donor represents a coordination bond;
+        # exclude only 1–3 and 1–4 covalent neighbors within the same object.
+        if d in graph[m]:
+            return False
+        return excluded(m, d)
+
     metals_a, metals_b = plan.get("metals_a", ()), plan.get("metals_b", ())
-    rows.extend(_metal_coordinations(metals_a, plan.get("metal_donors_b", ()), "A", atoms, coordinate, p["metal_distance"]))
-    rows.extend(_metal_coordinations(metals_b, plan.get("metal_donors_a", ()), "B", atoms, coordinate, p["metal_distance"]))
+    rows.extend(_metal_coordinations(metals_a, plan.get("metal_donors_b", ()), "A", atoms, coordinate,
+                                     p["metal_distance"], excluded=metal_excluded))
+    rows.extend(_metal_coordinations(metals_b, plan.get("metal_donors_a", ()), "B", atoms, coordinate,
+                                     p["metal_distance"], excluded=metal_excluded))
     _report(98, "汇总接触与证据")
     covalent_bonds = []
     seen_cov = set()
@@ -855,7 +938,9 @@ def _analyze(atoms, bonds, ids_a, ids_b, settings=None, nonzero_scopes=None):
     rows.sort(key=lambda r: (r["a_residue"], r["b_residue"], r["type"], r["status"],
                              r["distance"], r["a_ids"], r["b_ids"], r.get("water_id", "")))
     result = {"interactions": rows, "summary": summarize(rows), "warnings": warnings, "parameters": p,
-            "applicability": _applicability(rows, selected_residues, uncharged, waters, bool(metals_a or metals_b)),
+            "applicability": _applicability(rows, selected_residues, uncharged, waters,
+                                            bool(metals_a or metals_b),
+                                            metals_by_side={"A": metals_a, "B": metals_b}),
             "atom_filter": filter_counts, "clashes": clashes, "covalent_bonds": covalent_bonds}
     _report(100, "计算完成")
     return result

@@ -12,9 +12,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("II_DISABLE_SETTINGS_PERSISTENCE", "1")
 
 try:
-    from interaction_inspector.qt_compat import QtCore, QtWidgets
+    from interaction_inspector.qt_compat import QtCore, QtGui, QtWidgets, import_qt_submodule
 except ImportError:
-    QtWidgets = None
+    QtCore = QtGui = QtWidgets = import_qt_submodule = None
+
+try:
+    import pymol  # noqa: F401
+    HAS_PYMOL = True
+except ImportError:
+    HAS_PYMOL = False
 
 from interaction_inspector import i18n
 
@@ -163,7 +169,147 @@ def _scan_widget_cjk_leaks(widget, tag):
     return leaks
 
 
-@unittest.skipIf(QtWidgets is None, "Native PyMOL/Qt runtime required")
+@unittest.skipIf(QtWidgets is None, "Qt runtime required")
+class I18nPureQtHardeningTests(unittest.TestCase):
+    """Pure-Qt i18n tests that run on both standalone PyQt5/PyQt6 and PyMOL."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.addCleanup(i18n.set_language, i18n.DEFAULT_LANGUAGE, persist=False)
+        i18n.set_language(i18n.DEFAULT_LANGUAGE, persist=False)
+
+    def test_table_sorting_safe_retranslation_and_lossless_item_tooltip_roundtrip(self):
+        container = QtWidgets.QWidget()
+        self.addCleanup(container.deleteLater)
+        layout = QtWidgets.QVBoxLayout(container)
+
+        # QTableWidget with sorting enabled
+        table = QtWidgets.QTableWidget(2, 2, container)
+        table.setHorizontalHeaderLabels(["类型", "说明"])
+        table.horizontalHeaderItem(0).setToolTip("相互作用类型")
+        table.horizontalHeaderItem(1).setToolTip("几何证据说明")
+        rows_data = [
+            ("氢键", "氢键供体与受体", "符合判据", "满足距离与角度条件"),
+            ("卤键", "卤键供体与受体", "候选", "缺显式氢或需复核"),
+        ]
+        for r, (c0, t0, c1, t1) in enumerate(rows_data):
+            it0 = QtWidgets.QTableWidgetItem(c0)
+            it0.setToolTip(t0)
+            it1 = QtWidgets.QTableWidgetItem(c1)
+            it1.setToolTip(t1)
+            table.setItem(r, 0, it0)
+            table.setItem(r, 1, it1)
+        table.setSortingEnabled(True)
+        table.sortItems(0, QtCore.Qt.AscendingOrder)
+        layout.addWidget(table)
+
+        # QListWidget with Chinese text and tooltip
+        lst = QtWidgets.QListWidget(container)
+        li = QtWidgets.QListWidgetItem("金属配位")
+        li.setToolTip("排除 · 不支持的元素")
+        lst.addItem(li)
+        layout.addWidget(lst)
+
+        # QTreeWidget with header & nested child tooltips
+        tree = QtWidgets.QTreeWidget(container)
+        tree.setHeaderLabels(["类型", "状态"])
+        tree.headerItem().setToolTip(0, "相互作用类型")
+        tree.headerItem().setToolTip(1, "候选接触")
+        top = QtWidgets.QTreeWidgetItem(["盐桥", "符合判据"])
+        top.setToolTip(0, "正负电荷中心")
+        top.setToolTip(1, "满足距离与角度条件")
+        child = QtWidgets.QTreeWidgetItem(["水桥", "候选"])
+        child.setToolTip(0, "单水桥示意")
+        top.addChild(child)
+        tree.addTopLevelItem(top)
+        layout.addWidget(tree)
+
+        before_pairs = [(table.item(r, 0).text(), table.item(r, 1).text()) for r in range(2)]
+        before_tips = [(table.item(r, 0).toolTip(), table.item(r, 1).toolTip()) for r in range(2)]
+
+        # Switch to English
+        i18n.set_language("en_US", persist=False)
+        i18n.retranslate_widget_tree(container)
+        self.assertTrue(table.isSortingEnabled())
+        self.assertEqual(_scan_widget_cjk_leaks(container, "PureQtItems"), [])
+        self.assertFalse(_ZH_RE.search(table.horizontalHeaderItem(0).toolTip()))
+        self.assertFalse(_ZH_RE.search(tree.headerItem().toolTip(0)))
+        self.assertFalse(_ZH_RE.search(li.toolTip()))
+
+        # Switch back to Chinese -> lossless restoration of text, row pairing, and tooltips
+        i18n.set_language("zh_CN", persist=False)
+        i18n.retranslate_widget_tree(container)
+        self.assertTrue(table.isSortingEnabled())
+        after_pairs = [(table.item(r, 0).text(), table.item(r, 1).text()) for r in range(2)]
+        after_tips = [(table.item(r, 0).toolTip(), table.item(r, 1).toolTip()) for r in range(2)]
+        self.assertEqual(sorted(after_pairs), sorted(before_pairs))
+        self.assertEqual(sorted(after_tips), sorted(before_tips))
+        self.assertEqual(table.horizontalHeaderItem(0).toolTip(), "相互作用类型")
+        self.assertEqual(table.horizontalHeaderItem(1).toolTip(), "几何证据说明")
+        self.assertEqual(li.text(), "金属配位")
+        self.assertEqual(li.toolTip(), "排除 · 不支持的元素")
+        self.assertEqual(tree.headerItem().toolTip(0), "相互作用类型")
+        self.assertEqual(tree.headerItem().toolTip(1), "候选接触")
+        self.assertEqual(top.toolTip(0), "正负电荷中心")
+        self.assertEqual(child.toolTip(0), "单水桥示意")
+
+        # Updating a previously translated item to ASCII/numeric text or tooltip in en_US must NOT be clobbered
+        i18n.set_language("en_US", persist=False)
+        i18n.retranslate_widget_tree(container)
+        cell = table.item(0, 0)
+        cell.setText("42")
+        cell.setToolTip("chain A and resi 10")
+        i18n.retranslate_widget_tree(container)
+        self.assertEqual(cell.text(), "42")
+        self.assertEqual(cell.toolTip(), "chain A and resi 10")
+
+    def test_layout_request_throttle_coalesces_bursts(self):
+        from unittest.mock import patch
+        self.assertGreaterEqual(i18n._LAYOUT_RETRANSLATE_DELAY_MS, 60)
+        self.assertLessEqual(i18n._LAYOUT_RETRANSLATE_DELAY_MS, 80)
+        w = QtWidgets.QWidget()
+        self.addCleanup(w.deleteLater)
+        i18n.install_live_i18n(w)
+        i18n.set_language("en_US", persist=False)
+        calls = []
+        with patch.object(i18n, "retranslate_widget_tree", side_effect=lambda obj: calls.append(obj)):
+            for _ in range(10):
+                i18n._schedule_retranslate(w)
+            t0 = time.monotonic()
+            while not calls and time.monotonic() - t0 < 1.0:
+                self.app.processEvents()
+                time.sleep(0.01)
+        self.assertEqual(len(calls), 1)
+
+    def test_qsvggenerator_with_apply_svg_metadata_escapes_xml_once(self):
+        from xml.etree import ElementTree as ET
+        from interaction_inspector.svg_xml import apply_svg_metadata
+        QtSvg = import_qt_submodule("QtSvg")
+        buf = QtCore.QBuffer()
+        buf.open(QtCore.QIODevice.WriteOnly)
+        gen = QtSvg.QSvgGenerator()
+        gen.setOutputDevice(buf)
+        gen.setSize(QtCore.QSize(40, 40))
+        gen.setTitle("")
+        gen.setDescription("")
+        painter = QtGui.QPainter(gen)
+        painter.end()
+        raw_title = "Complex A & B <C> \"1\""
+        raw_desc = "hydrogens & stereochemistry </title><script>alert(1)</script>"
+        svg_bytes = apply_svg_metadata(buf.data(), title=raw_title, description=raw_desc)
+        buf.close()
+        svg_text = svg_bytes.decode("utf-8")
+        self.assertNotIn("&amp;amp;", svg_text)
+        root = ET.fromstring(svg_bytes)
+        ns = "{http://www.w3.org/2000/svg}"
+        self.assertEqual(root.find(ns + "title").text, raw_title)
+        self.assertEqual(root.find(ns + "desc").text, raw_desc)
+
+
+@unittest.skipIf(QtWidgets is None or not HAS_PYMOL, "Native PyMOL/Qt runtime required")
 class I18nQtLiveSwitchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -242,7 +388,6 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
         from interaction_inspector.about import AboutDialog
         from interaction_inspector.analysis_report import render_report, report_page
         from interaction_inspector.batch_dialog import BatchScreeningDialog
-        from interaction_inspector.cross_comparison_dialog import CrossComparisonDialog
         from interaction_inspector.diagnostics import AtomFilterDialog
         from interaction_inspector.diagram_export import (
             DiagramExportDialog,
@@ -307,7 +452,6 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
             ("InterfaceAreaDialog", InterfaceAreaDialog()),
             ("BatchScreeningDialog", BatchScreeningDialog()),
             ("SceneExportDialog", SceneExportDialog(res)),
-            ("CrossComparisonDialog", CrossComparisonDialog()),
             ("LigandTargetDialog", LigandTargetDialog(1)),
             ("AtomFilterDialog", AtomFilterDialog()),
             ("DiagramWindow", DiagramWindow(diag)),
@@ -340,7 +484,6 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
         from pymol import cmd
         from interaction_inspector import bridge
         from interaction_inspector.batch_dialog import BatchScreeningDialog
-        from interaction_inspector.cross_comparison_dialog import CrossComparisonDialog
         from interaction_inspector.diagnostics import AtomFilterDialog
         from interaction_inspector.ensemble_dialog import EnsembleDialog
         from interaction_inspector.fingerprint_dialog import FingerprintDialog
@@ -504,7 +647,6 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
 
         for tag, dlg in (
             ("BatchLive", BatchScreeningDialog(theme=PluginTheme("#2b2e34"))),
-            ("CrossLive", CrossComparisonDialog(records=[res1, res2], theme=PluginTheme("#2b2e34"))),
             ("LigandTargetLive", LigandTargetDialog(1)),
         ):
             self.addCleanup(_clean, dlg)

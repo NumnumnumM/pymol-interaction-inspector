@@ -2,7 +2,11 @@
 
 from string import Template
 
-from pymol.gui import get_qtwindow
+try:
+    from pymol.gui import get_qtwindow
+except ImportError:
+    def get_qtwindow():
+        return None
 from .qt_compat import QtGui, QtWidgets
 
 

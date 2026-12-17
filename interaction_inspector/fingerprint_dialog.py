@@ -5,7 +5,7 @@ from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .comparison import ComparisonError
 from .cross_comparison import comparison_blocker, comparison_label
-from .cross_comparison_dialog import _table, _item, _STATES
+from .comparison_widgets import _table, _item, _STATES
 from .fingerprint import KINDS, TYPE_NAMES, build_fingerprint, export_fingerprint, select_rows
 from .fingerprint_matrix import TypedFingerprintTable, COLORS, DISTANCE_LABELS
 from .ensemble_chart_data import kind_color

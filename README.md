@@ -2,7 +2,7 @@
 
 在 PyMOL 中分析蛋白–小分子、多肽或蛋白之间的非共价相互作用，提供原子级二维化学结构图、多构象接触统计工作台、多配体接触对比与中英文双语界面。
 
-**v2.17.0** · [GitHub Release](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.17.0) · [下载安装包 (ZIP)](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.17.0/interaction_inspector-2.17.0.zip) · [更新记录](CHANGELOG.md) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
+**v2.17.1** · [GitHub Release](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.17.1) · [下载安装包 (ZIP)](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.17.1/interaction_inspector-2.17.1.zip) · [更新记录](CHANGELOG.md) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
 
 <p align="center">
   <a href="docs/images/diagram-b1-2.17.0.png"><img src="docs/images/diagram-b1-2.17.0.png" alt="v2.17.0 原子级二维配体相互作用图（1IEP / Imatinib）" width="860"></a>
@@ -78,7 +78,7 @@
 
 ## 安装
 
-1. 前往 [GitHub Release v2.17.0](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.17.0) 下载 [`interaction_inspector-2.17.0.zip`](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.17.0/interaction_inspector-2.17.0.zip)（无需解压）。
+1. 前往 [GitHub Release v2.17.1](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.17.1) 下载 [`interaction_inspector-2.17.1.zip`](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.17.1/interaction_inspector-2.17.1.zip)（无需解压）。
 2. 在 PyMOL 中打开 `Plugin → Plugin Manager → Install New Plugin`，选择该 ZIP 文件完成安装。
 3. 重启 PyMOL，从 `Plugin` 菜单打开 **Interaction Inspector（相互作用分析）**。
 
@@ -95,7 +95,7 @@
 
 [完整使用指南](docs/usage.md) · [更新记录](CHANGELOG.md) · [验证记录](docs/validation.md) · [Releases](https://github.com/NumnumnumM/pymol-interaction-inspector/releases) · [反馈问题](https://github.com/NumnumnumM/pymol-interaction-inspector/issues)
 
-已在 Windows、PyMOL 3.1.8、Qt 5.15.15 环境下完成全部 881 项自动化单元测试验证。图形界面需要桌面版 PyMOL，二维化学布局与多语言切换均无需额外安装 RDKit 或第三方依赖。
+已在 Windows、PyMOL 3.1.8、Qt 5.15.15 及纯标准库 Python 环境下完成全部 899 项自动化单元测试验证。图形界面需要桌面版 PyMOL，二维化学布局、离线报告与多语言切换均无需额外安装 RDKit 或第三方依赖。
 
 ```console
 python -m unittest discover -s tests

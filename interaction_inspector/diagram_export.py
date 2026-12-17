@@ -334,12 +334,12 @@ class DiagramRenderer:
             if not self.image().save(buffer, 'PNG'):
                 raise ValueError('无法编码 PNG 图片。')
         elif suffix == '.svg':
+            from .svg_xml import apply_svg_metadata
             QtSvg = import_module(QtCore.__name__.split('.')[0]+'.QtSvg')
             device = QtSvg.QSvgGenerator(); device.setOutputDevice(buffer)
             device.setSize(self.pixel_size); device.setResolution(self.options.dpi)
             device.setViewBox(QtCore.QRect(0, 0, self.pixel_size.width(), self.pixel_size.height()))
-            device.setTitle(tr('配体相互作用图') + ' · ' + tr(self.snapshot.source))
-            device.setDescription(tr(self.snapshot.caption) + '; source indices: ' + ','.join(map(str, self.snapshot.indices)) + '; ' + tr(self.snapshot.disclaimer))
+            device.setTitle(''); device.setDescription('')
             painter=QtGui.QPainter(device)
             if not painter.isActive():
                 raise ValueError('无法创建 SVG 图片。')
@@ -347,6 +347,12 @@ class DiagramRenderer:
                 self.paint(painter, QtCore.QRectF(0,0,self.pixel_size.width(),self.pixel_size.height()))
             finally:
                 painter.end()
+            svg_title = tr('配体相互作用图') + ' · ' + tr(self.snapshot.source)
+            svg_desc = (tr(self.snapshot.caption) + '; source indices: '
+                        + ','.join(map(str, self.snapshot.indices)) + '; ' + tr(self.snapshot.disclaimer))
+            svg_bytes = apply_svg_metadata(buffer.data(), title=svg_title, description=svg_desc)
+            buffer.close()
+            data = QtCore.QByteArray(svg_bytes)
         elif suffix == '.pdf':
             writer = QtGui.QPdfWriter(buffer)
             writer.setResolution(int(self.options.dpi))
@@ -367,7 +373,8 @@ class DiagramRenderer:
                 painter.end()
         else:
             raise ValueError('二维出图支持 PNG、SVG 或 PDF 格式。')
-        data=buffer.data(); buffer.close()
+        if suffix != '.svg':
+            data=buffer.data(); buffer.close()
         output=QtCore.QSaveFile(str(path))
         if not output.open(QtCore.QIODevice.WriteOnly):
             raise ValueError('无法保存图片：'+output.errorString())

@@ -137,6 +137,15 @@ class PeptideDrawingTests(unittest.TestCase):
         self.assertEqual(plan, before)
 
     def test_trace_breaks_are_separate_paths_and_scene_exports_all_numbers(self):
+        if os.name == "nt" and QtWidgets.QApplication.platformName() != "windows":
+            env = dict(os.environ, QT_QPA_PLATFORM="windows")
+            child = subprocess.run(
+                [sys.executable, "-m", "unittest", "tests.test_peptide_drawing.PeptideDrawingTests."
+                 "test_trace_breaks_are_separate_paths_and_scene_exports_all_numbers"],
+                cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=30)
+            self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+            return
         plan = _fixture()
         render_peptide_scene(self.owner, plan)
         traces = [item for item in self.owner.scene.items() if item.data(0) == "peptide_contour"]

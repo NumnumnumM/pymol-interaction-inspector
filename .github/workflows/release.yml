@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run pure stdlib tests
+        env:
+          II_DISABLE_SETTINGS_PERSISTENCE: "1"
+        run: python -m unittest discover -s tests
+
+      - name: Build and verify plugin ZIP
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import hashlib, os, pathlib, re, subprocess, sys, zipfile
+          sys.path.insert(0, "tools")
+          import build_plugin
+
+          tag = os.environ["TAG_NAME"]
+          expected_ver = tag[1:] if tag.startswith("v") else tag
+          pkg_ver = build_plugin.read_version()
+          if pkg_ver != expected_ver:
+              raise SystemExit(f"Tag {tag!r} does not match __version__ {pkg_ver!r}")
+
+          out_dir = pathlib.Path("release_dist")
+          zip_path = build_plugin.build(out_dir)
+          with zipfile.ZipFile(zip_path) as zf:
+              if zf.testzip() is not None:
+                  raise SystemExit("Corrupt ZIP archive")
+              names = set(zf.namelist())
+              for req in (
+                  "interaction_inspector/__init__.py",
+                  "interaction_inspector/LICENSE",
+                  "interaction_inspector/locales/en_US.json",
+              ):
+                  if req not in names:
+                      raise SystemExit(f"Missing required archive entry: {req}")
+
+          digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+          sha_path = out_dir / (zip_path.name + ".sha256")
+          sha_path.write_text(f"{digest}  {zip_path.name}\n", encoding="utf-8")
+
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^##\s+{re.escape(pkg_ver)}\s*$\n(.*?)(?=^##\s+|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(changelog)
+          notes_body = match.group(1).strip() if match else f"Release {tag}."
+
+          notes = (
+              f"## Interaction Inspector {tag}\n\n"
+              f"{notes_body}\n\n"
+              f"### 安装 / Installation\n\n"
+              f"1. 下载下方附件 `{zip_path.name}`（无需解压）。\n"
+              f"2. 在 PyMOL 中打开 `Plugin → Plugin Manager → Install New Plugin`，选择该 ZIP 文件安装。\n"
+              f"3. 重启 PyMOL，从 `Plugin` 菜单打开 **Interaction Inspector（相互作用分析）**。\n\n"
+              f"### 校验值 / Checksum\n\n"
+              f"```\nSHA-256 ({zip_path.name}) = {digest}\n```\n"
+          )
+          pathlib.Path("release_notes.md").write_text(notes, encoding="utf-8")
+          print(f"Prepared {zip_path.name} ({len(names)} entries, sha256={digest})")
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          VER="${TAG_NAME#v}"
+          ZIP="release_dist/interaction_inspector-${VER}.zip"
+          SHA="${ZIP}.sha256"
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release edit "${TAG_NAME}" \
+              --title "Interaction Inspector ${TAG_NAME}" \
+              --notes-file release_notes.md
+            gh release upload "${TAG_NAME}" "${ZIP}" "${SHA}" --clobber
+          else
+            gh release create "${TAG_NAME}" "${ZIP}" "${SHA}" \
+              --title "Interaction Inspector ${TAG_NAME}" \
+              --notes-file release_notes.md
+          fi

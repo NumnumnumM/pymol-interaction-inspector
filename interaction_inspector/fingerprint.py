@@ -13,7 +13,7 @@ import tempfile
 
 from .comparison import ComparisonError, contact_fingerprint, DISTANCE_DEFINITIONS
 from .cross_comparison import comparison_blocker, comparison_label
-from .residue_mapping import plan_mapping, receptor_chains
+from .residue_mapping import plan_mapping, receptor_chains, receptor_nonprotein_sites
 
 KINDS = ('hbond', 'hydrophobic', 'salt_bridge', 'pi_stacking', 'cation_pi',
          'water_bridge', 'halogen_bond', 'metal_coordination')
@@ -58,8 +58,13 @@ def build_fingerprint(records, reference_index=0, chain_maps=None):
     reference_groups = _groups(reference)
     keys = [tuple(r['key']) for chain in receptor_chains(reference) for r in chain['residues']]
     key_set = set(keys)
+    for site in receptor_nonprotein_sites(reference):
+        site_key = tuple(site['key'])
+        if site_key not in key_set:
+            keys.append(site_key)
+            key_set.add(site_key)
     if any(key not in key_set for key in reference_groups):
-        raise ComparisonError('参考接触包含不在可对应受体蛋白范围内的残基。')
+        raise ComparisonError('参考接触包含不在可对应受体范围内的残基或位点。')
     chain_maps = chain_maps or {}
     columns, column_cells = [], []
     for index, record in enumerate(records):

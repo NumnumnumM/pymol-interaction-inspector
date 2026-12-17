@@ -621,6 +621,34 @@ def finalize_analysis(prepared, result):
     return result
 
 
+def publish_analysis(prepared, result, *, radius=None, label_mode=None,
+                     focus_mode=None, focus_radius=5.0, lock_camera=False, atom_labels=True):
+    """Apply display preferences, finalize a prepared computation, and configure focus."""
+    if radius is not None:
+        radius = _line_radius(radius)
+    if label_mode is not None:
+        label_mode = _label_mode(label_mode)
+    if focus_mode is not None:
+        if focus_mode not in ("local", "contact"):
+            raise ValueError("局部展示模式须为 local 或 contact。")
+        focus_radius = float(focus_radius)
+        if not isfinite(focus_radius) or not 3.0 <= focus_radius <= 10.0:
+            raise ValueError("局部环境半径须在 3–10 Å 之间。")
+    if radius is not None:
+        prepared["radius"] = radius
+    if label_mode is not None:
+        prepared["label_mode"] = label_mode
+    published = finalize_analysis(prepared, result)
+    if focus_mode is not None:
+        try:
+            configure_focus(published, mode=focus_mode, radius=focus_radius,
+                            lock_camera=lock_camera, atom_labels=atom_labels, refresh=False)
+        except BaseException:
+            clear_result(published)
+            raise
+    return published
+
+
 def run_analysis(selection_a, selection_b, settings=None, state=None, name="ia_result",
                  water_selection=None, line_width=DEFAULT_LINE_RADIUS, label_mode="auto",
                  overlap_mode="auto"):
@@ -1031,13 +1059,15 @@ def inter_analyze(selection_a, selection_b, name="ia_result", state=0, output=""
                   salt_distance=None, occupancy_policy="auto", ring_distance=None,
                   ring_angle=None, ring_offset=None, cation_pi_distance=None,
                   cation_pi_offset=None, water_distance=None, water_min_angle=None,
-                  water_max_angle=None, water_selection=None, line_width=DEFAULT_LINE_RADIUS,
+                  water_max_angle=None, halogen_distance=None, halogen_angle=None,
+                  metal_distance=None, water_selection=None, line_width=DEFAULT_LINE_RADIUS,
                   label_mode="auto", overlap_mode="auto"):
     """inter_analyze selection_a, selection_b [, name [, state [, output]]]
 
     Cutoffs in angstroms or degrees: hbond_distance, hbond_angle, hydrophobic_distance,
     salt_distance, ring_distance, ring_angle, ring_offset, cation_pi_distance,
-    cation_pi_offset, water_distance, water_min_angle and water_max_angle.
+    cation_pi_offset, water_distance, water_min_angle, water_max_angle,
+    halogen_distance, halogen_angle and metal_distance.
     water_selection: optional solvent selection; defaults to the target objects.
     occupancy_policy: auto (default) or strict.
     line_width: radius of the dashed interaction indicators in angstroms.
@@ -1049,7 +1079,8 @@ def inter_analyze(selection_a, selection_b, name="ia_result", state=0, output=""
                "ring_distance": ring_distance, "ring_angle": ring_angle, "ring_offset": ring_offset,
                "cation_pi_distance": cation_pi_distance, "cation_pi_offset": cation_pi_offset,
                "water_distance": water_distance, "water_min_angle": water_min_angle,
-               "water_max_angle": water_max_angle}
+               "water_max_angle": water_max_angle, "halogen_distance": halogen_distance,
+               "halogen_angle": halogen_angle, "metal_distance": metal_distance}
     settings = {key: float(value) for key, value in options.items()
                 if value is not None and value != ""}
     settings["occupancy_policy"] = occupancy_policy

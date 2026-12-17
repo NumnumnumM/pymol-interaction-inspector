@@ -443,8 +443,8 @@
     "打开配体图独立窗口": "Open 2D Diagram Window",
     "二维图配体残基": "2D Diagram Ligand",
     "二维图编辑与布局选项": "2D Diagram Layout & Edit Options",
-    "二维化学拓扑示意；省略氢及立体构型，化学键及键级来自源结构。": "2D chemical topology schematic; hydrogens & stereochemistry omitted; bond orders from source.",
-    "轮廓为真实 Cα 二维投影；化学图保留输入键级与电荷，省略氢及立体构型。水桥显示两段水距离。": "Contour is true Cα 2D projection; bond orders & charges preserved; water bridges show both legs.",
+    "二维化学拓扑示意；省略氢及立体构型，化学键及键级来自源结构。": "2D chemical topology schematic; hydrogens and stereochemistry omitted; bond orders from source.",
+    "轮廓为真实 Cα 二维投影；化学图保留输入键级与电荷，省略氢及立体构型。水桥显示两段水距离。": "Contour is true Cα 2D projection; bond orders and charges preserved; water bridges show both legs.",
     "点击距离标注、索引或虚线查看单条接触；~ 表示肽链截断；Ctrl＋滚轮缩放。": "Click any distance label, index, or dashed arc to inspect; ~ marks peptide cut; Ctrl+wheel to zoom.",
     "点击左上方“返回全部接触”或按 Alt＋← 返回总览；Ctrl＋滚轮缩放。": "Click 'All Contacts' or press Alt+Left to return; Ctrl+wheel to zoom.",
     "点击残基或相互作用线联动三维；Ctrl＋滚轮缩放。": "Click residues or interaction arcs to sync 3D; Ctrl+wheel to zoom.",
@@ -926,15 +926,33 @@
     "包括水中的氢。有坐标和键连接的氢仍可用于验证氢键角度。": "Includes water hydrogens. Bonded explicit H atoms are still used for H-bond angles.",
     "排除 · 不支持的元素": "Excluded · Unsupported Elements",
     "包括无机金属及其他未纳入直接相互作用判定的元素。": "Includes elements outside direct interaction rules.",
+    "未纳入常规相互作用或金属配位判定的其他元素。": "Other elements outside standard non-covalent or metal coordination rules.",
     "排除 · 水的重原子": "Excluded · Water Heavy Atoms",
     "水氧可作为水桥中介。此行只统计 A、B 选区内的水。": "Water oxygens can still mediate water bridges; counts waters inside A/B selections.",
+    "可作金属配位中心的金属离子": "Eligible Metal Coordination Centers",
+    "参与金属配位判定的常见生物或药化金属离子（如 Zn、Mg、Fe、Ca 等）。": "Biological and medicinal metal ions eligible for metal coordination (e.g., Zn, Mg, Fe, Ca).",
     "可作接触端点的重原子": "Eligible Contact Heavy Atoms",
     "通过上述筛选的端点原子数。具体作用类型还需满足相应判据。": "Endpoint heavy atoms passing all filters.",
+    "通过上述筛选的常规重原子端点。具体作用类型还需满足相应判据。": "Standard heavy-atom endpoints passing all filters; specific interaction types still require geometric criteria.",
     "参考 · 自动保留的零值坐标": "Ref · Auto-Retained Zero-Occ",
     "该数涵盖通过构象筛选的全部零占有率原子，可以包含氢，仅作参考。": "Reference count of all zero-occupancy atoms kept by Auto mode (may include H).",
     "目标 A、B 的原子筛选计数": "Atom Filtering Breakdown for Targets A & B",
     "未记录": "Not recorded",
     "五项排除按表中顺序计数，每个原子只归入一项。自动保留的零值坐标单独列示，其中可能包含氢。氢和水仍可用于氢键角度与水桥判定。": "Exclusions are counted sequentially (each atom counted once). Explicit H and waters remain available for H-bond angles and water bridges.",
+    "五项排除及配位金属与重原子按表中顺序互斥计数，每个原子只归入一项。自动保留的零值坐标单独列示，其中可能包含氢。氢和水仍可用于氢键角度与水桥判定。": "Exclusions, metal centers, and heavy endpoints are counted mutually exclusively in order (each atom counted once). Explicit H and waters remain available for H-bond angles and water bridges.",
+    "当前分析尚未完成，已放弃入库本次批量结果，请完成后重试。": "Current analysis is still running; discarded incoming batch results. Please retry after it finishes.",
+    "该构象至少一侧缺少可用重原子或金属离子。": "At least one side lacks usable heavy atoms or metal ions in this state.",
+    "目标受体缺少对应的金属离子或辅因子位点。": "Target receptor is missing the corresponding metal ion or cofactor site.",
+    "目标受体存在多个同标识的非蛋白位点，无法建立唯一对应。": "Target receptor has multiple matching non-protein sites; cannot establish a unique correspondence.",
+    "非蛋白位点的残基标签不同。": "Non-protein site residue label differs.",
+    "对应金属或辅因子的所选重原子名称或元素不同。": "Selected heavy-atom names or elements differ for the corresponding metal or cofactor.",
+    "对应金属或辅因子的元素、形式电荷、键级或供受体化学状态不同。": "Element, formal charge, bond order, or donor/acceptor state differs for the corresponding metal or cofactor.",
+    "参考受体没有对应的金属离子或辅因子位点。": "Reference receptor has no corresponding metal ion or cofactor site.",
+    "导出的 SVG 缺少 <svg> 根节点。": "Exported SVG is missing the <svg> root element.",
+    "几何证据说明": "Geometry Evidence Details",
+    "氢键供体与受体": "H-Bond Donor & Acceptor",
+    "卤键供体与受体": "Halogen Bond Donor & Acceptor",
+    "正负电荷中心": "Opposite Charge Centers",
     "未记录逐侧原子统计": "Per-side atom statistics not recorded",
     "接触端点没有对应的残基结构。": "Contact endpoint lacks a corresponding residue fragment.",
     "残基排布位置无效。": "Invalid residue layout position.",
@@ -1161,6 +1179,7 @@
     "接触包含不支持的相互作用类型，不能按空白显示。": "Contact contains unsupported interaction type.",
     "请选择参考体系和至少另一个已分析体系。": "Select a reference workspace and at least one other workspace.",
     "参考接触包含不在可对应受体蛋白范围内的残基。": "Reference contact includes residues outside mappable receptor chains.",
+    "参考接触包含不在可对应受体范围内的残基或位点。": "Reference contact includes residues or sites outside mappable receptor scope.",
     "参考体系无效：": "Invalid reference system: ",
     "选择体系或修改对应后自动更新；需要时可重新生成当前对比。": "Updates automatically when systems or mappings change.",
     "各筛选独立：共同接触也可能伴随其它差异。差异按至少两个可比较体系判断。": "Filters are independent; Shared contacts may coexist with differences in other types.",
@@ -1964,7 +1983,7 @@
       "Metal \\1 to coordinating atom \\2 distance \\3 Å."
     ],
     [
-      "^C–(.+?)···(.+?)\\s*卤键，∠C–X···Y\\s*使用碳原子\\s*(.+?)。$",
+      "^C–(.+?)···(.+?)\\s*卤键，∠C–X···Y\\s*使用碳原子\\s*([^。]+?)。$",
       "C–\\1···\\2 halogen bond; ∠C–X···Y measured via carbon \\3."
     ],
     [
@@ -2344,7 +2363,7 @@
       "Cation–ring centroid · cation \\1"
     ],
     [
-      "^D–H···A\\s*角使用结构中的氢\\s*(.+?)。$",
+      "^D–H···A\\s*角使用结构中的氢\\s*([^。]+?)。$",
       "D–H···A angle measured using explicit H \\1."
     ],
     [
@@ -2484,8 +2503,32 @@
       "Selection Filter · \\1 residues"
     ],
     [
+      "^(.+?)（候选）$",
+      "\\1 (Candidate)"
+    ],
+    [
       "^批量分析已入库\\s*(\\d+)\\s*个体系。$",
       "Added \\1 workspace(s) from batch screening."
+    ],
+    [
+      "^批量分析已入库\\s*(\\d+)\\s*个体系，(\\d+)\\s*个失败：(.+)$",
+      "Added \\1 workspace(s) from batch screening; \\2 failed: \\3"
+    ],
+    [
+      "^批量分析入库失败[（(](\\d+)\\s*个[）)]：(.+)$",
+      "Batch screening import failed (\\1): \\2"
+    ],
+    [
+      "^等\\s*(\\d+)\\s*项$",
+      "(\\1 total)"
+    ],
+    [
+      "^目标\\s*([A-Za-z0-9_]+)\\s*在本次过滤后没有可分析的重原子或金属离子。$",
+      "Target \\1 has no analyzable heavy atoms or metal ions after filtering."
+    ],
+    [
+      "^生成的\\s*SVG\\s*XML\\s*格式无效：(.+)$",
+      "Generated SVG XML is invalid: \\1"
     ],
     [
       "^体系“(.+?)”的结构图无法生成：(.+)$",

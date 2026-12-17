@@ -8,9 +8,10 @@ _ROWS = (
     ("excluded_occupancy", "排除 · 占有率", "严格模式排除所有非正占有率。自动模式可在全零的对象或蛋白链中保留零值坐标。"),
     ("excluded_alt", "排除 · 替代构象", "通过占有率筛选后，排除本次未采用的替代构象。"),
     ("excluded_hydrogen", "排除 · 氢、氘、氚", "包括水中的氢。有坐标和键连接的氢仍可用于验证氢键角度。"),
-    ("excluded_element", "排除 · 不支持的元素", "包括无机金属及其他未纳入直接相互作用判定的元素。"),
+    ("excluded_element", "排除 · 不支持的元素", "未纳入常规相互作用或金属配位判定的其他元素。"),
     ("excluded_water", "排除 · 水的重原子", "水氧可作为水桥中介。此行只统计 A、B 选区内的水。"),
-    ("analyzable_heavy", "可作接触端点的重原子", "通过上述筛选的端点原子数。具体作用类型还需满足相应判据。"),
+    ("analyzable_metal", "可作金属配位中心的金属离子", "参与金属配位判定的常见生物或药化金属离子（如 Zn、Mg、Fe、Ca 等）。"),
+    ("analyzable_heavy", "可作接触端点的重原子", "通过上述筛选的常规重原子端点。具体作用类型还需满足相应判据。"),
     ("auto_recovered", "参考 · 自动保留的零值坐标", "该数涵盖通过构象筛选的全部零占有率原子，可以包含氢，仅作参考。"),
 )
 
@@ -45,7 +46,7 @@ class AtomFilterDialog(QtWidgets.QDialog):
                 item.setToolTip(tip)
                 if column:
                     item.setTextAlignment(QtCore.Qt.AlignCenter)
-                if key in {"selected", "analyzable_heavy"}:
+                if key in {"selected", "analyzable_metal", "analyzable_heavy"}:
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
@@ -80,5 +81,5 @@ class AtomFilterDialog(QtWidgets.QDialog):
             self.table.horizontalHeaderItem(column).setToolTip(result.get("selection_" + side.lower(), ""))
             for row, (key, _, _) in enumerate(_ROWS):
                 self.table.item(row, column).setText(str(data[side].get(key, "—")))
-        self.note.setText("五项排除按表中顺序计数，每个原子只归入一项。自动保留的零值坐标单独列示，"
+        self.note.setText("五项排除及配位金属与重原子按表中顺序互斥计数，每个原子只归入一项。自动保留的零值坐标单独列示，"
                           "其中可能包含氢。氢和水仍可用于氢键角度与水桥判定。")

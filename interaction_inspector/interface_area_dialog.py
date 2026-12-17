@@ -21,6 +21,10 @@ def private_surface_selections():
     return {lease for lease, _count in _SURFACE_LEASES.values()}
 
 
+def private_surface_objects():
+    return set(_SURFACE_LEASES.keys())
+
+
 def _release_surfaces(names):
     with _pause_undo():
         for name in list(names):

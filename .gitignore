@@ -9,6 +9,9 @@ htmlcov/
 .venv/
 venv/
 
+# Release build artifacts
+dist/
+
 # Local structures, PyMOL sessions and image/render artifacts
 *.[pP][dD][bB]
 *.[pP][sS][eE]

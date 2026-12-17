@@ -438,7 +438,7 @@ class EnsembleReportCanvas(QtWidgets.QWidget):
                 color_hex = palette['colors'].get(entry['type'], palette['muted'])
                 dashed = entry['status'] == 'candidate'
                 pen_width = 2.4
-            width = metrics.horizontalAdvance(label) + 40
+            width = metrics.horizontalAdvance(tr(label)) + 40
             if x + width > rect.right() and x > rect.left():
                 x, y = rect.left(), y + 20
             pen = QtGui.QPen(QtGui.QColor(color_hex), pen_width)
@@ -1303,8 +1303,8 @@ class EnsembleReportCanvas(QtWidgets.QWidget):
                     device.setSize(QtCore.QSize(width, height))
                     device.setViewBox(QtCore.QRect(0, 0, width, height))
                     device.setResolution(96)
-                    device.setTitle(tr(self.model.get('title', '接触变化')))
-                    device.setDescription('All selected states retained. Rendered ranges are pixel summaries; NA is distinct from zero.')
+                    device.setTitle('')
+                    device.setDescription('')
                 else:
                     device = QtGui.QPdfWriter(buffer)
                     device.setResolution(int(dpi))
@@ -1321,7 +1321,16 @@ class EnsembleReportCanvas(QtWidgets.QWidget):
                 painter.end(); painter = None
                 if suffix == '.pdf':
                     del device
-            data = buffer.data()
+            if suffix == '.svg':
+                from .svg_xml import apply_svg_metadata
+                svg_bytes = apply_svg_metadata(
+                    buffer.data(),
+                    title=tr(self.model.get('title', '接触变化')),
+                    description='All selected states retained. Rendered ranges are pixel summaries; NA is distinct from zero.',
+                )
+                data = QtCore.QByteArray(svg_bytes)
+            else:
+                data = buffer.data()
             if data.isEmpty():
                 raise ValueError('图表导出为空。')
         finally:

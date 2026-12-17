@@ -1,7 +1,9 @@
 """Tests for settings persistence/presets, citations, distance CSV, HTML report, PML export, and comparison workbench."""
 import csv
+import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -125,8 +127,12 @@ class PolishFeaturesTests(unittest.TestCase):
         page = report_page(mock_res, "测试体系", svg, [{"index": 0, "number": "01", "label": (50.0, 50.0)}])
         html = render_report([page])
         self.assertIn("default-src 'none'", html)
-        self.assertIn("halogen_bond:'卤键'", html)
-        self.assertIn("metal_coordination:'金属配位'", html)
+        match = re.search(r'<script id="report-i18n" type="application/json">(.*?)</script>', html)
+        self.assertIsNotNone(match)
+        i18n_payload = json.loads(match.group(1))
+        self.assertEqual(i18n_payload["names"]["halogen_bond"], "卤键")
+        self.assertEqual(i18n_payload["names"]["metal_coordination"], "金属配位")
+        self.assertEqual(set(i18n_payload["names"]), set(KINDS))
         self.assertIn("themeBtn", html)
         self.assertIn("dlSvg", html)
         self.assertIn("1.12", html)

@@ -19,6 +19,11 @@ def private_stage_selections():
     return {lease for lease, _count in _STAGE_LEASES.values()}
 
 
+def private_stage_objects():
+    """Return plugin-owned 3D stage copy object names currently tracked by leases."""
+    return set(_STAGE_LEASES.keys())
+
+
 def _release_copy_objects(names):
     with _pause_undo():
         for name in list(names):
@@ -89,8 +94,24 @@ class PocketSurfaceController:
         interactions = result.get("interactions") or ()
         if not interactions:
             raise ValueError("当前分析没有接触记录，无法界定结合口袋。")
+        from .ligand_layout import prepare_chemical_structure
         structure = result.get("chemical_structure") or {}
-        raw_atoms = structure.get("atoms") or list((result.get("atoms") or {}).values())
+        if structure.get("atoms"):
+            prepared = prepare_chemical_structure(structure, result.get("parameters"))
+            raw_atoms = prepared.get("atoms") or []
+        else:
+            fallback_atoms = list((result.get("atoms") or {}).values())
+            if fallback_atoms:
+                present_ids = {a["id"] for a in fallback_atoms}
+                ids_a_fb = [aid for aid in (structure.get("ids_a") or ()) if aid in present_ids]
+                ids_b_fb = [aid for aid in (structure.get("ids_b") or ()) if aid in present_ids]
+                prepared = prepare_chemical_structure(
+                    dict(structure, atoms=fallback_atoms, ids_a=ids_a_fb, ids_b=ids_b_fb),
+                    result.get("parameters"),
+                )
+                raw_atoms = prepared.get("atoms") or []
+            else:
+                raw_atoms = []
         if not raw_atoms:
             raise ValueError("缺少结构原子信息，无法生成口袋表面。")
 
@@ -135,7 +156,7 @@ class PocketSurfaceController:
         model, idx_map = Indexed(), {}
         for raw in included:
             a = Atom()
-            for key in ("name", "elem", "resn", "resi", "chain", "segi"):
+            for key in ("name", "elem", "resn", "resi", "chain", "segi", "alt"):
                 setattr(a, "symbol" if key == "elem" else key, str(raw.get(key) or ""))
             a.coord = list(raw["coord"])
             a.q = float(raw.get("occupancy") if raw.get("occupancy") is not None else 1.0)
@@ -269,70 +290,107 @@ class EnsembleHotspotController:
                 objs_a = set(cmd.get_object_list("({})".format(selection_a)))
                 objs_b = set(cmd.get_object_list("({})".format(selection_b))) if selection_b and str(selection_b).strip() else set()
 
-                cmd.create(name, "({})".format(selection_a), int(state), 1)
-                count = cmd.count_atoms('model "{}"'.format(name))
-                if count <= 0:
-                    if name in cmd.get_names("objects"):
-                        cmd.delete(name)
+                obj_copies = {}
+                receptor_copies = []
+                for idx, orig_obj in enumerate(sorted(objs_a)):
+                    copy_name = name if idx == 0 else "{}_{}".format(name, idx)
+                    while copy_name in cmd.get_names("objects"):
+                        self._token = uuid4().hex[:10]
+                        copy_name = "_ia_hotspot_{}_{}".format(self._token, idx)
+                    orig_states = cmd.count_states('model "{}"'.format(_quote(orig_obj)))
+                    eff_state = 1 if orig_states == 1 else int(state)
+                    src_sel = '({}) and model "{}"'.format(selection_a, _quote(orig_obj))
+                    cmd.create(copy_name, src_sel, eff_state, 1)
+                    count = cmd.count_atoms('model "{}"'.format(copy_name))
+                    if count <= 0:
+                        if copy_name in cmd.get_names("objects"):
+                            cmd.delete(copy_name)
+                        continue
+                    self._objects.append(copy_name)
+                    receptor_copies.append(copy_name)
+                    obj_copies[orig_obj] = copy_name
+                    lease = cmd.get_unused_name("_ia_hotspot_copy", alwaysnumber=1)
+                    cmd.select(lease, 'model "{}"'.format(copy_name), enable=0)
+                    _STAGE_LEASES[copy_name] = (lease, count)
+
+                if not receptor_copies:
                     raise ValueError("构象 {} 中未能读取到受体 A 原子。".format(state))
-                self._objects.append(name)
-                lease = cmd.get_unused_name("_ia_hotspot_copy", alwaysnumber=1)
-                cmd.select(lease, 'model "{}"'.format(name), enable=0)
-                _STAGE_LEASES[name] = (lease, count)
+                primary_name = receptor_copies[0]
 
                 # If ligand B shares an object with receptor A, spawn a clean detached ligand
-                # sticks copy so disabling the original complex never hides ligand B.
+                # sticks copy per shared object so disabling the original complex never hides ligand B
+                # without duplicating separate ligand objects or mismatching single-state objects.
                 shared_objs = objs_a & objs_b
                 if shared_objs and selection_b and str(selection_b).strip():
-                    lig_name = "_ia_hotspot_lig_" + self._token
-                    cmd.create(lig_name, "({})".format(selection_b), int(state), 1)
-                    lig_count = cmd.count_atoms('model "{}"'.format(lig_name))
-                    if lig_count > 0:
-                        self._objects.append(lig_name)
-                        lig_lease = cmd.get_unused_name("_ia_hotspot_lig", alwaysnumber=1)
-                        cmd.select(lig_lease, 'model "{}"'.format(lig_name), enable=0)
-                        _STAGE_LEASES[lig_name] = (lig_lease, lig_count)
-                        cmd.hide("everything", lig_name)
-                        cmd.show("sticks", lig_name)
-                        cmd.color("palegreen", lig_name)
-                        cmd.util.cnc(lig_name)
-                    elif lig_name in cmd.get_names("objects"):
-                        cmd.delete(lig_name)
+                    for lidx, shared_obj in enumerate(sorted(shared_objs)):
+                        lig_name = ("_ia_hotspot_lig_" + self._token if lidx == 0
+                                    else "_ia_hotspot_lig_{}_{}".format(self._token, lidx))
+                        while lig_name in cmd.get_names("objects"):
+                            self._token = uuid4().hex[:10]
+                            lig_name = "_ia_hotspot_lig_{}_{}".format(self._token, lidx)
+                        lig_states = cmd.count_states('model "{}"'.format(_quote(shared_obj)))
+                        lig_eff_state = 1 if lig_states == 1 else int(state)
+                        lig_sel = '({}) and model "{}"'.format(selection_b, _quote(shared_obj))
+                        cmd.create(lig_name, lig_sel, lig_eff_state, 1)
+                        lig_count = cmd.count_atoms('model "{}"'.format(lig_name))
+                        if lig_count > 0:
+                            self._objects.append(lig_name)
+                            lig_lease = cmd.get_unused_name("_ia_hotspot_lig", alwaysnumber=1)
+                            cmd.select(lig_lease, 'model "{}"'.format(lig_name), enable=0)
+                            _STAGE_LEASES[lig_name] = (lig_lease, lig_count)
+                            cmd.hide("everything", lig_name)
+                            cmd.show("sticks", lig_name)
+                            cmd.color("palegreen", lig_name)
+                            cmd.util.cnc(lig_name)
+                        elif lig_name in cmd.get_names("objects"):
+                            cmd.delete(lig_name)
 
                 # Temporarily disable original receptor object(s) to completely eliminate Z-fighting.
                 for orig in sorted(objs_a & enabled_before):
                     cmd.disable(orig)
                     self._hidden_originals.append(orig)
 
-                cmd.alter('model "{}"'.format(name), "b = 0.0")
+                for copy_name in receptor_copies:
+                    cmd.alter('model "{}"'.format(copy_name), "b = 0.0")
                 hot_clauses = []
                 ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
-                for (_obj, segi, chain, resi, resn), freq in ranked:
-                    parts = ['model "{}"'.format(name)]
-                    if segi and segi != "-":
-                        parts.append('segi "{}"'.format(_quote(segi)))
-                    if chain and chain != "-":
-                        parts.append('chain "{}"'.format(_quote(chain)))
-                    parts.append('resi "{}"'.format(_quote(resi)))
+                for (orig_obj, segi, chain, resi, resn), freq in ranked:
+                    target_copy = obj_copies.get(orig_obj)
+                    if target_copy is None:
+                        if len(receptor_copies) == 1:
+                            target_copy = primary_name
+                        else:
+                            continue
+                    segi_val = "" if (not segi or segi == "-") else segi
+                    chain_val = "" if (not chain or chain == "-") else chain
+                    parts = [
+                        'model "{}"'.format(target_copy),
+                        'segi "{}"'.format(_quote(segi_val)),
+                        'chain "{}"'.format(_quote(chain_val)),
+                        'resi "{}"'.format(_quote(resi)),
+                    ]
+                    if resn:
+                        parts.append('resn "{}"'.format(_quote(resn)))
                     sel = " and ".join(parts)
                     pct = round(max(0.0, min(1.0, freq)) * 100.0, 2)
                     cmd.alter(sel, "b = {:.2f}".format(pct))
                     if pct > 0.0:
                         hot_clauses.append((sel, resn, resi, pct))
 
-                cmd.hide("everything", name)
-                cmd.show("cartoon", name)
-                # Uncontacted backbone (b == 0): quiet light-gray translucent backdrop
-                cmd.color("gray75", name)
-                cmd.set("cartoon_transparency", 0.48, name)
+                for copy_name in receptor_copies:
+                    cmd.hide("everything", copy_name)
+                    cmd.show("cartoon", copy_name)
+                    # Uncontacted backbone (b == 0): quiet light-gray translucent backdrop
+                    cmd.color("gray75", copy_name)
+                    cmd.set("cartoon_transparency", 0.48, copy_name)
+                    cmd.set("label_color", "white", copy_name)
+                    cmd.set("label_outline_color", "black", copy_name)
+                    cmd.set("label_size", 13, copy_name)
                 if hot_clauses:
-                    hot_sel = 'model "{}" and b > 0'.format(name)
+                    hot_sel = " or ".join('(model "{}" and b > 0)'.format(c) for c in receptor_copies)
                     cmd.set("cartoon_transparency", 0.0, hot_sel)
                     cmd.show("sticks", hot_sel)
                     cmd.spectrum("b", "paleyellow_yellow_orange_red", hot_sel, minimum=0.0, maximum=100.0)
-                    cmd.set("label_color", "white", name)
-                    cmd.set("label_outline_color", "black", name)
-                    cmd.set("label_size", 13, name)
                     for sel, resn, resi, pct in hot_clauses[:6]:
                         if pct >= 25.0:
                             ca_sel = "({}) and name CA".format(sel)
@@ -341,7 +399,7 @@ class EnsembleHotspotController:
                             cmd.label(ca_sel, '"{}{} {:.0f}%"'.format(resn, resi, pct))
                     if zoom:
                         cmd.zoom(hot_sel, buffer=6.0, animate=0.3)
-            return name, len(scores)
+            return primary_name, len(scores)
         except Exception:
             self.clear()
             raise

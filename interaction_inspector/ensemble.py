@@ -14,7 +14,7 @@ from pathlib import Path
 from statistics import median
 from types import MappingProxyType
 from .science_io import atomic_text
-from .engine import AnalysisCancelled, _prepare, _selected_endpoints
+from .engine import AnalysisCancelled, _METALS, _prepare, _selected_endpoints
 
 
 def residue_key(atom):
@@ -37,10 +37,12 @@ def topology_signature(structure, parameters=None):
     active,_ = _prepare(structure['atoms'],structure.get('bonds',[]),a,b,[],
         (parameters or {}).get('occupancy_policy','auto'),
         {tuple(scope) for scope in structure.get('nonzero_scopes',[])})
-    active_a=_selected_endpoints(a,active,{})
-    active_b=_selected_endpoints(b,active,{})
+    metals_a = {aid for aid in a.intersection(active) if active[aid]['elem'] in _METALS}
+    metals_b = {aid for aid in b.intersection(active) if active[aid]['elem'] in _METALS}
+    active_a = _selected_endpoints(a, active, {}) | metals_a
+    active_b = _selected_endpoints(b, active, {}) | metals_b
     if not active_a or not active_b:
-        raise ValueError('该构象至少一侧缺少可用重原子。')
+        raise ValueError('该构象至少一侧缺少可用重原子或金属离子。')
     payload = dict(atoms=[[a.get(k, '') for k in keys] for a in sorted(atoms.values(), key=lambda a: a['id'])
                           if a['id'] in context],
                    ids_a=sorted(structure['ids_a']), ids_b=sorted(structure['ids_b']),

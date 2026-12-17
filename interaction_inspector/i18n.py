@@ -13,7 +13,15 @@ from pathlib import Path
 import re
 import weakref
 
-from .qt_compat import QtCore, QtGui, QtWidgets
+try:
+    from .qt_compat import QtCore, QtGui, QtWidgets
+except ImportError:
+    QtCore = QtGui = QtWidgets = None
+
+_QObjectBase = QtCore.QObject if QtCore is not None else object
+_ITEM_TEXT_ROLE_OFFSET = 41
+_ITEM_TIP_ROLE_OFFSET = 43
+_LAYOUT_RETRANSLATE_DELAY_MS = 65
 
 
 DEFAULT_LANGUAGE = "zh_CN"
@@ -148,7 +156,7 @@ def get_language():
         return env_lang
     if _current_lang is None:
         lang = DEFAULT_LANGUAGE
-        if _persistence_enabled():
+        if QtCore is not None and _persistence_enabled():
             try:
                 saved = QtCore.QSettings("PyMOL", "Interaction Inspector").value("language")
                 if saved and str(saved) in {c for c, _ in available_languages()}:
@@ -177,7 +185,7 @@ def set_language(code, *, persist=True):
     changed = (target != get_language())
     _current_lang = target
     _translate_cached.cache_clear()
-    if persist and _persistence_enabled():
+    if persist and QtCore is not None and _persistence_enabled():
         try:
             QtCore.QSettings("PyMOL", "Interaction Inspector").setValue("language", target)
         except Exception:
@@ -262,9 +270,9 @@ def _translate_segment(segment, catalog, _depth=0):
                     out = _translate_segment(out, catalog, _depth + 1)
                 return lead + out + trail
 
-        # Split multi-sentence warning blocks on '。；' or '。 ' FIRST without breaking internal '；'
-        if re.search(r"。(?:；|\s+)", core):
-            sents = [s.strip() for s in re.split(r"(?<=。)(?:；\s*|\s+)", core) if s.strip()]
+        # Split multi-sentence Chinese blocks on '。' (with or without following '；'/space)
+        if re.search(r"。(?:；|\s*[^\s])", core):
+            sents = [s.strip() for s in re.split(r"(?<=。)(?:；\s*|\s*)", core) if s.strip()]
             if len(sents) > 1:
                 joined = " ".join(_translate_segment(s, catalog, _depth + 1) for s in sents)
                 if not _ZH_RE.search(joined):
@@ -411,11 +419,11 @@ def _retranslate_menu(menu, visited_menus):
         _retranslate_action(act, visited_menus)
 
 
-def _retranslate_item_text(item, col, getter, setter):
-    if item is None:
+def _retranslate_item_text(item, col, getter, setter, *, role_offset=_ITEM_TEXT_ROLE_OFFSET):
+    if item is None or QtCore is None:
         return
-    role_src = int(QtCore.Qt.UserRole) + 41
-    role_last = int(QtCore.Qt.UserRole) + 42
+    role_src = int(QtCore.Qt.UserRole) + role_offset
+    role_last = int(QtCore.Qt.UserRole) + role_offset + 1
     try:
         current = getter()
     except Exception:
@@ -424,7 +432,7 @@ def _retranslate_item_text(item, col, getter, setter):
         return
     saved_src = item.data(role_src) if col is None else item.data(col, role_src)
     last_val = item.data(role_last) if col is None else item.data(col, role_last)
-    if saved_src is None or (current != last_val and _ZH_RE.search(current)):
+    if saved_src is None or (current != last_val and current != saved_src):
         saved_src = current
         if col is None:
             item.setData(role_src, saved_src)
@@ -442,9 +450,13 @@ def _retranslate_item_text(item, col, getter, setter):
             pass
 
 
+def _retranslate_item_tip(item, col, getter, setter):
+    _retranslate_item_text(item, col, getter, setter, role_offset=_ITEM_TIP_ROLE_OFFSET)
+
+
 def retranslate_widget_tree(root, *, _visited_menus=None):
     """Idempotently translate a Qt widget subtree (and attached menus) into active language."""
-    if root is None:
+    if root is None or QtCore is None or QtWidgets is None:
         return
     visited_menus = set() if _visited_menus is None else _visited_menus
     widgets = [root] + list(root.findChildren(QtWidgets.QWidget))
@@ -517,27 +529,33 @@ def retranslate_widget_tree(root, *, _visited_menus=None):
                     item = w.item(idx)
                     if item is not None:
                         _retranslate_item_text(item, None, item.text, item.setText)
-                        if item.toolTip() and _ZH_RE.search(item.toolTip()):
-                            item.setToolTip(tr(item.toolTip()))
+                        _retranslate_item_tip(item, None, item.toolTip, item.setToolTip)
             finally:
                 w.blockSignals(prev)
         elif isinstance(w, QtWidgets.QTableWidget):
             prev = w.blockSignals(True)
+            was_sorting = w.isSortingEnabled()
+            if was_sorting:
+                w.setSortingEnabled(False)
             try:
                 for c in range(w.columnCount()):
                     hdr = w.horizontalHeaderItem(c)
                     if hdr is not None:
                         _retranslate_item_text(hdr, None, hdr.text, hdr.setText)
-                        if hdr.toolTip() and _ZH_RE.search(hdr.toolTip()):
-                            hdr.setToolTip(tr(hdr.toolTip()))
+                        _retranslate_item_tip(hdr, None, hdr.toolTip, hdr.setToolTip)
                 for r in range(w.rowCount()):
+                    vhdr = w.verticalHeaderItem(r)
+                    if vhdr is not None:
+                        _retranslate_item_text(vhdr, None, vhdr.text, vhdr.setText)
+                        _retranslate_item_tip(vhdr, None, vhdr.toolTip, vhdr.setToolTip)
                     for c in range(w.columnCount()):
                         cell = w.item(r, c)
                         if cell is not None:
                             _retranslate_item_text(cell, None, cell.text, cell.setText)
-                            if cell.toolTip() and _ZH_RE.search(cell.toolTip()):
-                                cell.setToolTip(tr(cell.toolTip()))
+                            _retranslate_item_tip(cell, None, cell.toolTip, cell.setToolTip)
             finally:
+                if was_sorting:
+                    w.setSortingEnabled(True)
                 w.blockSignals(prev)
         elif isinstance(w, QtWidgets.QTableView):
             model = w.model()
@@ -555,14 +573,17 @@ def retranslate_widget_tree(root, *, _visited_menus=None):
                 pass
         elif isinstance(w, QtWidgets.QTreeWidget):
             prev = w.blockSignals(True)
+            was_sorting = w.isSortingEnabled()
+            if was_sorting:
+                w.setSortingEnabled(False)
             try:
                 hdr = w.headerItem()
                 if hdr is not None:
                     for c in range(w.columnCount()):
                         _retranslate_item_text(hdr, c, lambda col=c, h=hdr: h.text(col),
                                                lambda txt, col=c, h=hdr: h.setText(col, txt))
-                        if hdr.toolTip(c) and _ZH_RE.search(hdr.toolTip(c)):
-                            hdr.setToolTip(c, tr(hdr.toolTip(c)))
+                        _retranslate_item_tip(hdr, c, lambda col=c, h=hdr: h.toolTip(col),
+                                              lambda txt, col=c, h=hdr: h.setToolTip(col, txt))
                 stack = [w.topLevelItem(i) for i in range(w.topLevelItemCount())]
                 while stack:
                     node = stack.pop()
@@ -571,11 +592,13 @@ def retranslate_widget_tree(root, *, _visited_menus=None):
                     for c in range(w.columnCount()):
                         _retranslate_item_text(node, c, lambda col=c, n=node: n.text(col),
                                                lambda txt, col=c, n=node: n.setText(col, txt))
-                        if node.toolTip(c) and _ZH_RE.search(node.toolTip(c)):
-                            node.setToolTip(c, tr(node.toolTip(c)))
+                        _retranslate_item_tip(node, c, lambda col=c, n=node: n.toolTip(col),
+                                              lambda txt, col=c, n=node: n.setToolTip(col, txt))
                     for k in range(node.childCount()):
                         stack.append(node.child(k))
             finally:
+                if was_sorting:
+                    w.setSortingEnabled(True)
                 w.blockSignals(prev)
         elif isinstance(w, QtWidgets.QMenu):
             _retranslate_menu(w, visited_menus)
@@ -591,7 +614,7 @@ def retranslate_widget_tree(root, *, _visited_menus=None):
                 pass
 
 
-class _LiveI18nBinder(QtCore.QObject):
+class _LiveI18nBinder(_QObjectBase):
     """Bind a top-level widget/dialog to live language changes without leaks."""
 
     def __init__(self, widget, on_change=None):
@@ -627,7 +650,7 @@ _pending_retranslate = set()
 
 
 def _is_plugin_widget(obj):
-    if not isinstance(obj, QtWidgets.QWidget):
+    if QtWidgets is None or not isinstance(obj, QtWidgets.QWidget):
         return False
     cur = obj
     depth = 0
@@ -646,7 +669,7 @@ def _is_plugin_widget(obj):
 
 
 def _schedule_retranslate(widget):
-    if widget is None or is_default_language():
+    if widget is None or QtCore is None or is_default_language():
         return
     wid = id(widget)
     if wid in _pending_retranslate:
@@ -666,16 +689,16 @@ def _schedule_retranslate(widget):
                 pass
 
     try:
-        QtCore.QTimer.singleShot(0, _run)
+        QtCore.QTimer.singleShot(_LAYOUT_RETRANSLATE_DELAY_MS, _run)
     except Exception:
         _pending_retranslate.discard(wid)
 
 
-class _AppI18nEventFilter(QtCore.QObject):
+class _AppI18nEventFilter(_QObjectBase):
     """Automatically localize plugin menus, popups, tooltips, and dynamic updates in non-default locales."""
 
     def eventFilter(self, obj, event):
-        if is_default_language():
+        if is_default_language() or QtCore is None or QtWidgets is None:
             return False
         etype = event.type()
         if etype == QtCore.QEvent.Show:
@@ -699,7 +722,13 @@ class _AppI18nEventFilter(QtCore.QObject):
                         if idx.isValid():
                             itip = idx.data(QtCore.Qt.ToolTipRole)
                             if isinstance(itip, str) and _ZH_RE.search(itip):
-                                parent.model().setData(idx, tr(itip), QtCore.Qt.ToolTipRole)
+                                model = parent.model()
+                                role_src = int(QtCore.Qt.UserRole) + _ITEM_TIP_ROLE_OFFSET
+                                role_last = int(QtCore.Qt.UserRole) + _ITEM_TIP_ROLE_OFFSET + 1
+                                rendered = tr(itip)
+                                model.setData(idx, itip, role_src)
+                                model.setData(idx, rendered, role_last)
+                                model.setData(idx, rendered, QtCore.Qt.ToolTipRole)
                 except Exception:
                     pass
         elif etype == QtCore.QEvent.LayoutRequest:
@@ -712,6 +741,8 @@ class _AppI18nEventFilter(QtCore.QObject):
 
 def _ensure_app_filter():
     global _app_filter
+    if QtCore is None:
+        return
     app = QtCore.QCoreApplication.instance()
     if app is None:
         return
@@ -722,7 +753,7 @@ def _ensure_app_filter():
 
 def install_live_i18n(widget, on_change=None):
     """Attach live language auto-retranslation to ``widget``."""
-    if widget is None:
+    if widget is None or QtCore is None or QtWidgets is None:
         return
     _ensure_app_filter()
     existing = getattr(widget, "_ii_i18n_binder_ref", None)
