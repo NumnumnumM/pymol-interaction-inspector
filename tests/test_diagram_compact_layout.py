@@ -21,16 +21,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("II_DISABLE_SETTINGS_PERSISTENCE", "1")
 try:
     from interaction_inspector.qt_compat import QtCore, QtGui, QtWidgets
-except ImportError:
-    QtCore = QtGui = QtWidgets = None
-
-if QtWidgets is not None:
     from interaction_inspector.diagram_export import (
         DiagramExportDialog, DiagramRenderer, ExportOptions, capture_diagram,
     )
     from interaction_inspector.ligand_diagram import LigandDiagram
     from interaction_inspector.peptide_drawing import _smooth_contact_geometry
     from interaction_inspector.theme import PluginTheme
+except ImportError:
+    QtCore = QtGui = QtWidgets = None
 
 _ZH_RE = re.compile(r"[\u4e00-\u9fff]")
 
