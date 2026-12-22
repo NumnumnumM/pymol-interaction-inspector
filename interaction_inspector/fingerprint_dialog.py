@@ -267,7 +267,6 @@ class FingerprintDialog(QtWidgets.QDialog):
         close.clicked.connect(self.close)
         bottom.addWidget(close)
         layout.addLayout(bottom)
-        self._setup_mapping_dialog()
         self.result_views.currentChanged.connect(self._view_changed)
         install_control_style(self)
         install_fluent(self)

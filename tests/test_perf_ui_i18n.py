@@ -271,6 +271,44 @@ class UiAndEventPerfTests(unittest.TestCase):
         self.assertFalse(_ZH_RE.search(insp.result_label.text()))
         self.assertFalse(_ZH_RE.search(insp.settings_dialog.windowTitle()))
 
+    def test_lazy_detail_and_mapping_dialog_no_leaks_and_force_guard(self):
+        from unittest.mock import patch
+        from interaction_inspector import ui as ui_mod
+
+        insp = Inspector()
+        self.addCleanup(self._clean, insp)
+        insp.setAttribute(QtCore.Qt.WA_DontShowOnScreen, True)
+        insp.show()
+        i18n.set_language("en_US", persist=False)
+        self.app.processEvents()
+        # Materialize lazy detail AFTER switching to English — must have 0 CJK leaks
+        insp.materialize_all()
+        self.app.processEvents()
+        for lbl in insp.detail.findChildren(QtWidgets.QLabel):
+            self.assertFalse(_ZH_RE.search(lbl.text()), lbl.text())
+        self.assertFalse(_ZH_RE.search(insp.detail.copy.text()))
+        self.assertFalse(_ZH_RE.search(insp.detail.copy.toolTip()))
+
+        # FingerprintDialog must not leak an orphan hidden QDialog before mapping_dialog is opened
+        fp = FingerprintDialog(records=[], theme=PluginTheme("#2b2e34"))
+        self.addCleanup(self._clean, fp)
+        self.assertEqual(len(fp.findChildren(QtWidgets.QDialog)), 0)
+        dlg = fp.mapping_dialog
+        self.assertEqual(len(fp.findChildren(QtWidgets.QDialog)), 1)
+        fp.materialize_all()
+        self.assertEqual(len(fp.findChildren(QtWidgets.QDialog)), 1)
+        self.assertIs(fp.mapping_dialog, dlg)
+
+        # _check_structure forwards fast=True when polling and fast=False when force=True
+        insp.result = {"source_validation": {"status": "valid"}}
+        insp._source_guard = object()
+        insp._source_stale = False
+        calls = []
+        with patch.object(ui_mod, "check_signature", side_effect=lambda g, fast=False: calls.append(fast) or (True, "")):
+            insp._check_structure(force=False)
+            insp._check_structure(force=True)
+        self.assertEqual(calls, [True, False])
+
 
 if __name__ == "__main__":
     unittest.main()

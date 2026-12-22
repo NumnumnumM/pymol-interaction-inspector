@@ -959,7 +959,7 @@ class EnsembleDialog(QtWidgets.QDialog):
             if last > available:
                 self.message.setText('终止构象超出已载入的最大 state（{}）；静态对象不能当作多帧重复统计。'.format(available))
                 return
-            self._search_backend = 'auto'
+            self._search_backend = 'grid' if available >= 2048 else 'auto'
         except Exception as error:
             self.message.setText('无法读取构象范围：'+str(error))
             return
