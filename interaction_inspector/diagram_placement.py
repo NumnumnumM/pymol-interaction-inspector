@@ -7,16 +7,32 @@ followed by comparison of complete routed plans, including the original plan.
 
 import math
 
-from .diagram_routes import (pair_metrics, route_metrics, _self_crossings,
+from .diagram_routes import (pair_metrics, route_metrics, _self_crossings, _path_aabb,
                              visual_route_cost, path_bends, simplify_contact_routes)
-from .diagram_routes import CROSSING_COST, _layout_checkpoint
+from .diagram_routes import CROSSING_COST, _EPS, _layout_checkpoint
 
 
 def port_objective(paths):
     """Real chemical attachment ports, scored by intersections then length."""
     _layout_checkpoint()
-    crossings = sum(pair_metrics(a, b)[0]
-                    for i, a in enumerate(paths) for b in paths[i+1:])
+    n = len(paths)
+    aabbs = [_path_aabb(p) for p in paths]
+    eps = _EPS
+    crossings = 0
+    for i in range(n):
+        aabb_i = aabbs[i]
+        if aabb_i is None:
+            continue
+        a = paths[i]
+        ax0, ay0, ax1, ay1 = aabb_i
+        for j in range(i+1, n):
+            aabb_j = aabbs[j]
+            if aabb_j is None:
+                continue
+            bx0, by0, bx1, by1 = aabb_j
+            if ax1+eps < bx0 or bx1+eps < ax0 or ay1+eps < by0 or by1+eps < ay0:
+                continue
+            crossings += pair_metrics(a, paths[j])[0]
     return crossings, sum(math.dist(a, b) for a, b in paths)
 
 
@@ -228,8 +244,20 @@ def refine_contact_labels(contacts, obstacles, label_reserves, width, height, se
     labels = [c["label_bounds"] for c in contacts]
     fixed = [[box for box in boxes if box not in labels] for boxes in obstacles]
     def pair_cost(path, others):
-        metrics = [pair_metrics(path, other["points"]) for other in others]
-        return sum(m[0] for m in metrics), round(sum(m[2] for m in metrics), 6)
+        aabb = _path_aabb(path)
+        if aabb is None:
+            return 0, 0.0
+        ax0, ay0, ax1, ay1 = aabb
+        eps = _EPS
+        cross_sum, shared_sum = 0, 0.0
+        for other in others:
+            oa = _path_aabb(other["points"])
+            if oa is None or ax1+eps < oa[0] or oa[2]+eps < ax0 or ay1+eps < oa[1] or oa[3]+eps < ay0:
+                continue
+            m = pair_metrics(path, other["points"])
+            cross_sum += m[0]
+            shared_sum += m[2]
+        return cross_sum, round(shared_sum, 6)
     crossing_budget = route_metrics(contacts)["crossings"]+1
     improved = _straighten_number_anchors(contacts, fixed, label_reserves, width, height,
                                           segment_box, crossing_budget=crossing_budget)

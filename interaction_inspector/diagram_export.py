@@ -316,10 +316,12 @@ class DiagramRenderer:
         size = self.pixel_size
         if maximum:
             size = size.scaled(QtCore.QSize(*maximum), QT.KeepAspectRatio)
-        image = QtGui.QImage(size, QtGui.QImage.Format_ARGB32_Premultiplied)
+        transparent = self.options.background == 'transparent'
+        fmt = QtGui.QImage.Format_ARGB32_Premultiplied if transparent else QtGui.QImage.Format_RGB32
+        image = QtGui.QImage(size, fmt)
         if image.isNull():
             raise ValueError('无法创建出图画布，请减小尺寸。')
-        image.fill(QT.transparent if self.options.background == 'transparent' else QtGui.QColor(self.owner.theme.values['base']))
+        image.fill(QT.transparent if transparent else QtGui.QColor(self.owner.theme.values['base']))
         image.setDotsPerMeterX(round(self.options.dpi/0.0254)); image.setDotsPerMeterY(round(self.options.dpi/0.0254))
         image.setText('Contact source indices', ','.join(map(str, self.snapshot.indices)))
         image.setText('Source', tr(self.snapshot.source)); image.setText('Diagram scope', tr(self.snapshot.caption))
@@ -393,6 +395,22 @@ class DiagramRenderer:
 
 
 class _Preview(QtWidgets.QWidget):
+    _checker_brush = None
+
+    @classmethod
+    def _checker(cls):
+        if cls._checker_brush is None:
+            tile = 14
+            pixmap = QtGui.QPixmap(tile * 2, tile * 2)
+            pixmap.fill(QtGui.QColor('#dedede'))
+            tile_painter = QtGui.QPainter(pixmap)
+            light = QtGui.QColor('#f4f4f4')
+            tile_painter.fillRect(tile, 0, tile, tile, light)
+            tile_painter.fillRect(0, tile, tile, tile, light)
+            tile_painter.end()
+            cls._checker_brush = QtGui.QBrush(pixmap)
+        return cls._checker_brush
+
     def __init__(self):
         super().__init__(); self.image=None; self.setMinimumSize(300,240)
         self.zoom=1.; self.pan=QtCore.QPointF(); self._last=None
@@ -421,12 +439,7 @@ class _Preview(QtWidgets.QWidget):
 
     def paintEvent(self, event):
         painter=QtGui.QPainter(self)
-        painter.fillRect(self.rect(), QtGui.QColor('#dedede'))
-        tile=14
-        for y in range(0,self.height(),tile):
-            for x in range(0,self.width(),tile):
-                if (x//tile+y//tile)%2:
-                    painter.fillRect(x,y,tile,tile,QtGui.QColor('#f4f4f4'))
+        painter.fillRect(self.rect(), self._checker())
         if self.image is not None:
             size=self.image.size().scaled(self.size()-QtCore.QSize(20,20),QT.KeepAspectRatio)
             width,height=size.width()*self.zoom,size.height()*self.zoom

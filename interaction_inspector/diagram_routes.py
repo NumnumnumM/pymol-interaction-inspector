@@ -199,14 +199,53 @@ def pair_metrics(first, second):
     return len(hits), overlaps, shared
 
 
+def _path_aabb(path):
+    """Return (minx, miny, maxx, maxy) for a non-empty polyline, or None if < 2 points."""
+    n = len(path)
+    if n < 2:
+        return None
+    if n == 2:
+        ax, ay = path[0]
+        bx, by = path[1]
+        return (ax if ax < bx else bx, ay if ay < by else by,
+                bx if bx > ax else ax, by if by > ay else ay)
+    minx = maxx = path[0][0]
+    miny = maxy = path[0][1]
+    for k in range(1, n):
+        px, py = path[k]
+        if px < minx:
+            minx = px
+        elif px > maxx:
+            maxx = px
+        if py < miny:
+            miny = py
+        elif py > maxy:
+            maxy = py
+    return minx, miny, maxx, maxy
+
+
 def route_metrics(contacts):
     """Count actual intersections/overlaps for a plan or a list of paths."""
     paths = [c["points"] if isinstance(c, dict) else c for c in contacts]
+    aabbs = [_path_aabb(p) for p in paths]
+    eps = _EPS
     crossings, overlaps, length = 0, 0, 0.
-    for i, first in enumerate(paths):
+    n = len(paths)
+    for i in range(n):
         _layout_checkpoint()
-        for second in paths[i+1:]:
-            c, o, shared = pair_metrics(first, second)
+        aabb_i = aabbs[i]
+        if aabb_i is None:
+            continue
+        first = paths[i]
+        ax0, ay0, ax1, ay1 = aabb_i
+        for j in range(i+1, n):
+            aabb_j = aabbs[j]
+            if aabb_j is None:
+                continue
+            bx0, by0, bx1, by1 = aabb_j
+            if ax1+eps < bx0 or bx1+eps < ax0 or ay1+eps < by0 or by1+eps < ay0:
+                continue
+            c, o, shared = pair_metrics(first, paths[j])
             crossings, overlaps, length = crossings+c, overlaps+o, length+shared
     return dict(crossings=crossings, shared_segments=overlaps,
                 shared_length=round(length, 6))
