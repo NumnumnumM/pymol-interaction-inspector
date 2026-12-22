@@ -66,24 +66,36 @@ def contact_metrics(row):
     - ``nearest`` / ``median_occ``: deterministic representative occurrences for 3D jump.
     """
     occurrences = row.get('occurrences') or ()
-    distances = [float(item['distance']) for item in occurrences]
-    count = len(distances)
+    count = len(occurrences)
     if count:
-        mean = sum(distances) / count
+        target_median = row.get('median')
+        distances = None if target_median is not None else []
+        total_d = 0.0
+        nearest = None
+        nearest_key = None
+        for item in occurrences:
+            d = float(item['distance'])
+            total_d += d
+            if distances is not None:
+                distances.append(d)
+            k = (d, int(item['state']), int(item['index']))
+            if nearest_key is None or k < nearest_key:
+                nearest_key = k
+                nearest = item
+        mean = total_d / count
         if count >= 2:
-            variance = sum((value - mean) ** 2 for value in distances) / (count - 1)
+            variance = sum((float(item['distance']) - mean) ** 2 for item in occurrences) / (count - 1)
             std = sqrt(max(0.0, variance))
         else:
             std = 0.0
-        nearest = min(occurrences, key=lambda item: (float(item['distance']), int(item['state']), int(item['index'])))
-        target_median = row.get('median')
         if target_median is None:
-            ordered = sorted(distances)
+            distances.sort()
             mid = count // 2
-            target_median = ordered[mid] if count % 2 else (ordered[mid - 1] + ordered[mid]) / 2.0
+            target_median = distances[mid] if count % 2 else (distances[mid - 1] + distances[mid]) / 2.0
+        target_med_f = float(target_median)
         median_occ = min(
             occurrences,
-            key=lambda item: (abs(float(item['distance']) - float(target_median)), int(item['state']), int(item['index'])),
+            key=lambda item: (abs(float(item['distance']) - target_med_f), int(item['state']), int(item['index'])),
         )
     else:
         mean = std = nearest = median_occ = None

@@ -56,8 +56,29 @@ def topology_signature(structure, parameters=None):
 _COMPACT_TOKEN = object()
 
 
+_STAMP_CACHE = {}
+
+
 def _analysis_stamp(record):
-    data = (record.get('state'), record.get('parameters', {}), record.get('rules_version'))
+    state = record.get('state')
+    params = record.get('parameters', {})
+    rules = record.get('rules_version')
+    if (type(state) is int and type(params) is dict
+            and all(type(k) is str and type(v) in (str, int, float, bool, type(None)) for k, v in params.items())
+            and (rules is None or type(rules) is str)):
+        cache_key = (rules, tuple(sorted((k, type(v), v) for k, v in params.items())))
+        cached = _STAMP_CACHE.get(cache_key)
+        if cached is None:
+            params_json = json.dumps(params, sort_keys=True, ensure_ascii=False,
+                                     allow_nan=False, separators=(',', ':'))
+            rules_json = json.dumps(rules, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+            cached = (params_json, rules_json)
+            if len(_STAMP_CACHE) > 128:
+                _STAMP_CACHE.clear()
+            _STAMP_CACHE[cache_key] = cached
+        payload = '[{},{},{}]'.format(state, cached[0], cached[1]).encode('utf-8')
+        return hashlib.sha256(payload).digest()
+    data = (state, params, rules)
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False,
                                     allow_nan=False, separators=(',', ':')).encode('utf-8')).digest()
 
@@ -81,7 +102,18 @@ class _CompactRecord(dict):
         return copied
 
 
-def compact_record(prepared, computed, name=None, *, topology_cache=None):
+def _clone_plain_computed(value):
+    kind = type(value)
+    if kind in (str, int, float, bool, type(None)):
+        return value
+    if kind is list:
+        return [_clone_plain_computed(item) for item in value]
+    if kind is dict:
+        return {k: _clone_plain_computed(v) for k, v in value.items()}
+    return deepcopy(value)
+
+
+def compact_record(prepared, computed, name=None, *, topology_cache=None, copy_computed=True):
     """Capture a plain-data computed frame without its full molecular snapshot.
 
     This function makes no PyMOL calls and is safe in the calculation worker.
@@ -89,8 +121,12 @@ def compact_record(prepared, computed, name=None, *, topology_cache=None):
     A bad capture is retained as an invalid frame at aggregation time rather
     than becoming an apparent frame with zero contacts.
     """
-    record = _CompactRecord({key: deepcopy(value) for key, value in computed.items()
-                             if key != 'chemical_structure'})
+    if copy_computed:
+        record = _CompactRecord({key: _clone_plain_computed(value) for key, value in computed.items()
+                                 if key != 'chemical_structure'})
+    else:
+        record = _CompactRecord({key: value for key, value in computed.items()
+                                 if key != 'chemical_structure'})
     record.update(status='complete', state=int(prepared['state']),
                   label=str(name if name is not None else 'state '+str(prepared['state'])),
                   selection_a=prepared.get('selection_a', ''),
@@ -192,8 +228,9 @@ def aggregate_ensemble(records, *, progress=None, cancelled=None):
         if state < 1 or state in seen:
             raise ValueError('构象编号须为互不重复的正整数。')
         seen.add(state)
+        err = record.get('error', '')
         frame = dict(state=state, status=record.get('status', 'error'),
-                     error=deepcopy(record.get('error', '')))
+                     error=err if type(err) is str else deepcopy(err))
         if frame['status'] == 'complete':
             try:
                 signature, residues = _frame_input(record)
@@ -205,7 +242,11 @@ def aggregate_ensemble(records, *, progress=None, cancelled=None):
                     raise ValueError('分析规则版本不同；该构象不计入分母。')
                 values = _frame_values(record, residues)
                 if reference is None:
-                    reference, params, rules = signature, deepcopy(record.get('parameters', {})), record.get('rules_version')
+                    raw_params = record.get('parameters', {})
+                    params = (dict(raw_params) if type(raw_params) is dict
+                              and all(type(v) in (str, int, float, bool, type(None)) for v in raw_params.values())
+                              else deepcopy(raw_params))
+                    reference, rules = signature, record.get('rules_version')
                 denominator += 1
                 for key, value in values.items():
                     features[key].append((position, state, value['distance'], value['index']))

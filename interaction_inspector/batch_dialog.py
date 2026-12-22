@@ -1,5 +1,5 @@
 """Batch multi-ligand / multi-pose analysis wizard feeding directly into FingerprintDialog."""
-from copy import deepcopy
+from contextlib import ExitStack
 
 from pymol import cmd
 
@@ -8,8 +8,16 @@ from .controls import ActionButton, TargetComboBox, install_control_style
 from .fluent import install_fluent
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .science_job import ScienceJob
+from .structure_guard import _identity, _pause_undo, capture_signature
 from .targets import target_options
 from .theme import PANEL_STYLE, PluginTheme, host_background
+from .trajectory_engine import ReceptorPlanCache
+from .trajectory_reader import _static_selection
+
+
+def _compute_batch_item(prepared, cache, progress=None, cancel=None):
+    with cache.activate():
+        return bridge.compute_analysis(prepared, progress=progress, cancel=cancel)
 
 
 class _BatchCheckDelegate(QtWidgets.QStyledItemDelegate):
@@ -108,6 +116,8 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         self._current_prepared = None
         self._current_label = ""
         self._candidates = []
+        self._receptor_plan_cache = ReceptorPlanCache()
+        self._receptor_snapshot = None
 
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(18, 14, 18, 14)
@@ -345,10 +355,137 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         self._current_index = 0
         self._completed = []
         self._cancel_requested = False
+        self._receptor_plan_cache.clear()
+        self._release_receptor_snapshot()
         self._set_busy(True)
         self.progress.setRange(0, len(self._queue))
         self.progress.setValue(0)
         QtCore.QTimer.singleShot(0, self._run_next)
+
+    def _release_receptor_snapshot(self):
+        snap = self._receptor_snapshot
+        self._receptor_snapshot = None
+        if snap is not None:
+            lease = snap.get("lease")
+            if lease is not None:
+                try:
+                    lease.close()
+                except Exception:
+                    pass
+
+    def _capture_receptor_snapshot(self, rec_expr, prepared):
+        if prepared["selection_resolution"]["active"] or self.water_selection:
+            return None
+        objects = set(cmd.get_object_list("(all)"))
+        if not _static_selection(rec_expr, objects):
+            return None
+        if self.water_selection and not _static_selection(self.water_selection, objects):
+            return None
+        ids_a = prepared["ids_a"]
+        rec_objs = sorted({atom["object"] for atom in prepared["atoms"] if atom["id"] in ids_a})
+        if len(rec_objs) != 1:
+            return None
+        rec_obj = rec_objs[0]
+        if cmd.count_states(bridge._model_selection(rec_obj)) != 1 or cmd.count_discrete(bridge._model_selection(rec_obj)):
+            return None
+        rec_atoms = [atom for atom in prepared["atoms"] if atom["object"] == rec_obj]
+        rec_atom_ids = {atom["id"] for atom in rec_atoms}
+        rec_bonds = [bond for bond in prepared["bonds"] if bond[0] in rec_atom_ids and bond[1] in rec_atom_ids]
+        rec_scopes = {tuple(s) for s in prepared["nonzero_scopes"] if s and s[0] == rec_obj}
+        with _pause_undo():
+            lease = capture_signature(
+                rec_expr, rec_expr, 1, None,
+                structure=(rec_atoms, rec_bonds, set(ids_a), set(), {rec_obj: 1}, rec_scopes),
+                allow_overlap=True,
+            )
+        return dict(
+            rec_expr=rec_expr, rec_obj=rec_obj, lease=lease, identity=lease._identity,
+            atoms=rec_atoms, bonds=rec_bonds, ids_a=set(ids_a),
+            object_states={rec_obj: 1}, nonzero_scopes=rec_scopes,
+            selection_a=prepared["selection_a"],
+            requested_selection_a=prepared["requested_selection_a"],
+        )
+
+    def _prepare_with_shared_receptor(self, rec_expr, entry):
+        snap = self._receptor_snapshot
+        lig_expr = entry["expression"]
+        state = int(entry["state"])
+        if snap is not None and snap["rec_expr"] == rec_expr:
+            try:
+                with _pause_undo():
+                    lease = snap["lease"]
+                    if (lease.closed or lease.scope not in cmd.get_names("selections")
+                            or _identity(lease.scope) != snap["identity"]
+                            or cmd.count_states(bridge._model_selection(snap["rec_obj"])) != 1):
+                        self._release_receptor_snapshot()
+                        snap = None
+                    else:
+                        objects = set(cmd.get_object_list("(all)"))
+                        lig_objs = set(cmd.get_object_list("({})".format(lig_expr)))
+                        if (not _static_selection(lig_expr, objects)
+                                or not lig_objs or snap["rec_obj"] in lig_objs
+                                or cmd.count_discrete(bridge._model_selection(snap["rec_obj"]))):
+                            snap = None
+                        else:
+                            # Read only ligand-side structure (skipping the whole receptor protein!)
+                            lig_atoms, lig_bonds, _, lig_ids_b, lig_obj_states, lig_scopes = bridge._read_structure(
+                                lig_expr, lig_expr, state, self.water_selection, allow_overlap=True)
+                            if self.water_selection and snap["rec_obj"] in lig_obj_states:
+                                snap = None
+                            elif snap is not None:
+                                # Exclude any receptor-object water overlap if water_selection pulled it in
+                                rec_atom_ids = {a["id"] for a in snap["atoms"]}
+                                filtered_lig = [a for a in lig_atoms if a["id"] not in rec_atom_ids]
+                                filtered_ids = {a["id"] for a in filtered_lig}
+                                filtered_bonds = [b for b in lig_bonds if b[0] in filtered_ids and b[1] in filtered_ids]
+                                all_atoms = snap["atoms"] + filtered_lig
+                                all_bonds = snap["bonds"] + filtered_bonds
+                                ids_a = set(snap["ids_a"])
+                                ids_b = set(lig_ids_b)
+                                if ids_a & ids_b:
+                                    raise ValueError("A 与 B 包含相同原子，请选择互不重叠的两个目标。")
+                                obj_states = dict(snap["object_states"])
+                                obj_states.update(lig_obj_states)
+                                scopes = set(snap["nonzero_scopes"]) | set(lig_scopes)
+                                resolution = {
+                                    "active": False, "mode": self.overlap_mode, "reason": "",
+                                    "excluded_residues": [], "excluded_atoms": [],
+                                    "selection_a": snap["selection_a"], "selection_b": lig_expr,
+                                    "requested_selection_a": snap["requested_selection_a"],
+                                    "requested_selection_b": lig_expr, "state": state,
+                                }
+                                prepared = dict(
+                                    atoms=all_atoms, bonds=all_bonds, ids_a=ids_a, ids_b=ids_b,
+                                    settings=dict(self.settings), nonzero_scopes=scopes,
+                                    selection_a=snap["selection_a"], selection_b=lig_expr,
+                                    requested_selection_a=snap["requested_selection_a"],
+                                    requested_selection_b=lig_expr,
+                                    selection_resolution=resolution, overlap_mode=self.overlap_mode,
+                                    water_selection=self.water_selection, state=state,
+                                    name_base="ia_result", object_states=obj_states,
+                                    radius=bridge.DEFAULT_LINE_RADIUS, label_mode="auto",
+                                    finalized=False,
+                                )
+                                prepared["source_guard"] = capture_signature(
+                                    snap["requested_selection_a"], lig_expr, state,
+                                    self.water_selection, structure=prepared, allow_overlap=False)
+                                return prepared
+            except ValueError:
+                raise
+            except Exception:
+                self._release_receptor_snapshot()
+
+        prepared = bridge.prepare_analysis(
+            rec_expr, lig_expr, settings=self.settings,
+            state=state, water_selection=self.water_selection,
+            overlap_mode=self.overlap_mode,
+        )
+        if self._receptor_snapshot is None:
+            try:
+                self._receptor_snapshot = self._capture_receptor_snapshot(rec_expr, prepared)
+            except Exception:
+                self._release_receptor_snapshot()
+        return prepared
 
     def _run_next(self):
         if self._cancel_requested or self._current_index >= len(self._queue):
@@ -359,11 +496,7 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         self.status_label.setText("正在分析 ({}/{})：{}…".format(
             self._current_index + 1, len(self._queue), self._current_label))
         try:
-            prepared = bridge.prepare_analysis(
-                rec_expr, entry["expression"], settings=self.settings,
-                state=entry["state"], water_selection=self.water_selection,
-                overlap_mode=self.overlap_mode,
-            )
+            prepared = self._prepare_with_shared_receptor(rec_expr, entry)
             self._current_prepared = prepared
         except Exception as error:
             self._current_index += 1
@@ -372,7 +505,11 @@ class BatchScreeningDialog(QtWidgets.QDialog):
             QtCore.QTimer.singleShot(0, self._run_next)
             return
 
-        job = self._job = ScienceJob(bridge.compute_analysis, {"prepared": prepared}, self)
+        job = self._job = ScienceJob(
+            _compute_batch_item,
+            {"prepared": prepared, "cache": self._receptor_plan_cache},
+            self,
+        )
         job.finished.connect(self._on_item_finished)
         job.failed.connect(self._on_item_failed)
         job.cancelled.connect(self._on_item_cancelled)
@@ -383,7 +520,7 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         prepared = self._current_prepared
         self._current_prepared = None
         if prepared is not None and not self._cancel_requested:
-            self._completed.append((prepared, deepcopy(computed), self._current_label))
+            self._completed.append((prepared, computed, self._current_label))
         elif prepared is not None:
             bridge.discard_analysis(prepared)
         self._current_index += 1
@@ -411,6 +548,7 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         job.deleteLater()
 
     def _finish_batch(self):
+        self._release_receptor_snapshot()
         self._set_busy(False)
         count = len(self._completed)
         if count:
@@ -435,6 +573,7 @@ class BatchScreeningDialog(QtWidgets.QDialog):
 
     def cancel_and_release(self):
         self.cancel()
+        self._release_receptor_snapshot()
         if self._current_prepared is not None:
             bridge.discard_analysis(self._current_prepared)
             self._current_prepared = None

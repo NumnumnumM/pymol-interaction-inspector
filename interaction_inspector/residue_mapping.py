@@ -37,87 +37,8 @@ def _resi_order(residue):
     return (0, int(match[1]), match[2]) if match else (1, 0, residue['key'][3])
 
 
-def receptor_chains(record):
-    """Extract eligible receptor sequences using the analysis conformer policy."""
-    structure, raw_atoms, selected = _atoms(record)
-    eligible,graph = _prepare(list(raw_atoms.values()),structure.get('bonds',()),selected,
-        set(structure.get('ids_b',())),[],(record.get('parameters') or {}).get('occupancy_policy','auto'),
-        [tuple(scope) for scope in structure.get('nonzero_scopes',())])
-    residue_context=defaultdict(list)
-    for aid,atom in eligible.items():residue_context[residue_identity(atom)].append(aid)
-    histidines=_histidine_roles(eligible,graph,residue_context)
-    groups = defaultdict(list)
-    for aid in selected.intersection(eligible):
-        atom = eligible[aid]
-        resn = atom['resn']
-        if atom.get('is_protein') or resn in _CODES or resn in _ALIASES:
-            groups[residue_identity(raw_atoms[aid])].append(atom)
-    contexts=defaultdict(list)
-    for aid,atom in eligible.items():
-        key=residue_identity(raw_atoms[aid])
-        if key in groups:contexts[key].append(atom)
-    bond_groups,boundary_groups=defaultdict(list),defaultdict(list)
-    raw_bonds,raw_boundaries=defaultdict(list),defaultdict(list)
-    for i,j,order in structure.get('bonds',()):
-        if i not in eligible or j not in eligible:
-            continue
-        try:order=float(order)
-        except (ValueError,TypeError):order=str(order)
-        if isinstance(order,float) and not math.isfinite(order):
-            raise ComparisonError('受体包含无效键级。')
-        ki,kj=residue_identity(raw_atoms[i]),residue_identity(raw_atoms[j])
-        if ki==kj and ki in groups:
-            entry=sorted((eligible[i]['name'],eligible[j]['name']))+[order]
-            raw_bonds[ki].append(entry)
-            if all(eligible[x]['elem'] not in {'H','D','T'} for x in (i,j)):
-                bond_groups[ki].append(entry)
-        elif ki!=kj:
-            for own,foreign,key in ((eligible[i],eligible[j],ki),(eligible[j],eligible[i],kj)):
-                if key in groups:
-                    entry=[own['name'],own['elem'],foreign['name'],foreign['elem'],foreign['formal_charge'],order]
-                    raw_boundaries[key].append(entry)
-                    if own['elem'] not in {'H','D','T'} and foreign['elem'] not in {'H','D','T'}:
-                        boundary_groups[key].append(entry)
-    chains = defaultdict(list)
-    for key, members in groups.items():
-        canonical = _ALIASES.get(key[4].upper(), key[4].upper())
-        ca = [a for a in members if a['name'] == 'CA' and a['elem'] == 'C']
-        ca.sort(key=lambda a: (-a['occupancy'], bool(a['alt']), str(a['id'])))
-        heavy = sorted([a['name'], a['elem']] for a in members if a['elem'] not in {'H','D','T'})
-        # Match the chemical roles actually used by the engine, including
-        # unselected residue context. H/HN renaming and optional C-H atoms
-        # do not change those roles. Explicit HIS tautomers, acid hydroxyls,
-        # formal charge and genuine heavy topology changes still do.
-        chemistry=[]
-        for atom in contexts[key]:
-            if atom['elem'] in {'H','D','T'}:continue
-            donor,acceptor,_hydrogens,ambiguous=_roles(atom['id'],eligible,graph,histidines)
-            lewis=(_is_lewis_base_donor(atom['id'],eligible,graph,histidines)
-                   if atom['elem'] in {'N','O','S','SE'} else None)
-            chemistry.append([atom['name'],atom['elem'],atom['formal_charge'],
-                              donor,acceptor,ambiguous,_hydrophobic(atom['id'],eligible,graph),lewis])
-        chemistry.sort(key=repr)
-        input_atoms=sorted(([a['name'],a['elem'],a['formal_charge'],bool(a.get('donor')),
-                            a.get('acceptor')] for a in contexts[key]),key=repr)
-        bonds=sorted(bond_groups[key],key=repr)
-        boundaries=sorted(boundary_groups[key],key=repr)
-        chains[key[:3]].append(dict(key=list(key), code=_CODES.get(canonical, 'X'),
-            canonical=canonical, ca=list(ca[0]['coord']) if ca else None,
-            ca_id=ca[0]['id'] if ca else None, heavy_atoms=heavy,chemical_signature=[chemistry,bonds,boundaries],
-            input_signature=[input_atoms,sorted(raw_bonds[key],key=repr),sorted(raw_boundaries[key],key=repr)],
-            selected_atom_ids=sorted((a['id'] for a in members), key=str)))
-    result = []
-    for key, residues in sorted(chains.items()):
-        residues.sort(key=_resi_order)
-        result.append(dict(key=list(key), label=chain_label(key), residues=residues,
-                           sequence=''.join(r['code'] for r in residues)))
-    if not result:
-        raise ComparisonError('受体 A 中没有可用于对应的蛋白残基。请选择蛋白作为受体 A。')
-    return result
-
-
-def receptor_nonprotein_sites(record):
-    """Extract eligible non-water metal ions and cofactors in receptor A."""
+def _extract_receptor_features(record):
+    """Extract both receptor protein chains and nonprotein sites in a single _prepare pass."""
     structure, raw_atoms, selected = _atoms(record)
     eligible, graph = _prepare(
         list(raw_atoms.values()), structure.get('bonds', ()), selected,
@@ -125,31 +46,48 @@ def receptor_nonprotein_sites(record):
         (record.get('parameters') or {}).get('occupancy_policy', 'auto'),
         [tuple(scope) for scope in structure.get('nonzero_scopes', ())],
     )
+    raw_reskeys = {
+        aid: (str(a.get('object', '')), str(a.get('segi', '')),
+              str(a.get('chain', '')), str(a.get('resi', '')), str(a.get('resn', '')))
+        for aid, a in raw_atoms.items()
+    }
+    elig_reskeys = {
+        aid: (a['object'], a['segi'], a['chain'], a['resi'], a['resn'])
+        for aid, a in eligible.items()
+    }
     residue_context = defaultdict(list)
-    for aid, atom in eligible.items():
-        residue_context[residue_identity(atom)].append(aid)
+    for aid in eligible:
+        residue_context[elig_reskeys[aid]].append(aid)
     histidines = _histidine_roles(eligible, graph, residue_context)
-    groups = defaultdict(list)
+
+    prot_groups = defaultdict(list)
+    site_groups = defaultdict(list)
     for aid in selected.intersection(eligible):
         atom = eligible[aid]
         resn = atom['resn']
+        rk = raw_reskeys[aid]
         if atom.get('is_protein') or resn in _CODES or resn in _ALIASES:
-            continue
-        if resn.upper() in _WATER:
-            continue
-        groups[residue_identity(raw_atoms[aid])].append(atom)
-    groups = {
-        key: members for key, members in groups.items()
+            prot_groups[rk].append(atom)
+        elif resn.upper() not in _WATER:
+            site_groups[rk].append(atom)
+
+    site_groups = {
+        key: members for key, members in site_groups.items()
         if any(a['elem'] in _NB_ELEMENTS or a['elem'] in _METALS for a in members)
     }
-    if not groups:
-        return []
-    contexts = defaultdict(list)
+
+    prot_contexts = defaultdict(list)
+    site_contexts = defaultdict(list)
     for aid, atom in eligible.items():
-        key = residue_identity(raw_atoms[aid])
-        if key in groups:
-            contexts[key].append(atom)
-    bond_groups, raw_bonds = defaultdict(list), defaultdict(list)
+        rk = raw_reskeys[aid]
+        if rk in prot_groups:
+            prot_contexts[rk].append(atom)
+        elif rk in site_groups:
+            site_contexts[rk].append(atom)
+
+    prot_bonds, prot_boundaries = defaultdict(list), defaultdict(list)
+    prot_raw_bonds, prot_raw_boundaries = defaultdict(list), defaultdict(list)
+    site_bonds, site_raw_bonds = defaultdict(list), defaultdict(list)
     for i, j, order in structure.get('bonds', ()):
         if i not in eligible or j not in eligible:
             continue
@@ -159,18 +97,84 @@ def receptor_nonprotein_sites(record):
             order = str(order)
         if isinstance(order, float) and not math.isfinite(order):
             raise ComparisonError('受体包含无效键级。')
-        ki, kj = residue_identity(raw_atoms[i]), residue_identity(raw_atoms[j])
-        if ki == kj and ki in groups:
-            entry = sorted((eligible[i]['name'], eligible[j]['name'])) + [order]
-            raw_bonds[ki].append(entry)
-            if all(eligible[x]['elem'] not in {'H', 'D', 'T'} for x in (i, j)):
-                bond_groups[ki].append(entry)
-    sites = []
-    for key in sorted(groups, key=lambda k: (k[:3], _resi_order({'key': k}), k[4])):
-        members = groups[key]
-        heavy = sorted([a['name'], a['elem']] for a in members if a['elem'] not in {'H', 'D', 'T'})
+        ki, kj = raw_reskeys[i], raw_reskeys[j]
+        ai, aj = eligible[i], eligible[j]
+        heavy_pair = ai['elem'] not in {'H', 'D', 'T'} and aj['elem'] not in {'H', 'D', 'T'}
+        if ki == kj:
+            if ki in prot_groups:
+                entry = [ai['name'], aj['name'], order] if ai['name'] <= aj['name'] else [aj['name'], ai['name'], order]
+                prot_raw_bonds[ki].append(entry)
+                if heavy_pair:
+                    prot_bonds[ki].append(entry)
+            elif ki in site_groups:
+                entry = [ai['name'], aj['name'], order] if ai['name'] <= aj['name'] else [aj['name'], ai['name'], order]
+                site_raw_bonds[ki].append(entry)
+                if heavy_pair:
+                    site_bonds[ki].append(entry)
+        elif prot_groups:
+            for own, foreign, key in ((ai, aj, ki), (aj, ai, kj)):
+                if key in prot_groups:
+                    entry = [own['name'], own['elem'], foreign['name'], foreign['elem'], foreign['formal_charge'], order]
+                    prot_raw_boundaries[key].append(entry)
+                    if heavy_pair:
+                        prot_boundaries[key].append(entry)
+
+    def _chem_sort_key(row):
+        return (row[0], row[1], row[2], row[3], row[4], row[5], row[6], -1 if row[7] is None else int(row[7]))
+
+    def _input_sort_key(row):
+        return (row[0], row[1], row[2], row[3], -1 if row[4] is None else (1 if row[4] else 0) if type(row[4]) is bool else repr(row[4]))
+
+    def _bond_sort_key(row):
+        return (row[0], row[1], str(row[2]))
+
+    def _bound_sort_key(row):
+        return (row[0], row[1], row[2], row[3], row[4], str(row[5]))
+
+    chains = defaultdict(list)
+    for key, members in prot_groups.items():
+        canonical = _ALIASES.get(key[4].upper(), key[4].upper())
+        ca = [a for a in members if a['name'] == 'CA' and a['elem'] == 'C']
+        if len(ca) > 1:
+            ca.sort(key=lambda a: (-a['occupancy'], bool(a['alt']), str(a['id'])))
+        heavy = sorted(([a['name'], a['elem']] for a in members if a['elem'] not in {'H', 'D', 'T'}))
         chemistry = []
-        for atom in contexts[key]:
+        for atom in prot_contexts[key]:
+            if atom['elem'] in {'H', 'D', 'T'}:
+                continue
+            donor, acceptor, _hydrogens, ambiguous = _roles(atom['id'], eligible, graph, histidines)
+            lewis = (_is_lewis_base_donor(atom['id'], eligible, graph, histidines)
+                     if atom['elem'] in {'N', 'O', 'S', 'SE'} else None)
+            chemistry.append([atom['name'], atom['elem'], atom['formal_charge'],
+                              donor, acceptor, ambiguous, _hydrophobic(atom['id'], eligible, graph), lewis])
+        chemistry.sort(key=_chem_sort_key)
+        input_atoms = sorted(
+            ([a['name'], a['elem'], a['formal_charge'], bool(a.get('donor')), a.get('acceptor')]
+             for a in prot_contexts[key]),
+            key=_input_sort_key,
+        )
+        chains[key[:3]].append(dict(
+            key=list(key), code=_CODES.get(canonical, 'X'),
+            canonical=canonical, ca=list(ca[0]['coord']) if ca else None,
+            ca_id=ca[0]['id'] if ca else None, heavy_atoms=heavy,
+            chemical_signature=[chemistry, sorted(prot_bonds[key], key=_bond_sort_key),
+                                sorted(prot_boundaries[key], key=_bound_sort_key)],
+            input_signature=[input_atoms, sorted(prot_raw_bonds[key], key=_bond_sort_key),
+                             sorted(prot_raw_boundaries[key], key=_bound_sort_key)],
+            selected_atom_ids=sorted((a['id'] for a in members), key=str),
+        ))
+    chain_result = []
+    for key, residues in sorted(chains.items()):
+        residues.sort(key=_resi_order)
+        chain_result.append(dict(key=list(key), label=chain_label(key), residues=residues,
+                                 sequence=''.join(r['code'] for r in residues)))
+
+    sites = []
+    for key in sorted(site_groups, key=lambda k: (k[:3], _resi_order({'key': k}), k[4])):
+        members = site_groups[key]
+        heavy = sorted(([a['name'], a['elem']] for a in members if a['elem'] not in {'H', 'D', 'T'}))
+        chemistry = []
+        for atom in site_contexts[key]:
             if atom['elem'] in {'H', 'D', 'T'}:
                 continue
             donor, acceptor, _hydrogens, ambiguous = _roles(atom['id'], eligible, graph, histidines)
@@ -180,21 +184,35 @@ def receptor_nonprotein_sites(record):
                 atom['name'], atom['elem'], atom['formal_charge'],
                 donor, acceptor, ambiguous, _hydrophobic(atom['id'], eligible, graph), lewis,
             ])
-        chemistry.sort(key=repr)
+        chemistry.sort(key=_chem_sort_key)
         input_atoms = sorted(
             ([a['name'], a['elem'], a['formal_charge'], bool(a.get('donor')), a.get('acceptor')]
-             for a in contexts[key]),
-            key=repr,
+             for a in site_contexts[key]),
+            key=_input_sort_key,
         )
-        bonds = sorted(bond_groups[key], key=repr)
+        bonds = sorted(site_bonds[key], key=_bond_sort_key)
         site_kind = ('metal' if heavy and all(elem in _METALS for _name, elem in heavy)
                      else 'cofactor')
         sites.append(dict(
             key=list(key), site_kind=site_kind, heavy_atoms=heavy,
             chemical_signature=[chemistry, bonds],
-            input_signature=[input_atoms, sorted(raw_bonds[key], key=repr)],
+            input_signature=[input_atoms, sorted(site_raw_bonds[key], key=_bond_sort_key)],
             selected_atom_ids=sorted((a['id'] for a in members), key=str),
         ))
+    return chain_result, sites
+
+
+def receptor_chains(record):
+    """Extract eligible receptor sequences using the analysis conformer policy."""
+    chains, _sites = _extract_receptor_features(record)
+    if not chains:
+        raise ComparisonError('受体 A 中没有可用于对应的蛋白残基。请选择蛋白作为受体 A。')
+    return chains
+
+
+def receptor_nonprotein_sites(record):
+    """Extract eligible non-water metal ions and cofactors in receptor A."""
+    _chains, sites = _extract_receptor_features(record)
     return sites
 
 
@@ -329,9 +347,21 @@ def rigid_fit(reference, target):
                 direction='target_to_reference', applied_to_source=False)
 
 
-def plan_mapping(reference, target, chain_map=None, min_identity=.35, min_coverage=.5):
+def plan_mapping(reference, target, chain_map=None, min_identity=.35, min_coverage=.5,
+                 *, _ref_features=None, _tgt_features=None):
     """Propose or explicitly review one-to-one receptor-chain correspondences."""
-    refs, targets = receptor_chains(reference), receptor_chains(target)
+    if _ref_features is not None:
+        refs, ref_sites = _ref_features
+    else:
+        refs, ref_sites = _extract_receptor_features(reference)
+    if not refs:
+        raise ComparisonError('受体 A 中没有可用于对应的蛋白残基。请选择蛋白作为受体 A。')
+    if _tgt_features is not None:
+        targets, tgt_sites = _tgt_features
+    else:
+        targets, tgt_sites = _extract_receptor_features(target)
+    if not targets:
+        raise ComparisonError('受体 A 中没有可用于对应的蛋白残基。请选择蛋白作为受体 A。')
     rb = {tuple(c['key']):c for c in refs}; tb = {tuple(c['key']):c for c in targets}
     aligns = {(r,t):align_sequences(rc['sequence'],tc['sequence']) for r,rc in rb.items() for t,tc in tb.items()}
     qualified = {p:a for p,a in aligns.items() if a['identity'] >= min_identity
@@ -418,8 +448,7 @@ def plan_mapping(reference, target, chain_map=None, min_identity=.35, min_covera
         if t not in mapped_targets:
             missing += [dict(reference_residue=None,target_residue=res['key'],status='unmapped_chain',reason='目标链未建立明确对应。') for res in tc['residues']]
 
-    ref_sites = receptor_nonprotein_sites(reference)
-    tgt_sites = receptor_nonprotein_sites(target)
+    # Reuse already-extracted nonprotein sites from the single _prepare pass.
     if ref_sites or tgt_sites:
         site_candidates = []
         target_claims = Counter()

@@ -7,6 +7,7 @@ discrete objects and normalized overlapping targets use the exact bridge.
 from copy import deepcopy
 import hashlib
 import json
+from operator import itemgetter
 import re
 import struct
 import threading
@@ -73,8 +74,14 @@ def _structure(prepared):
 
 def _metadata(prepared):
     fields = sorted({key for atom in prepared['atoms'] for key in atom if key != 'coord'})
-    atoms = sorted(prepared['atoms'], key=lambda atom: atom['id'])
-    payload = dict(fields=fields, atoms=[[a.get(k) for k in fields] for a in atoms],
+    atoms = sorted(prepared['atoms'], key=itemgetter('id'))
+    if len(fields) > 1 and all(type(atom) is dict and len(atom) == len(fields) + 1 and 'coord' in atom
+                               for atom in atoms):
+        getter = itemgetter(*fields)
+        atom_rows = [getter(atom) for atom in atoms]
+    else:
+        atom_rows = [[a.get(k) for k in fields] for a in atoms]
+    payload = dict(fields=fields, atoms=atom_rows,
         bonds=sorted((min(a, b), max(a, b), order) for a, b, order in prepared['bonds']),
         a=sorted(prepared['ids_a']), b=sorted(prepared['ids_b']),
         nonzero_scopes=sorted(prepared['nonzero_scopes']))
@@ -83,14 +90,16 @@ def _metadata(prepared):
     return hashlib.sha256(encoded).digest()
 
 
-def _signature(prepared, metadata, coordinates=None):
-    digest = hashlib.sha256(metadata)
+def _signature(prepared, metadata, coordinates=None, *, meta_hasher=None):
+    digest = meta_hasher.copy() if meta_hasher is not None else hashlib.sha256(metadata)
     if coordinates is None:
         atoms = prepared['atoms']
         coordinates = (atoms.coordinates if type(atoms) is SealedAtoms
                        else (atom['coord'] for atom in atoms))
     if type(coordinates) is Coordinates:
         digest.update(coordinates.packed)
+    elif isinstance(coordinates, (bytes, bytearray, memoryview)):
+        digest.update(coordinates)
     else:
         for point in coordinates:
             digest.update(struct.pack('<3d', *point))
@@ -149,6 +158,7 @@ class TrajectoryReader:
         self._sealed = bool(sealed)
         self._topology = None
         self._coordinate_layout = None
+        self._meta_hasher = None
 
     def _assert_thread(self):
         if threading.get_ident() != self._thread:
@@ -198,6 +208,7 @@ class TrajectoryReader:
         self.mode = 'fixed-topology' if self.fast else 'exact'
         if self.fast:
             self._metadata = _metadata(prepared)
+            self._meta_hasher = hashlib.sha256(self._metadata)
             if self._sealed:
                 # Unsupported metadata keeps the existing exact snapshot
                 # path. Only detached immutable fields cross the fast lane.
@@ -320,13 +331,124 @@ class TrajectoryReader:
         prepared['settings'] = dict(self.settings)
         prepared['state'] = state
         prepared['object_states'] = {obj: 1 if self._counts[obj] == 1 else state for obj in self._objects}
-        prepared['selection_resolution'] = deepcopy(template['selection_resolution'])
-        prepared['selection_resolution']['state'] = state
+        resolution = dict(template['selection_resolution'])
+        for key in ('excluded_residues', 'excluded_atoms'):
+            if key in resolution and isinstance(resolution[key], list):
+                resolution[key] = list(resolution[key])
+        resolution['state'] = state
+        prepared['selection_resolution'] = resolution
         prepared['finalized'] = False
-        digest = _signature(prepared, self._metadata)
+        digest = _signature(prepared, self._metadata, meta_hasher=self._meta_hasher)
         prepared['source_guard'] = _FrameGuard(self, state, digest)
         prepared['source_signature'], prepared['signature_kind'] = digest, FAST_SIGNATURE_KIND
         return prepared
+
+    def read_batch(self, states, *, chunk_size=64):
+        """Read states in bounded chunks (B<=64) with contiguous array backing when NumPy exists."""
+        self._assert_thread()
+        from .coordinate_block import _numpy, _made
+        ordered = [int(s) for s in states]
+        if any(s < 1 for s in ordered):
+            raise ValueError('state 必须是正整数。')
+        if not ordered:
+            return []
+        first = self.read(ordered[0])
+        results = [first]
+        if len(ordered) == 1:
+            return results
+        if not self.fast or not self._sealed or self._coordinate_layout is None:
+            for s in ordered[1:]:
+                results.append(self.read(s))
+            return results
+        np = _numpy()
+        single_contiguous = (np is not None and len(self._objects) == 1
+                             and type(self._coordinate_layout.targets[0]) is slice
+                             and self._coordinate_layout.targets[0] == slice(0, self._coordinate_layout.count))
+        if not single_contiguous:
+            for s in ordered[1:]:
+                results.append(self.read(s))
+            return results
+        obj = self._objects[0]
+        sel = self._coordinate_selections[obj]
+        count_sel = _count_selection(obj)
+        n_atoms = self._coordinate_layout.count
+        template = self._template
+        topology = self._topology
+        for start in range(1, len(ordered), chunk_size):
+            batch_states = ordered[start:start + chunk_size]
+            count = cmd.count_states(count_sel)
+            if count != self._counts[obj]:
+                raise bridge.SourceChangedError(_REASON)
+            buf = np.empty((len(batch_states), n_atoms, 3), dtype='<f8')
+            for idx, st in enumerate(batch_states):
+                effective = 1 if count == 1 else st
+                if effective > count:
+                    raise ValueError('对象 {} 没有状态 {}。'.format(obj, st))
+                native = cmd.get_coords(sel, state=effective)
+                if native is None or len(native) != n_atoms:
+                    raise bridge.SourceChangedError('该构象的原子坐标范围与固定拓扑不一致。')
+                arr = np.asarray(native)
+                if arr.shape != (n_atoms, 3):
+                    raise ValueError('构象坐标与固定拓扑不一致。')
+                if arr.dtype.kind == 'c':
+                    raise TypeError('原子坐标须为实数。')
+                buf[idx] = arr
+            if not np.isfinite(buf).all():
+                raise ValueError('原子坐标无效。')
+            for idx, st in enumerate(batch_states):
+                coords = _made(buf[idx].tobytes(order='C'))
+                prepared = dict(template)
+                prepared['atoms'] = SealedAtoms(topology, coords)
+                prepared['bonds'] = topology.bonds
+                prepared['ids_a'], prepared['ids_b'] = topology.ids_a, topology.ids_b
+                prepared['nonzero_scopes'] = topology.nonzero_scopes
+                prepared['settings'] = dict(self.settings)
+                prepared['state'] = st
+                prepared['object_states'] = {obj: 1 if count == 1 else st}
+                resolution = dict(template['selection_resolution'])
+                for key in ('excluded_residues', 'excluded_atoms'):
+                    if key in resolution and isinstance(resolution[key], list):
+                        resolution[key] = list(resolution[key])
+                resolution['state'] = st
+                prepared['selection_resolution'] = resolution
+                prepared['finalized'] = False
+                digest = _signature(prepared, self._metadata, coords, meta_hasher=self._meta_hasher)
+                prepared['source_guard'] = _FrameGuard(self, st, digest)
+                prepared['source_signature'], prepared['signature_kind'] = digest, FAST_SIGNATURE_KIND
+                results.append(prepared)
+        return results
+
+    def _raw_validation_buffer(self, state):
+        """Zero-pack coordinate buffer for single-object validation when NumPy is available."""
+        if not (self._sealed and self._coordinate_layout is not None and len(self._objects) == 1):
+            return None
+        from .coordinate_block import _numpy
+        np = _numpy()
+        if np is None:
+            return None
+        target = self._coordinate_layout.targets[0]
+        if type(target) is not slice or target.start != 0 or target.stop != self._coordinate_layout.count:
+            return None
+        obj = self._objects[0]
+        count = cmd.count_states(_count_selection(obj))
+        if count != self._counts[obj]:
+            raise bridge.SourceChangedError(_REASON)
+        effective = 1 if count == 1 else state
+        if effective > count:
+            raise ValueError('对象 {} 没有状态 {}。'.format(obj, state))
+        native = cmd.get_coords(self._coordinate_selections[obj], state=effective)
+        indices = self._by_object[obj]
+        if native is None or len(native) != len(indices):
+            raise bridge.SourceChangedError('该构象的原子坐标范围与固定拓扑不一致。')
+        source = np.asarray(native)
+        if source.shape != (len(indices), 3):
+            raise ValueError('构象坐标与固定拓扑不一致。')
+        if source.dtype.kind == 'c':
+            raise TypeError('原子坐标须为实数。')
+        values = np.asarray(source, dtype='<f8', order='C')
+        if not np.isfinite(values).all():
+            raise ValueError('原子坐标无效。')
+        return memoryview(values.data)
 
     def _fresh(self, state):
         template = self._template
@@ -370,10 +492,16 @@ class TrajectoryReader:
             with _pause_undo():
                 if self._batch_valid:
                     template = self._template
-                    coords = self._coordinates(int(state))
                     current = dict(template,
                         object_states={obj: 1 if self._counts[obj] == 1 else int(state) for obj in self._objects})
-                    current_digest = _signature(current, self._metadata, coordinates=coords)
+                    raw_view = self._raw_validation_buffer(int(state))
+                    if raw_view is not None:
+                        current_digest = _signature(current, self._metadata, coordinates=raw_view,
+                                                    meta_hasher=self._meta_hasher)
+                    else:
+                        coords = self._coordinates(int(state))
+                        current_digest = _signature(current, self._metadata, coordinates=coords,
+                                                    meta_hasher=self._meta_hasher)
                 else:
                     if not self._identity_valid():
                         return False, _REASON

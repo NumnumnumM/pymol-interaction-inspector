@@ -1,4 +1,5 @@
 """Standalone, offline HTML reports with native SVG and source-index evidence."""
+import hashlib
 from html import escape
 import json
 from math import isfinite
@@ -10,6 +11,13 @@ from .projects import ProjectError, atomic_text
 SVG = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG)
 ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+_URL_RE = re.compile(r"url\s*\((.*?)\)", re.I | re.S)
+_SAFE_URL_RE = re.compile(r"#[A-Za-z_][A-Za-z0-9_.:-]*")
+_VERIFIED_SVG_DIGESTS = set()
+
+
+def _svg_digest(text):
+    return hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest()
 
 
 def safe_svg(text, contacts=()):
@@ -30,22 +38,28 @@ def safe_svg(text, contacts=()):
             key = name.rsplit("}", 1)[-1].lower()
             if key.startswith("on") or key in {"href", "src"} and not value.startswith("#"):
                 raise ProjectError("结构图包含外部链接或事件。")
-            resources = re.findall(r"url\s*\((.*?)\)", value, flags=re.I | re.S)
-            if any(not re.fullmatch(r"#[A-Za-z_][A-Za-z0-9_.:-]*", resource.strip().strip("\"'"))
-                   for resource in resources):
-                raise ProjectError("结构图包含外部资源。")
-    for contact in contacts:
-        point = contact.get("label", ())
-        if len(point) != 2 or not all(isfinite(float(v)) for v in point):
-            continue
-        radius = max(16., min(32., float(contact.get("radius", 14))+4.))
+            if "url" in value.lower():
+                resources = _URL_RE.findall(value)
+                if any(not _SAFE_URL_RE.fullmatch(resource.strip().strip("\"'"))
+                       for resource in resources):
+                    raise ProjectError("结构图包含外部资源。")
+    if contacts:
         from .i18n import tr
-        ET.SubElement(root, "{"+SVG+"}circle", {
-            "cx": str(point[0]), "cy": str(point[1]), "r": str(radius),
-            "class": "contact-hit", "data-index": str(int(contact["index"])),
-            "fill": "transparent", "stroke": "none", "tabindex": "0", "role": "button",
-            "aria-label": tr("接触 " + str(contact.get("number", int(contact["index"])+1)))})
-    return ET.tostring(root, encoding="unicode")
+        for contact in contacts:
+            point = contact.get("label", ())
+            if len(point) != 2 or not all(isfinite(float(v)) for v in point):
+                continue
+            radius = max(16., min(32., float(contact.get("radius", 14))+4.))
+            ET.SubElement(root, "{"+SVG+"}circle", {
+                "cx": str(point[0]), "cy": str(point[1]), "r": str(radius),
+                "class": "contact-hit", "data-index": str(int(contact["index"])),
+                "fill": "transparent", "stroke": "none", "tabindex": "0", "role": "button",
+                "aria-label": tr("接触 " + str(contact.get("number", int(contact["index"])+1)))})
+    output = ET.tostring(root, encoding="unicode")
+    if len(_VERIFIED_SVG_DIGESTS) > 512:
+        _VERIFIED_SVG_DIGESTS.clear()
+    _VERIFIED_SVG_DIGESTS.add(_svg_digest(output))
+    return output
 
 
 def _residue(value):
@@ -238,7 +252,9 @@ def render_report(pages, title="Interaction Inspector · 相互作用分析报�
     if not pages:
         raise ProjectError(tr("没有可以导出的分析体系。"))
     for page in pages:
-        safe_svg(page.get("svg", ""))
+        svg = page.get("svg", "")
+        if not isinstance(svg, str) or _svg_digest(svg) not in _VERIFIED_SVG_DIGESTS:
+            safe_svg(svg)
     html_lang = get_language().replace("_", "-")
     i18n_data = _report_i18n()
     tokens = {

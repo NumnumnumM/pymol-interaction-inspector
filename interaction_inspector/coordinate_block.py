@@ -92,6 +92,9 @@ class Coordinates(Sequence):
     def __deepcopy__(self, memo):
         return self
 
+    def unpack_tuples(self):
+        return tuple(_ROW.iter_unpack(self.packed))
+
 
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class CoordinateLayout:
@@ -132,6 +135,17 @@ class CoordinateLayout:
             raise ValueError('构象坐标对象范围无效。')
         np = _numpy()
         if np is not None:
+            if (len(native) == 1 and type(self.targets[0]) is slice
+                    and self.targets[0].start == 0 and self.targets[0].stop == self.count):
+                source = np.asarray(native[0])
+                if source.shape != (self.count, 3):
+                    raise ValueError('构象坐标与固定拓扑不一致。')
+                if source.dtype.kind == 'c':
+                    raise TypeError('原子坐标须为实数。')
+                values = np.asarray(source, dtype='<f8', order='C')
+                if not np.isfinite(values).all():
+                    raise ValueError('原子坐标无效。')
+                return _made(values.tobytes(order='C'))
             values = np.empty((self.count, 3), dtype='<f8')
             for block, group, target in zip(native, self.groups, self.targets):
                 source = np.asarray(block)

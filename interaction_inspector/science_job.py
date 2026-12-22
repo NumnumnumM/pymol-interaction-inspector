@@ -28,7 +28,7 @@ class ScienceJob(QtCore.QObject):
         self._function, self._arguments = function, arguments
         self._events, self._cancel = SimpleQueue(), Event()
         self._timer = QtCore.QTimer(self)
-        self._timer.setInterval(40)
+        self._timer.setInterval(2)
         self._timer.timeout.connect(self._poll)
         self._started = False
         self.destroyed.connect(self._cancel.set)

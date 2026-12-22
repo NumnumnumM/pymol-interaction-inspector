@@ -13,7 +13,7 @@ import tempfile
 
 from .comparison import ComparisonError, contact_fingerprint, DISTANCE_DEFINITIONS
 from .cross_comparison import comparison_blocker, comparison_label
-from .residue_mapping import plan_mapping, receptor_chains, receptor_nonprotein_sites
+from .residue_mapping import _extract_receptor_features, plan_mapping
 
 KINDS = ('hbond', 'hydrophobic', 'salt_bridge', 'pi_stacking', 'cation_pi',
          'water_bridge', 'halogen_bond', 'metal_coordination')
@@ -40,6 +40,45 @@ def feature_set(cell):
     return frozenset((f['type'], f['status']) for f in cell['features'])
 
 
+def _receptor_identity(record):
+    """Content key for receptor-side chemistry/membership (ignoring ligand-only atoms/state)."""
+    structure = record.get('chemical_structure') or {}
+    atoms = structure.get('atoms')
+    if not isinstance(atoms, list):
+        return None
+    ids_a = structure.get('ids_a') or ()
+    ids_b = set(structure.get('ids_b') or ())
+    if not ids_a:
+        return None
+    rec_atoms = []
+    rec_ids = set()
+    for atom in atoms:
+        aid = atom.get('id')
+        if aid not in ids_b:
+            rec_ids.add(aid)
+            rec_atoms.append((
+                aid, atom.get('object'), atom.get('segi'), atom.get('chain'),
+                atom.get('resi'), atom.get('resn'), atom.get('name'), atom.get('elem'),
+                atom.get('alt'), tuple(atom.get('coord') or ()),
+                atom.get('formal_charge'), atom.get('occupancy'),
+                atom.get('is_protein'), atom.get('donor'), atom.get('acceptor'),
+            ))
+    if not set(ids_a).issubset(rec_ids):
+        return None
+    rec_bonds = tuple(sorted(
+        (min(a, b), max(a, b), o)
+        for a, b, o in (structure.get('bonds') or ())
+        if a in rec_ids and b in rec_ids
+    ))
+    policy = (record.get('parameters') or {}).get('occupancy_policy', 'auto')
+    scopes = tuple(sorted(tuple(s) for s in (structure.get('nonzero_scopes') or ())))
+    return (tuple(rec_atoms), rec_bonds, tuple(sorted(ids_a)), scopes, policy)
+
+
+def _clone_features(features):
+    return [dict(feature, source_rows=list(feature['source_rows'])) for feature in features]
+
+
 def build_fingerprint(records, reference_index=0, chain_maps=None):
     """Build all reference residues, including correctly unavailable blanks.
 
@@ -56,9 +95,13 @@ def build_fingerprint(records, reference_index=0, chain_maps=None):
     if blocker:
         raise ComparisonError('参考体系无效：' + blocker)
     reference_groups = _groups(reference)
-    keys = [tuple(r['key']) for chain in receptor_chains(reference) for r in chain['residues']]
+    ref_chains, ref_sites = _extract_receptor_features(reference)
+    if not ref_chains:
+        raise ComparisonError('受体 A 中没有可用于对应的蛋白残基。请选择蛋白作为受体 A。')
+    ref_features = (ref_chains, ref_sites)
+    keys = [tuple(r['key']) for chain in ref_chains for r in chain['residues']]
     key_set = set(keys)
-    for site in receptor_nonprotein_sites(reference):
+    for site in ref_sites:
         site_key = tuple(site['key'])
         if site_key not in key_set:
             keys.append(site_key)
@@ -66,36 +109,63 @@ def build_fingerprint(records, reference_index=0, chain_maps=None):
     if any(key not in key_set for key in reference_groups):
         raise ComparisonError('参考接触包含不在可对应受体范围内的残基或位点。')
     chain_maps = chain_maps or {}
+    ref_key = _receptor_identity(reference)
+    feature_cache = {ref_key: ref_features} if ref_key is not None else {}
+    identity_mapping = None
+    identity_pairs = {key: dict(reference_residue=list(key), target_residue=list(key),
+                               status='same', reason='参考体系原始受体位点。') for key in keys}
     columns, column_cells = [], []
     for index, record in enumerate(records):
+        params = record.get('parameters')
+        sv = record.get('source_validation')
         column = dict(record_index=index, name=record.get('name', str(index)),
             label=comparison_label(record), is_reference=index == reference_index,
-            parameters=deepcopy(record.get('parameters')), rules_version=record.get('rules_version'),
+            parameters=dict(params) if type(params) is dict else deepcopy(params),
+            rules_version=record.get('rules_version'),
             source_status=record.get('status', 'complete'),
-            source_validation=deepcopy(record.get('source_validation')),
-            interactions=deepcopy(record.get('interactions', [])), mapping=None,
-            reason='', unmapped_contacts=[])
+            source_validation=dict(sv) if type(sv) is dict else deepcopy(sv),
+            interactions=[dict(row) if type(row) is dict else deepcopy(row)
+                          for row in record.get('interactions', ())],
+            mapping=None, reason='', unmapped_contacts=[])
         groups = reference_groups if index == reference_index else {}
         try:
             if index == reference_index:
-                pairs = {key: dict(reference_residue=list(key), target_residue=list(key),
-                                   status='same', reason='参考体系原始受体位点。') for key in keys}
+                pairs = identity_pairs
             else:
                 column['reason'] = comparison_blocker(reference, record)
                 groups = _groups(record)
-                mapping = plan_mapping(reference, record, chain_maps.get(index))
-                column['mapping'] = mapping
-                pairs = {tuple(p['reference_residue']): p for p in mapping['pairs'] + mapping['missing']
-                         if p['reference_residue'] is not None}
-                mapped_target = {tuple(p['target_residue']) for p in pairs.values()
-                                 if p.get('target_residue') is not None}
-                column['unmapped_contacts'] = [dict(target_residue=list(key), features=deepcopy(features),
-                    reason='该目标位点在参考受体中没有唯一对应，未塞入其它参考残基。')
-                    for key, features in groups.items() if key not in mapped_target]
+                cmap = chain_maps.get(index)
+                tgt_key = _receptor_identity(record) if not cmap else None
+                if (not column['reason'] and not cmap and ref_key is not None
+                        and tgt_key == ref_key and set(groups).issubset(key_set)):
+                    if identity_mapping is None:
+                        identity_mapping = plan_mapping(
+                            reference, reference, None,
+                            _ref_features=ref_features, _tgt_features=ref_features,
+                        )
+                    column['mapping'] = dict(identity_mapping)
+                    pairs = identity_pairs
+                    column['unmapped_contacts'] = []
+                else:
+                    tgt_features = feature_cache.get(tgt_key) if tgt_key is not None else None
+                    mapping = plan_mapping(
+                        reference, record, cmap,
+                        _ref_features=ref_features, _tgt_features=tgt_features,
+                    )
+                    if tgt_key is not None and tgt_key not in feature_cache:
+                        feature_cache[tgt_key] = (mapping['target_chains'], mapping['target_nonprotein'])
+                    column['mapping'] = mapping
+                    pairs = {tuple(p['reference_residue']): p for p in mapping['pairs'] + mapping['missing']
+                             if p['reference_residue'] is not None}
+                    mapped_target = {tuple(p['target_residue']) for p in pairs.values()
+                                     if p.get('target_residue') is not None}
+                    column['unmapped_contacts'] = [dict(target_residue=list(key), features=_clone_features(features),
+                        reason='该目标位点在参考受体中没有唯一对应，未塞入其它参考残基。')
+                        for key, features in groups.items() if key not in mapped_target]
         except (ComparisonError, ValueError, TypeError, KeyError) as error:
             column['reason'] = (column['reason'] + ' ' + str(error)).strip()
             pairs = {}
-            column['unmapped_contacts'] = [dict(target_residue=list(key), features=deepcopy(features),
+            column['unmapped_contacts'] = [dict(target_residue=list(key), features=_clone_features(features),
                 reason='未建立可审查的参考对应；仅保留该体系原始接触。') for key, features in groups.items()]
         cells = []
         for key in keys:
@@ -103,11 +173,13 @@ def build_fingerprint(records, reference_index=0, chain_maps=None):
             target = pair.get('target_residue') if pair else None
             reason = column['reason'] or (pair.get('reason', '') if pair else '该参考位点未建立唯一对应。')
             comparable = not column['reason'] and pair is not None and pair['status'] == 'same'
-            cells.append(dict(reference_residue=list(key), target_residue=deepcopy(target),
+            feats = groups.get(tuple(target), ()) if target else ()
+            observed = _clone_features(feats)
+            cells.append(dict(reference_residue=list(key), target_residue=list(target) if target else None,
                 state='comparable' if comparable else 'unavailable',
                 mapping_status=pair['status'] if pair else 'unmapped', reason=reason,
-                observed_features=deepcopy(groups.get(tuple(target), [])) if target else [],
-                features=deepcopy(groups.get(tuple(target), [])) if comparable and target else []))
+                observed_features=observed,
+                features=_clone_features(feats) if comparable and target else []))
         columns.append(column)
         column_cells.append(cells)
     rows = []
@@ -115,7 +187,7 @@ def build_fingerprint(records, reference_index=0, chain_maps=None):
         cells = [column[row_index] for column in column_cells]
         valid = [feature_set(cell) for cell in cells if cell['state'] == 'comparable']
         unavailable = len(valid) != len(cells)
-        common = sorted(set.intersection(*(set(value) for value in valid))) if valid and not unavailable else []
+        common = sorted(frozenset.intersection(*valid)) if valid and not unavailable else []
         different = len(valid) >= 2 and any(value != valid[0] for value in valid[1:])
         rows.append(dict(reference_residue=list(key), cells=cells,
             has_contacts=any(cell['observed_features'] for cell in cells),

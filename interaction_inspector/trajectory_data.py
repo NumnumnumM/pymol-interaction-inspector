@@ -125,8 +125,8 @@ class SealedAtoms(Sequence):
         return [dict(metadata, coord=list(point))
                 for metadata, point in zip(self.topology.metadata, self.coordinates)]
 
-    def positioned(self, templates):
-        return PositionedAtoms(templates, self)
+    def positioned(self, templates, proxies=None):
+        return PositionedAtoms(templates, self, proxies=proxies)
 
 
 @dataclass(frozen=True, slots=True, eq=False, init=False)
@@ -182,21 +182,28 @@ class _PositionedAtom(Mapping):
 
 class PositionedAtoms(Mapping):
     """Only atom rows used by current geometry are materialized for a frame."""
-    __slots__ = ('_templates', '_positions', '_coordinates', '_rows')
+    __slots__ = ('_templates', '_proxies', '_positions', '_coordinates', '_unpacked', '_rows', '_coord_cache')
 
-    def __init__(self, templates, frame):
+    def __init__(self, templates, frame, proxies=None):
         if type(frame) is not SealedAtoms:
             raise TypeError('原子位置视图须使用已验证的不可变坐标。')
         coordinates = frame.coordinates
         from .coordinate_block import Coordinates
         from .spatial import _SEARCH_BACKEND
+        unpacked = None
         if type(coordinates) is Coordinates and _SEARCH_BACKEND.get() == 'grid':
             # Exact C-level row unpacking once per frame is cheaper than
             # repeated checked sequence access while building Python grids.
             # Auto/NumPy search keeps the original packed array path.
-            coordinates = tuple(coordinates)
-        self._templates, self._positions, self._coordinates = templates, frame.topology.positions, coordinates
+            unpacked = coordinates.unpack_tuples()
+            coordinates = unpacked
+        self._templates = templates
+        self._proxies = proxies
+        self._positions = frame.topology.positions
+        self._coordinates = coordinates
+        self._unpacked = unpacked
         self._rows = {}
+        self._coord_cache = {}
 
     def __len__(self):
         return len(self._templates)
@@ -208,13 +215,27 @@ class PositionedAtoms(Mapping):
         try:
             return self._rows[aid]
         except KeyError:
-            template = self._templates[aid]
-            row = _PositionedAtom(MappingProxyType(template), self.coordinate(aid))
+            proxy = self._proxies[aid] if self._proxies is not None else MappingProxyType(self._templates[aid])
+            row = _PositionedAtom(proxy, self.coordinate(aid))
             self._rows[aid] = row
             return row
 
     def coordinate(self, aid):
-        return self._coordinates[self._positions[aid]]
+        cached = self._coord_cache.get(aid)
+        if cached is not None:
+            return cached
+        pos = self._positions[aid]
+        if self._unpacked is not None:
+            pt = self._unpacked[pos]
+        elif len(self._coord_cache) >= 64 and hasattr(self._coordinates, 'unpack_tuples'):
+            # Once a frame touches >64 coordinates, C-level batch unpack beats
+            # repeated struct.unpack_from calls for the remaining lookups.
+            self._unpacked = self._coordinates.unpack_tuples()
+            pt = self._unpacked[pos]
+        else:
+            pt = self._coordinates[pos]
+        self._coord_cache[aid] = pt
+        return pt
 
     def points(self, ids, indices=None):
         cloud = object.__new__(FramePointCloud)

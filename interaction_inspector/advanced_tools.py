@@ -1,9 +1,12 @@
 """Small native entry points; analysis tools stay in dedicated modeless windows."""
+from collections import defaultdict
 from copy import deepcopy
 
 from .qt_compat import QtWidgets
 
-from . import bridge
+from . import bridge, __version__
+from .report import referenced_atom_ids
+from .workspaces import workspace_identity
 
 
 class AnalysisToolsMixin:
@@ -81,8 +84,65 @@ class AnalysisToolsMixin:
         dlg.refresh_candidates()
         return dlg
 
+    def _finalize_suspended_batch_item(self, prepared, computed, *, radius, label_mode,
+                                       focus_mode, focus_radius, lock_camera, atom_labels):
+        """Validate and register a batch result directly in suspended state without 3D/UI churn."""
+        from .structure_guard import check_signature
+        if prepared.get("finalized"):
+            raise ValueError("这次分析已经发布，不能重复提交。")
+        guard = prepared["source_guard"]
+        unchanged, reason = check_signature(guard)
+        if not unchanged:
+            bridge.discard_analysis(prepared)
+            raise bridge.SourceChangedError(reason or "结构已变化，请重新分析。")
+        group = bridge._unused_group(prepared["name_base"])
+        atoms, ids_a, ids_b = prepared["atoms"], prepared["ids_a"], prepared["ids_b"]
+        involved = referenced_atom_ids(computed["interactions"])
+        result = computed
+        result.update({
+            "schema_version": 2, "plugin_version": __version__, "rules_version": "1.1.0",
+            "selection_a": prepared["selection_a"], "selection_b": prepared["selection_b"],
+            "requested_selection_a": prepared["requested_selection_a"],
+            "requested_selection_b": prepared["requested_selection_b"],
+            "selection_resolution": deepcopy(prepared["selection_resolution"]),
+            "overlap_mode": prepared["overlap_mode"],
+            "target_objects": {side: sorted({atom["object"] for atom in atoms if atom["id"] in selected})
+                               for side, selected in (("A", ids_a), ("B", ids_b))},
+            "water_selection": prepared["water_selection"],
+            "state": prepared["state"], "object_states": prepared["object_states"], "name": group,
+            "atoms": {a["id"]: a for a in atoms if a["id"] in involved},
+            "chemical_structure": {
+                "atoms": bridge._copy_chemical_atoms(atoms),
+                "bonds": [list(bond) for bond in prepared["bonds"]],
+                "ids_a": sorted(ids_a), "ids_b": sorted(ids_b),
+                "nonzero_scopes": [list(scope) for scope in sorted(prepared["nonzero_scopes"])],
+            },
+            "scene_objects": {},
+            "source_validation": {"status": "current", "signature": guard.digest},
+        })
+        by_kind = defaultdict(list)
+        for i, row in enumerate(result["interactions"]):
+            by_kind[row["type"]].append(i)
+        presentation = {
+            "radius": radius,
+            "label_mode": label_mode,
+            "visible": set(bridge.COLORS),
+            "overview_enabled": set(bridge.COLORS),
+            "row_indices": {kind: list(indices) for kind, indices in by_kind.items()},
+            "focus_mode": focus_mode,
+            "focus_radius": focus_radius,
+            "lock_camera": bool(lock_camera),
+            "atom_labels": bool(atom_labels),
+        }
+        bridge._RESULTS[group] = result
+        bridge._RESULTS_GUARDS[group] = guard
+        bridge._PRESENTATIONS[group] = presentation
+        bridge._SUSPENDED.add(group)
+        prepared["finalized"] = True
+        return result
+
     def _on_batch_screening_completed(self, payload):
-        items = payload.get("items") or ()
+        items = list(payload.get("items") or ())
         if not items:
             return
         if self._busy:
@@ -93,21 +153,64 @@ class AnalysisToolsMixin:
         succeeded = 0
         failed = []
         last_result = None
-        for prepared, computed, label in items:
+        last_committed = None
+        radius = self.line_width.value()
+        label_mode = self.label_mode.currentData()
+        focus_mode = self.focus_mode.currentData()
+        focus_radius = self.focus_radius.value()
+        lock_camera = self.lock_camera.isChecked()
+        atom_labels = self.atom_label_mode.currentData()
+        can_defer = (
+            len(items) > 1
+            and hasattr(bridge, "_SUSPENDED")
+            and hasattr(bridge, "_RESULTS")
+            and hasattr(bridge, "_RESULTS_GUARDS")
+            and hasattr(bridge, "_PRESENTATIONS")
+            and hasattr(self, "_workspaces")
+            and hasattr(self, "_suspend_current_workspace")
+            and hasattr(self, "_workspace_visibility")
+        )
+        suspended_previous = False
+        molecular_objects = (self._workspace_visibility.molecular_objects()
+                             if can_defer else None)
+        last_index = len(items) - 1
+        for index, (prepared, computed, label) in enumerate(items):
             result = None
             try:
-                result = bridge.publish_analysis(
-                    prepared, computed, radius=self.line_width.value(),
-                    label_mode=self.label_mode.currentData(),
-                    focus_mode=self.focus_mode.currentData(),
-                    focus_radius=self.focus_radius.value(),
-                    lock_camera=self.lock_camera.isChecked(),
-                    atom_labels=self.atom_label_mode.currentData(),
-                )
-                result["label"] = label
-                self._commit_result(result)
-                if result["name"] in self._workspaces:
-                    self._workspaces[result["name"]]["title"] = label
+                if can_defer and index < last_index:
+                    result = self._finalize_suspended_batch_item(
+                        prepared, computed, radius=radius, label_mode=label_mode,
+                        focus_mode=focus_mode, focus_radius=focus_radius,
+                        lock_camera=lock_camera, atom_labels=atom_labels,
+                    )
+                    if not suspended_previous:
+                        suspended_previous = True
+                        if getattr(self, "result", None) is not None:
+                            self._suspend_current_workspace()
+                    result["label"] = label
+                    identity = workspace_identity(result)
+                    for name, entry in list(self._workspaces.items()):
+                        if workspace_identity(entry["result"]) == identity and entry["result"] is not result:
+                            bridge.clear_result(entry["result"])
+                            self._workspaces.pop(name, None)
+                    self._workspaces[result["name"]] = dict(
+                        result=result, title=label, identity=identity,
+                        inventory=molecular_objects, view=None, stale=False,
+                        reason="", ui=None, focused=False,
+                        source_visibility={obj: True for obj in result.get("object_states", {})},
+                    )
+                else:
+                    result = bridge.publish_analysis(
+                        prepared, computed, radius=radius,
+                        label_mode=label_mode, focus_mode=focus_mode,
+                        focus_radius=focus_radius, lock_camera=lock_camera,
+                        atom_labels=atom_labels,
+                    )
+                    result["label"] = label
+                    self._commit_result(result)
+                    if result["name"] in self._workspaces:
+                        self._workspaces[result["name"]]["title"] = label
+                    last_committed = result
                 last_result = result
                 succeeded += 1
             except Exception as error:
@@ -115,6 +218,8 @@ class AnalysisToolsMixin:
                     bridge.clear_result(result)
                 bridge.discard_analysis(prepared)
                 failed.append((str(label), str(error)))
+        if can_defer and last_committed is None and last_result is not None:
+            self.switch_workspace(last_result["name"])
         def _failure_detail():
             from .i18n import is_default_language, tr
             if is_default_language():

@@ -35,7 +35,7 @@ def capture_atom_metadata(result):
                 if aid in wanted:
                     metadata[aid] = {key: getattr(atom, key) for key in _META
                                      if isinstance(getattr(atom, key, None), (str, int, float, bool))}
-    return metadata if check_signature(guard)[0] else {}
+    return metadata
 
 
 def remap_data(value, replacements):
