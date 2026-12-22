@@ -2,60 +2,292 @@
 from copy import deepcopy
 import math
 
+from .ligand_layout import _AA, residue_key
 from .peptide_layout import _move, _endpoints, _segment_box, _overlap
 
 
 _SNAPSHOT_SCALARS = frozenset((str, int, float, bool, type(None)))
+_SCOPED_SNAPSHOT_MIN_ATOMS = 512
+
+
+def _copy_scalar_atom(atom, memo):
+    if type(atom) is not dict:
+        return None
+    if id(atom) in memo:
+        return memo[id(atom)]
+    coord = atom.get('coord')
+    if (type(coord) not in (list, tuple)
+            or not all(type(value) in _SNAPSHOT_SCALARS for value in coord)
+            or not all(type(key) is str and
+                       (key == 'coord' or type(value) in _SNAPSHOT_SCALARS)
+                       for key, value in atom.items())):
+        return None
+    record = atom.copy()
+    if type(coord) is list:
+        record['coord'] = memo.setdefault(id(coord), list(coord))
+    memo[id(atom)] = record
+    return record
+
+
+def _has_only_native_containers(roots, memo):
+    pending, seen = list(roots), set()
+    while pending:
+        value = pending.pop()
+        vid = id(value)
+        if vid in memo or vid in seen or type(value) in _SNAPSHOT_SCALARS:
+            continue
+        seen.add(vid)
+        vtype = type(value)
+        if vtype is dict:
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif vtype in (list, tuple, set, frozenset):
+            pending.extend(value)
+        else:
+            return False
+    return True
+
+
+def _scoped_snapshot(structure, rows, candidate, roles):
+    """Slice large native protein snapshots to candidate + row residues + 1-hop bonded neighbors."""
+    if type(candidate) is not dict:
+        return None
+    src_atoms = structure['atoms']
+    role_atoms = roles['atoms']
+    if len(src_atoms) <= _SCOPED_SNAPSHOT_MIN_ATOMS and len(role_atoms) <= _SCOPED_SNAPSHOT_MIN_ATOMS:
+        return None
+
+    seed_residues = set()
+    ckey = candidate.get('key')
+    if type(ckey) is str and ckey and not ckey.startswith('peptide:'):
+        seed_residues.add(ckey)
+    for rk in (candidate.get('residue_keys') or ()):
+        if type(rk) is str and rk:
+            seed_residues.add(rk)
+    for atom in (candidate.get('atoms') or ()):
+        if type(atom) is dict:
+            seed_residues.add(residue_key(atom))
+    for row in (rows or ()):
+        if type(row) is dict:
+            for field in ('a_residue', 'b_residue'):
+                val = row.get(field)
+                if type(val) is str and val:
+                    seed_residues.add(val)
+    if not seed_residues:
+        return None
+
+    seed_rr = set()
+    exact_rr = True
+    for rk in seed_residues:
+        if rk.count('/') != 3:
+            exact_rr = False
+            break
+        tail = rk.rsplit('/', 1)[-1]
+        resn, sep, resi = tail.partition(' ')
+        if not sep:
+            exact_rr = False
+            break
+        seed_rr.add((resn, resi))
+
+    def match_residues(atoms_list, rr_set, res_set):
+        if exact_rr:
+            return [a for a in atoms_list if type(a) is dict
+                    and (a.get('resn', ''), str(a.get('resi', ''))) in rr_set
+                    and residue_key(a) in res_set]
+        return [a for a in atoms_list if type(a) is dict and residue_key(a) in res_set]
+
+    atom_lists = (src_atoms,) if role_atoms is src_atoms else (src_atoms, role_atoms)
+    seed_atoms = [a for lst in atom_lists for a in match_residues(lst, seed_rr, seed_residues)]
+    if not seed_atoms:
+        return None
+    seed_ids = {str(a['id']) for a in seed_atoms if 'id' in a}
+
+    nbr_ids = set()
+    for src in (structure, roles) if roles is not structure else (structure,):
+        for bond in (src.get('bonds') or ()):
+            if len(bond) >= 2:
+                sa, sb = str(bond[0]), str(bond[1])
+                if sa in seed_ids and sb not in seed_ids:
+                    nbr_ids.add(sb)
+                elif sb in seed_ids and sa not in seed_ids:
+                    nbr_ids.add(sa)
+
+    all_residues = set(seed_residues)
+    all_rr = set(seed_rr)
+    if nbr_ids:
+        for lst in atom_lists:
+            for a in lst:
+                if type(a) is dict and str(a.get('id', '')) in nbr_ids:
+                    all_residues.add(residue_key(a))
+                    if exact_rr:
+                        all_rr.add((a.get('resn', ''), str(a.get('resi', ''))))
+
+    kept_src_atoms = match_residues(src_atoms, all_rr, all_residues)
+    kept_role_atoms = kept_src_atoms if role_atoms is src_atoms else match_residues(role_atoms, all_rr, all_residues)
+    kept_src_ids = {str(a['id']) for a in kept_src_atoms if 'id' in a}
+    kept_role_by_id = {str(a['id']): a for a in kept_role_atoms if 'id' in a}
+    kept_role_ids = set(kept_role_by_id)
+
+    # Preserve roles' target membership and same_chain_targets() semantics without copying 60k atoms.
+    extra_role_atoms = []
+    extra_role_ids = {'a': [], 'b': []}
+    if roles.get('ids_a') is not None or roles.get('ids_b') is not None:
+        raw_by_side = {}
+        missing_by_side = {}
+        kept_by_side = {}
+        for side in ('a', 'b'):
+            raw_ids = roles.get('ids_' + side) or ()
+            if not raw_ids:
+                continue
+            raw_strs = set(map(str, raw_ids))
+            missing_s = raw_strs - kept_role_ids
+            if missing_s:
+                raw_by_side[side] = raw_ids
+                kept_by_side[side] = raw_strs & kept_role_ids
+                missing_by_side[side] = missing_s
+        if missing_by_side:
+            seen_by_side = {}
+            for side, kept_s in kept_by_side.items():
+                seen = set()
+                for sid in kept_s:
+                    a = kept_role_by_id.get(sid)
+                    if a is not None:
+                        prot = bool(a.get('is_protein')) or str(a.get('resn', '')).upper() in _AA
+                        seen.add((a.get('object', ''), a.get('segi', ''), a.get('chain', ''), prot))
+                seen_by_side[side] = seen
+            missing_a = missing_by_side.get('a', ())
+            missing_b = missing_by_side.get('b', ())
+            all_missing = set(missing_a) | set(missing_b)
+            found_missing = 0
+            picked_for_a = set()
+            picked_for_b = set()
+            for a in role_atoms:
+                if type(a) is not dict or 'id' not in a:
+                    continue
+                sid = a['id']
+                if type(sid) is not str:
+                    sid = str(sid)
+                if sid not in all_missing:
+                    continue
+                found_missing += 1
+                prot = bool(a.get('is_protein')) or str(a.get('resn', '')).upper() in _AA
+                sig = (a.get('object', ''), a.get('segi', ''), a.get('chain', ''), prot)
+                added = False
+                if sid in missing_a and sig not in seen_by_side['a']:
+                    seen_by_side['a'].add(sig)
+                    picked_for_a.add(sid)
+                    added = True
+                if sid in missing_b and sig not in seen_by_side['b']:
+                    seen_by_side['b'].add(sig)
+                    picked_for_b.add(sid)
+                    added = True
+                if added:
+                    extra_role_atoms.append(a)
+            if found_missing < len(all_missing):
+                return None
+            if picked_for_a:
+                extra_role_ids['a'] = [aid for aid in raw_by_side['a']
+                                       if (aid if type(aid) is str else str(aid)) in picked_for_a]
+            if picked_for_b:
+                extra_role_ids['b'] = [aid for aid in raw_by_side['b']
+                                       if (aid if type(aid) is str else str(aid)) in picked_for_b]
+
+    memo = {}
+    copied_src_atoms = []
+    for a in kept_src_atoms:
+        rec = _copy_scalar_atom(a, memo)
+        if rec is None:
+            return None
+        copied_src_atoms.append(rec)
+    if role_atoms is src_atoms and not extra_role_atoms:
+        copied_role_atoms = copied_src_atoms
+    else:
+        copied_role_atoms = []
+        for a in kept_role_atoms + extra_role_atoms:
+            rec = _copy_scalar_atom(a, memo)
+            if rec is None:
+                return None
+            copied_role_atoms.append(rec)
+    kept_role_all_ids = kept_role_ids | {str(a['id']) for a in extra_role_atoms if 'id' in a}
+
+    def filter_bonds(bonds, valid_ids):
+        return [b for b in bonds if len(b) >= 2
+                and (b[0] if type(b[0]) is str else str(b[0])) in valid_ids
+                and (b[1] if type(b[1]) is str else str(b[1])) in valid_ids]
+
+    def filter_ids(ids_list, valid_ids, extra_ids):
+        out = [aid for aid in ids_list if (aid if type(aid) is str else str(aid)) in valid_ids]
+        if extra_ids:
+            seen_s = set(map(str, out))
+            for aid in extra_ids:
+                sid = aid if type(aid) is str else str(aid)
+                if sid not in seen_s:
+                    out.append(aid)
+                    seen_s.add(sid)
+        return out
+
+    # Validate non-atom/bond/id parts have no custom __deepcopy__ hooks.
+    check_roots = [rows, candidate]
+    for src in (structure, roles) if roles is not structure else (structure,):
+        for k, v in src.items():
+            if k not in ('atoms', 'bonds', 'ids_a', 'ids_b'):
+                check_roots.append(v)
+    if not _has_only_native_containers(check_roots, memo):
+        return None
+
+    def copy_shell(src, atoms_copy, valid_ids, extra_a, extra_b):
+        out = {}
+        for k, v in src.items():
+            if k == 'atoms':
+                out[k] = atoms_copy
+            elif k == 'bonds':
+                out[k] = deepcopy(filter_bonds(v or (), valid_ids), memo)
+            elif k == 'ids_a':
+                out[k] = deepcopy(filter_ids(v or (), valid_ids, extra_a), memo)
+            elif k == 'ids_b':
+                out[k] = deepcopy(filter_ids(v or (), valid_ids, extra_b), memo)
+            else:
+                out[k] = deepcopy(v, memo)
+        return out
+
+    struct_copy = copy_shell(structure, copied_src_atoms, kept_src_ids, (), ())
+    if roles is structure and not extra_role_atoms:
+        roles_copy = struct_copy
+    else:
+        roles_copy = copy_shell(roles, copied_role_atoms, kept_role_all_ids,
+                                extra_role_ids['a'], extra_role_ids['b'])
+    return (struct_copy, deepcopy(rows, memo), deepcopy(candidate, memo), roles_copy)
 
 
 def layout_snapshot(structure, rows, candidate, roles):
     """Detach layout inputs with the same aliases as a full deepcopy.
 
-    Native atom records contain only scalar metadata and coordinate containers.
-    Seed those copies into deepcopy's memo so full protein contexts do not
-    recursively dispatch every immutable field on the GUI thread. Rich or
-    custom payloads retain the original deepcopy path.
+    For large protein contexts (>512 atoms), slice down to candidate residues,
+    row-referenced residues, and 1-hop covalently bonded neighbor residues
+    while preserving target membership and same-chain semantics.
     """
     payload = (structure, rows, candidate, roles)
+    if type(structure) is not dict or type(roles) is not dict:
+        return deepcopy(payload)
+    if type(structure.get('atoms')) is not list or type(roles.get('atoms')) is not list:
+        return deepcopy(payload)
+    sliced = _scoped_snapshot(structure, rows, candidate, roles)
+    if sliced is not None:
+        return sliced
     memo = {}
     for source in (structure, roles):
-        if type(source) is not dict or type(source.get('atoms')) is not list:
-            return deepcopy(payload)
         atoms = source['atoms']
         if id(atoms) in memo:
             continue
         copied = []
         memo[id(atoms)] = copied
         for atom in atoms:
-            if type(atom) is not dict:
+            record = _copy_scalar_atom(atom, memo)
+            if record is None:
                 return deepcopy(payload)
-            if id(atom) not in memo:
-                coord = atom.get('coord')
-                if (type(coord) not in (list, tuple)
-                        or not all(type(value) in _SNAPSHOT_SCALARS for value in coord)
-                        or not all(type(key) is str and
-                                   (key == 'coord' or type(value) in _SNAPSHOT_SCALARS)
-                                   for key, value in atom.items())):
-                    return deepcopy(payload)
-                record = atom.copy()
-                if type(coord) is list:
-                    record['coord'] = memo.setdefault(id(coord), list(coord))
-                memo[id(atom)] = record
-            copied.append(memo[id(atom)])
-    # Avoid changing custom __deepcopy__ hooks, including hooks outside atoms.
-    pending, seen = [payload], set()
-    while pending:
-        value = pending.pop()
-        if id(value) in memo or id(value) in seen or type(value) in _SNAPSHOT_SCALARS:
-            continue
-        seen.add(id(value))
-        if type(value) is dict:
-            pending.extend(value.keys())
-            pending.extend(value.values())
-        elif type(value) in (list, tuple, set, frozenset):
-            pending.extend(value)
-        else:
-            return deepcopy(payload)
+            copied.append(record)
+    if not _has_only_native_containers([payload], memo):
+        return deepcopy(payload)
     return deepcopy(payload, memo)
 
 

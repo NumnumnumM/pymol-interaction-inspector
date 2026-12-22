@@ -7,6 +7,8 @@ All coordinates in a returned plan are drawing pixels; text points are baselines
 """
 
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 import bisect
 import heapq
@@ -14,13 +16,48 @@ import math
 import re
 
 from .diagram_routes import (optimize_contact_routes, pair_metrics, route_metrics,
-                             obstacle_counts, path_bends, _clean, _layout_checkpoint)
+                             obstacle_counts, path_bends, _clean, _path_aabb,
+                             _EPS, _layout_checkpoint)
 from .diagram_regions import REGION_PREFIXES
 from .diagram_titles import (place_outward_titles, OutwardTitleSpaceError,
                              title_is_outward, title_is_inward, title_is_adjacent)
 from .diagram_placement import (port_objective, swapped_orders, search_assignments,
                                 choose_routed_assignment, refine_contact_labels,
                                 _linear_free_fractions)
+
+
+_FRAGMENT_MEMO = ContextVar("interaction_inspector_fragment_memo", default=None)
+_ROUTE_CACHE = ContextVar("interaction_inspector_route_cache", default=None)
+
+
+@contextmanager
+def _fragment_memo_scope():
+    """Scope per-call fragment & static-obstacle route memos without cross-call leaks."""
+    t_frag = _FRAGMENT_MEMO.set({}) if _FRAGMENT_MEMO.get() is None else None
+    t_route = _ROUTE_CACHE.set({}) if _ROUTE_CACHE.get() is None else None
+    try:
+        yield
+    finally:
+        if t_route is not None:
+            _ROUTE_CACHE.reset(t_route)
+        if t_frag is not None:
+            _FRAGMENT_MEMO.reset(t_frag)
+
+
+def _copy_node(node):
+    """Return a mutable node copy sharing only the immutable source fragment dict."""
+    copied = dict(node)
+    if "positions" in node:
+        copied["positions"] = dict(node["positions"])
+    if "ports" in node:
+        copied["ports"] = [dict(p) for p in node["ports"]]
+    if "title" in node:
+        copied["title"] = dict(node["title"])
+    if "highlight_ids" in node:
+        copied["highlight_ids"] = list(node["highlight_ids"])
+    if "hidden_atom_ids" in node:
+        copied["hidden_atom_ids"] = list(node["hidden_atom_ids"])
+    return copied
 
 
 class _NoSpace(ValueError):
@@ -169,45 +206,84 @@ def _geometry(fragment, rect, direction, ids, max_scale=22., *,
         _, _, projected, proj_ports = build_pose(1.0, angle)
         return projected, proj_ports
 
+    # All fourteen candidate poses (two flips x seven angles) share the same
+    # centre, neighbour lists and visible-atom order. Only the rotation changes,
+    # and only the winning pose needs a full projection; the arithmetic of every
+    # retained expression is unchanged so the selected pose is bit-identical.
     target_pairs = [(str(aid), tuple(pt)) for aid, pt in (contact_targets or ()) if str(aid) in raw_src]
+    keys = list(raw_src)
+    key_index = {k: i for i, k in enumerate(keys)}
+    center = _mean(vis_keys, raw_src)
+    rel = [(raw_src[k][0] - center[0], raw_src[k][1] - center[1]) for k in keys]
+    vis_idx = [key_index[k] for k in vis_keys]
+    contact_idx = [key_index[k] for k in contact_keys]
+    port_specs = []
+    for port in external:
+        inside = str(port["inside"])
+        if inside not in key_index:
+            continue
+        neighbours = [key_index[str(b if str(a) == inside else a)] for a, b, _ in bonds
+                      if inside in (str(a), str(b)) and str(a) in key_index and str(b) in key_index]
+        port_specs.append((port, key_index[inside], neighbours))
+    target_idx = [(key_index[aid], pt) for aid, pt in target_pairs]
+    base_x, base_y = base_dir
+    base_angle = math.atan2(base_y, base_x)
+    centre_x, centre_y = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+    limit_x, limit_y = max(8., rect[2] - 26), max(8., rect[3] - 32)
+    visible_count, contact_count = len(vis_idx), len(contact_idx)
     best = None
     for flip_rank, flip in enumerate((1.0, -1.0)):
-        center = _mean(vis_keys, raw_src)
-        tx = sum(raw_src[k][0] - center[0] for k in contact_keys) / len(contact_keys)
-        ty = flip * sum(raw_src[k][1] - center[1] for k in contact_keys) / len(contact_keys)
-        theta0 = (math.atan2(base_dir[1], base_dir[0]) - math.atan2(ty, tx)) if math.hypot(tx, ty) > 1e-8 else 0.0
+        tx = sum(rel[k][0] for k in contact_idx) / contact_count
+        ty = flip * sum(rel[k][1] for k in contact_idx) / contact_count
+        theta0 = (base_angle - math.atan2(ty, tx)) if math.hypot(tx, ty) > 1e-8 else 0.0
         for delta_deg in (0, -10, 10, -20, 20, -30, 30):
             angle = theta0 + math.radians(delta_deg)
-            transformed, ports, projected, proj_ports = build_pose(flip, angle)
-            vc = _mean(vis_keys, transformed)
-            max_proj = max((transformed[k][0] - vc[0]) * base_dir[0]
-                           + (transformed[k][1] - vc[1]) * base_dir[1] for k in vis_keys)
-            contact_projs = [(transformed[k][0] - vc[0]) * base_dir[0]
-                             + (transformed[k][1] - vc[1]) * base_dir[1] for k in contact_keys]
+            co, si = math.cos(angle), math.sin(angle)
+            transformed = [(co * rx - si * (flip * ry), si * rx + co * (flip * ry)) for rx, ry in rel]
+            ports = []
+            for port, inside_i, neighbours in port_specs:
+                x, y = transformed[inside_i]
+                vx = sum((x - transformed[j][0]) / (math.dist((x, y), transformed[j]) or 1.) for j in neighbours)
+                vy = sum((y - transformed[j][1]) / (math.dist((x, y), transformed[j]) or 1.) for j in neighbours)
+                length = math.hypot(vx, vy)
+                if length < 1e-8:
+                    vx, vy, length = 0., -1., 1.
+                ports.append((port, inside_i, (x + 1.1 * vx / length, y + 1.1 * vy / length)))
+            xs, ys = zip(*([transformed[k] for k in vis_idx] + [end for _p, _i, end in ports]))
+            bounds = (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+            scale = min(max_scale, limit_x / max(1., bounds[2]), limit_y / max(1., bounds[3]))
+            mx, my = bounds[0] + bounds[2] / 2, bounds[1] + bounds[3] / 2
+            vc = tuple(sum(transformed[k][i] for k in vis_idx) / visible_count for i in (0, 1))
+            max_proj = max((transformed[k][0] - vc[0]) * base_x
+                           + (transformed[k][1] - vc[1]) * base_y for k in vis_idx)
+            contact_projs = [(transformed[k][0] - vc[0]) * base_x
+                             + (transformed[k][1] - vc[1]) * base_y for k in contact_idx]
             mean_contact = sum(contact_projs) / len(contact_projs)
             exposure_penalty = (max_proj - mean_contact) - 0.65 * mean_contact
             port_penalty = 0.0
-            for port in ports:
+            for port, inside_i, end in ports:
                 if port.get("disulfide"):
                     continue
-                ins = transformed[str(port["inside"])]
-                end = port["end"]
+                ins = transformed[inside_i]
                 # Positive projection along base_dir means the backbone cut faces the ligand (undesirable).
                 pv_x, pv_y = end[0] - ins[0], end[1] - ins[1]
                 pl = math.hypot(pv_x, pv_y) or 1.0
-                dir_dot = (pv_x * base_dir[0] + pv_y * base_dir[1]) / pl
-                pos_dot = ((end[0] - vc[0]) * base_dir[0] + (end[1] - vc[1]) * base_dir[1])
+                dir_dot = (pv_x * base_x + pv_y * base_y) / pl
+                pos_dot = ((end[0] - vc[0]) * base_x + (end[1] - vc[1]) * base_y)
                 port_penalty += 2.2 * max(0.0, dir_dot + 0.15) + 0.85 * max(0.0, pos_dot)
             crossings = 0
             target_len = 0.0
-            if len(target_pairs) >= 2:
-                segs = [(pt, projected[aid]) for aid, pt in target_pairs]
+            if len(target_idx) >= 2:
+                segs = [(pt, (centre_x + (transformed[k][0] - mx) * scale,
+                              rect[1] + rect[3] / 2 - (transformed[k][1] - my) * scale))
+                        for k, pt in target_idx]
                 crossings = sum(pair_metrics(a, b)[0]
                                 for i, a in enumerate(segs) for b in segs[i + 1:])
                 target_len = sum(math.dist(a, b) for a, b in segs) * 0.015
-            elif len(target_pairs) == 1:
-                aid, pt = target_pairs[0]
-                target_len = math.dist(pt, projected[aid]) * 0.015
+            elif len(target_idx) == 1:
+                k, pt = target_idx[0]
+                target_len = math.dist(pt, (centre_x + (transformed[k][0] - mx) * scale,
+                                            rect[1] + rect[3] / 2 - (transformed[k][1] - my) * scale)) * 0.015
             score = (
                 crossings,
                 round(exposure_penalty + port_penalty + target_len + 0.004 * abs(delta_deg), 6),
@@ -215,12 +291,35 @@ def _geometry(fragment, rect, direction, ids, max_scale=22., *,
                 abs(delta_deg),
             )
             if best is None or score < best[0]:
-                best = (score, projected, proj_ports)
-    return best[1], best[2]
+                best = (score, transformed, ports, mx, my, scale)
+    _score, transformed, ports, mx, my, scale = best
+    projected = {key: (centre_x + (p[0] - mx) * scale, rect[1] + rect[3] / 2 - (p[1] - my) * scale)
+                 for key, p in zip(keys, transformed)}
+    proj_ports = [dict(port, end=(centre_x + (end[0] - mx) * scale,
+                                  rect[1] + rect[3] / 2 - (end[1] - my) * scale))
+                  for port, _inside, end in ports]
+    return projected, proj_ports
 
 
 def _new_fragment(key, fragment, center, rect, direction, ids, occurrence, role, max_scale=22., *,
                   compact_backbone=False, contact_targets=None, optimize_orientation=True):
+    memo = _FRAGMENT_MEMO.get()
+    cache_key = None
+    if memo is not None:
+        try:
+            targets_key = (tuple((aid, (pt[0], pt[1])) for aid, pt in contact_targets)
+                           if contact_targets else ())
+            cache_key = (
+                key, id(fragment), tuple(center), tuple(rect), tuple(direction),
+                tuple(ids), occurrence, role, max_scale,
+                bool(compact_backbone), targets_key, bool(optimize_orientation),
+            )
+        except TypeError:
+            cache_key = None
+        if cache_key is not None:
+            cached = memo.get(cache_key)
+            if cached is not None:
+                return _copy_node(cached)
     hidden = _hidden_backbone_ids(fragment, ids) if (compact_backbone and role == "receptor") else []
     hidden_set = set(hidden)
     all_ids = [str(k) for k in fragment.get("positions", ())]
@@ -255,6 +354,9 @@ def _new_fragment(key, fragment, center, rect, direction, ids, occurrence, role,
         node["analysis_conflict"] = bool(fragment.get("analysis_conflict"))
         node["title"].update(analysis_side=side,
                              color="side_" + side.lower() if side in REGION_PREFIXES else "muted")
+    if cache_key is not None:
+        memo[cache_key] = node
+        return _copy_node(node)
     return node
 
 
@@ -345,15 +447,54 @@ def _route(start, end, avoid, width, height):
              and b[0]+b[2] > min(start[0], end[0])-140
              and b[1] < max(start[1], end[1])+140
              and b[1]+b[3] > min(start[1], end[1])-140]
+    rc_root = _ROUTE_CACHE.get()
+    rc = None
+    if rc_root is not None:
+        try:
+            avoid_key = (tuple(avoid), width, height)
+        except TypeError:
+            avoid_key = None
+        if avoid_key is not None:
+            rc = rc_root.get(avoid_key)
+            if rc is None:
+                if len(rc_root) >= 64:
+                    rc_root.clear()
+                rc = {"corners": {}, "vis": {}}
+                rc_root[avoid_key] = rc
+
     def solve(boxes, margin):
         points = [start, end]
         edge = 2. if margin > 1. else .75
-        for x, y, w, h in boxes:
-            for p in ((x-margin, y-margin), (x+w+margin, y-margin), (x+w+margin, y+h+margin), (x-margin, y+h+margin)):
-                if edge < p[0] < width-edge and edge < p[1] < height-edge and not any(
-                        b[0] < p[0] < b[0]+b[2] and b[1] < p[1] < b[1]+b[3] for b in avoid):
-                    points.append(p)
+        if rc is not None:
+            cmap = rc["corners"].setdefault(margin, {})
+            for b in boxes:
+                vc = cmap.get(b)
+                if vc is None:
+                    x, y, w, h = b
+                    near = [ob for ob in avoid if ob[0] < x+w+margin and ob[0]+ob[2] > x-margin
+                            and ob[1] < y+h+margin and ob[1]+ob[3] > y-margin]
+                    vc = tuple(
+                        p for p in ((x-margin, y-margin), (x+w+margin, y-margin),
+                                    (x+w+margin, y+h+margin), (x-margin, y+h+margin))
+                        if edge < p[0] < width-edge and edge < p[1] < height-edge
+                        and not any(ob[0] < p[0] < ob[0]+ob[2] and ob[1] < p[1] < ob[1]+ob[3] for ob in near)
+                    )
+                    cmap[b] = vc
+                points.extend(vc)
+            vis_cache = rc["vis"]
+        else:
+            for x, y, w, h in boxes:
+                near = [b for b in avoid if b[0] < x+w+margin and b[0]+b[2] > x-margin
+                        and b[1] < y+h+margin and b[1]+b[3] > y-margin]
+                for p in ((x-margin, y-margin), (x+w+margin, y-margin),
+                          (x+w+margin, y+h+margin), (x-margin, y+h+margin)):
+                    if edge < p[0] < width-edge and edge < p[1] < height-edge and not any(
+                            b[0] < p[0] < b[0]+b[2] and b[1] < p[1] < b[1]+b[3] for b in near):
+                        points.append(p)
+            vis_cache = None
         distances, previous, done, queue = {0: 0.}, {}, set(), [(0., 0)]
+        dist = math.dist
+        inf = float("inf")
         while queue:
             _layout_checkpoint()
             distance, current = heapq.heappop(queue)
@@ -366,15 +507,33 @@ def _route(start, end, avoid, width, height):
                     path.append(points[current])
                 return list(reversed(path))
             done.add(current)
+            cp = points[current]
+            cx, cy = cp
             for nxt, p in enumerate(points):
                 if nxt in done or nxt == current:
                     continue
                 bend_pen = 14.0 if nxt != 1 else 0.0
-                candidate = distance + math.dist(points[current], p) + bend_pen
-                if candidate < distances.get(nxt, float("inf")) and not any(
-                        _segment_box(points[current], p, b) for b in avoid):
-                    distances[nxt], previous[nxt] = candidate, current
-                    heapq.heappush(queue, (candidate, nxt))
+                candidate = distance + dist(cp, p) + bend_pen
+                if candidate < distances.get(nxt, inf):
+                    if vis_cache is not None and current >= 2 and nxt >= 2:
+                        ek = (cp, p) if cp <= p else (p, cp)
+                        clear = vis_cache.get(ek)
+                        if clear is None:
+                            px, py = p
+                            x0, x1 = (cx, px) if cx < px else (px, cx)
+                            y0, y1 = (cy, py) if cy < py else (py, cy)
+                            clear = not any(_segment_box(cp, p, b) for b in avoid
+                                            if b[0] <= x1 and b[0]+b[2] >= x0 and b[1] <= y1 and b[1]+b[3] >= y0)
+                            vis_cache[ek] = clear
+                    else:
+                        px, py = p
+                        x0, x1 = (cx, px) if cx < px else (px, cx)
+                        y0, y1 = (cy, py) if cy < py else (py, cy)
+                        clear = not any(_segment_box(cp, p, b) for b in avoid
+                                        if b[0] <= x1 and b[0]+b[2] >= x0 and b[1] <= y1 and b[1]+b[3] >= y0)
+                    if clear:
+                        distances[nxt], previous[nxt] = candidate, current
+                        heapq.heappush(queue, (candidate, nxt))
         return None
     for boxes, margin in ((local, 8.), (local, 1.), (avoid, 1.)):
         path = solve(boxes, margin)
@@ -959,6 +1118,11 @@ def _peptide_orders(model):
 
 
 def _peptide_assignments(model, width, height):
+    with _fragment_memo_scope():
+        return _peptide_assignments_impl(model, width, height)
+
+
+def _peptide_assignments_impl(model, width, height):
     initial = _peptide_orders(model)
     scores = {}
 
@@ -1003,8 +1167,23 @@ def _peptide_assignments(model, width, height):
                                all(type(v) is float and math.isfinite(v) for v in point)
                                for point in path) for path in paths)
         if native_paths:
-            value = (sum(crossings(a, b) for i, a in enumerate(paths) for b in paths[i+1:]),
-                     sum(math.dist(a, b) for a, b in paths))
+            eps = _EPS
+            n_paths = len(paths)
+            aabbs = [
+                (a[0] if a[0] < b[0] else b[0], a[1] if a[1] < b[1] else b[1],
+                 b[0] if b[0] > a[0] else a[0], b[1] if b[1] > a[1] else a[1])
+                for a, b in paths
+            ]
+            cross_total = 0
+            for i in range(n_paths):
+                ax0, ay0, ax1, ay1 = aabbs[i]
+                ai = paths[i]
+                for j in range(i + 1, n_paths):
+                    bx0, by0, bx1, by1 = aabbs[j]
+                    if ax1 + eps < bx0 or bx1 + eps < ax0 or ay1 + eps < by0 or by1 + eps < ay0:
+                        continue
+                    cross_total += crossings(ai, paths[j])
+            value = (cross_total, sum(math.dist(a, b) for a, b in paths))
             scores[state] = value
         else:
             value = port_objective(paths)
@@ -1307,14 +1486,20 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
     reserves = ([core] if core else []) + [b for n in nodes for b in (n["bounds"], n["title"]["bounds"])]
     label_sizes = [_contact_label_size(pair_meta[i][0]) for i in range(len(rows))]
     fractions_grid = [0.16 + 0.02 * step for step in range(35)]  # 0.16 .. 0.84
+    path_aabbs = [_path_aabb(p) for p in paths]
 
     def box_clears_static(box, own_idx):
         if not _inside(box, width, height, 4.0):
             return False
         if any(_overlap(box, b, 3.0) for b in reserves):
             return False
+        bx0, by0, bw, bh = box
+        bx1, by1 = bx0 + bw, by0 + bh
         for j, pth in enumerate(paths):
             if j == own_idx:
+                continue
+            pa = path_aabbs[j]
+            if pa is not None and (pa[2] < bx0 or pa[0] > bx1 or pa[3] < by0 or pa[1] > by1):
                 continue
             if any(_segment_box(a, b, box) for a, b in zip(pth, pth[1:])):
                 return False
@@ -1335,12 +1520,17 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
     order = sorted(range(len(rows)), key=lambda i: (len(on_path_candidates[i]), pair_meta[i][0]["index"]))
     placed_boxes = []
     placed_leaders = []
+    placed_leader_aabbs = []
     contacts = [None] * len(rows)
 
     def box_clears_dynamic(box, pad=3.0):
         if any(_overlap(box, b, pad) for b in placed_boxes):
             return False
-        for ldr in placed_leaders:
+        bx0, by0, bw, bh = box
+        bx1, by1 = bx0 + bw, by0 + bh
+        for ldr, la in zip(placed_leaders, placed_leader_aabbs):
+            if la is not None and (la[2] < bx0 or la[0] > bx1 or la[3] < by0 or la[1] > by1):
+                continue
             if any(_segment_box(a, b, box) for a, b in zip(ldr, ldr[1:])):
                 return False
         return True
@@ -1439,6 +1629,7 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
         placed_boxes.append(box)
         if ldr is not None:
             placed_leaders.append(ldr)
+            placed_leader_aabbs.append(_path_aabb(ldr))
         entry = dict(
             index=row["index"], number=_number(row), row=row,
             points=pth, label=pt, label_bounds=box, radius=rad,
@@ -1489,14 +1680,52 @@ def _radial_compact_nodes(movable_nodes, anchor_for, all_nodes, core, width, hei
     eff_core_pad = pad if core_pad is None else float(core_pad)
     moved_count = 0
     by_node = defaultdict(list)
-    for pair in pairs:
-        by_node[id(pair[1])].append(pair)
-        by_node[id(pair[2])].append(pair)
+    for idx, pair in enumerate(pairs):
+        by_node[id(pair[1])].append(idx)
+        by_node[id(pair[2])].append(idx)
 
     ordered = sorted(
         movable_nodes,
         key=lambda n: (math.dist(n["center"], anchor_for(n)), n.get("occurrence", n["key"])),
     )
+
+    orig_ports = [_endpoints(*p) for p in pairs]
+    port_aabbs = [_path_aabb(pt) for pt in orig_ports]
+    eps = _EPS
+
+    def _pair_cross_sum(indices_a, ports_a, aabbs_a, indices_b, ports_b, aabbs_b):
+        total = 0
+        for pos_a, idx_a in enumerate(indices_a):
+            pa = ports_a[pos_a]
+            aa = aabbs_a[pos_a]
+            if aa is None:
+                continue
+            ax0, ay0, ax1, ay1 = aa
+            for pos_b, idx_b in enumerate(indices_b):
+                ab = aabbs_b[pos_b]
+                if ab is None or ax1 + eps < ab[0] or ab[2] + eps < ax0 or ay1 + eps < ab[1] or ab[3] + eps < ay0:
+                    continue
+                pb = ports_b[pos_b]
+                total += (pair_metrics(pa, pb) if idx_a < idx_b else pair_metrics(pb, pa))[0]
+        return total
+
+    def _self_cross_sum(indices, ports, aabbs):
+        total = 0
+        m = len(indices)
+        for i in range(m):
+            aa = aabbs[i]
+            if aa is None:
+                continue
+            pa = ports[i]
+            idx_a = indices[i]
+            ax0, ay0, ax1, ay1 = aa
+            for j in range(i + 1, m):
+                ab = aabbs[j]
+                if ab is None or ax1 + eps < ab[0] or ab[2] + eps < ax0 or ay1 + eps < ab[1] or ab[3] + eps < ay0:
+                    continue
+                pb = ports[j]
+                total += (pair_metrics(pa, pb) if idx_a < indices[j] else pair_metrics(pb, pa))[0]
+        return total
 
     for node in ordered:
         _layout_checkpoint()
@@ -1507,15 +1736,31 @@ def _radial_compact_nodes(movable_nodes, anchor_for, all_nodes, core, width, hei
         if dist0 < 8.0:
             continue
         ux, uy = dx0 / dist0, dy0 / dist0
-        own_pairs = by_node.get(id(node), ())
-        orig_ports = [_endpoints(*p) for p in pairs]
-        base_cross = port_objective(orig_ports)[0]
-        own_orig_dists = [math.dist(*_endpoints(*p)) for p in own_pairs]
+        own_indices = by_node.get(id(node), ())
+        own_set = set(own_indices)
+        other_indices = [idx for idx in range(len(pairs)) if idx not in own_set]
+        own_orig_ports = [orig_ports[idx] for idx in own_indices]
+        own_orig_aabbs = [port_aabbs[idx] for idx in own_indices]
+        other_ports = [orig_ports[idx] for idx in other_indices]
+        other_aabbs = [port_aabbs[idx] for idx in other_indices]
+        base_own_cross = (
+            _self_cross_sum(own_indices, own_orig_ports, own_orig_aabbs)
+            + _pair_cross_sum(own_indices, own_orig_ports, own_orig_aabbs, other_indices, other_ports, other_aabbs)
+        )
+        own_pairs = [pairs[idx] for idx in own_indices]
+        own_orig_dists = [math.dist(*pt) for pt in own_orig_ports]
         other_nodes = [o for o in all_nodes if o is not node]
         other_bodies = [o["bounds"] for o in other_nodes]
         other_titles = [o["title"]["bounds"] for o in other_nodes] if with_titles else []
-        nearby_others = [o for o in other_nodes if with_titles and "layout_center" in o["title"]
-                         and math.dist(o["center"], node["center"]) < 260.0]
+        nearby_specs = []
+        if with_titles:
+            node_pos = all_nodes.index(node)
+            for o in other_nodes:
+                if "layout_center" in o["title"] and math.dist(o["center"], node["center"]) < 260.0:
+                    obs_list = [x["bounds"] for x in all_nodes if x is not o]
+                    o_pos = all_nodes.index(o)
+                    slot_idx = node_pos if node_pos < o_pos else node_pos - 1
+                    nearby_specs.append((o["bounds"], o["title"]["bounds"], obs_list, slot_idx))
 
         def can_move(step):
             dx, dy = ux * step, uy * step
@@ -1547,13 +1792,17 @@ def _radial_compact_nodes(movable_nodes, anchor_for, all_nodes, core, width, hei
                         return False
                     if not title_is_adjacent(nb, nt, other_bodies):
                         return False
-                for other in nearby_others:
-                    ob_others = [nb if x is node else x["bounds"] for x in all_nodes if x is not other]
-                    if not title_is_adjacent(other["bounds"], other["title"]["bounds"], ob_others):
+                for ob_b, ob_t, obs_list, slot_idx in nearby_specs:
+                    old_b = obs_list[slot_idx]
+                    obs_list[slot_idx] = nb
+                    ok = title_is_adjacent(ob_b, ob_t, obs_list)
+                    obs_list[slot_idx] = old_b
+                    if not ok:
                         return False
             # Ensure contacts attached to this node keep clear length and do not create new crossings.
-            for pair, orig_d in zip(own_pairs, own_orig_dists):
-                s, e = _endpoints(*pair)
+            moved_own = []
+            moved_aabbs = []
+            for pair, (s, e), orig_d in zip(own_pairs, own_orig_ports, own_orig_dists):
                 if pair[1] is node:
                     s = (s[0] + dx, s[1] + dy)
                 if pair[2] is node:
@@ -1568,14 +1817,13 @@ def _radial_compact_nodes(movable_nodes, anchor_for, all_nodes, core, width, hei
                         continue
                     if _segment_box(s, e, o["bounds"]):
                         return False
-            new_ports = []
-            for pair, (s, e) in zip(pairs, orig_ports):
-                if pair[1] is node:
-                    s = (s[0] + dx, s[1] + dy)
-                if pair[2] is node:
-                    e = (e[0] + dx, e[1] + dy)
-                new_ports.append((s, e))
-            if port_objective(new_ports)[0] > base_cross:
+                moved_own.append((s, e))
+                moved_aabbs.append(_path_aabb((s, e)))
+            new_own_cross = (
+                _self_cross_sum(own_indices, moved_own, moved_aabbs)
+                + _pair_cross_sum(own_indices, moved_own, moved_aabbs, other_indices, other_ports, other_aabbs)
+            )
+            if new_own_cross > base_own_cross:
                 return False
             return True
 
@@ -1591,8 +1839,18 @@ def _radial_compact_nodes(movable_nodes, anchor_for, all_nodes, core, width, hei
             else:
                 hi = mid
         if lo >= 2.0:
-            _move(node, ux * lo, uy * lo)
+            mdx, mdy = ux * lo, uy * lo
+            _move(node, mdx, mdy)
             moved_count += 1
+            for idx in own_indices:
+                pair = pairs[idx]
+                s, e = orig_ports[idx]
+                if pair[1] is node:
+                    s = (s[0] + mdx, s[1] + mdy)
+                if pair[2] is node:
+                    e = (e[0] + mdx, e[1] + mdy)
+                orig_ports[idx] = (s, e)
+                port_aabbs[idx] = _path_aabb((s, e))
     return moved_count
 
 
@@ -1843,38 +2101,39 @@ def layout_peptide(model, width=1000, detail_index=None, *,
                          consolidate_receptors=consolidate_receptors,
                          show_index=show_index)
 
-    last = None
-    for attempt in range(7):
-        _layout_checkpoint()
-        if height+attempt*160. > 24000:
-            raise ValueError("完整接触图超过画布上限；请增大图宽或缩小目标范围，未省略任何接触。")
-        try:
-            actual_height = height+attempt*160.
-            assignments = _peptide_assignments(model, width, actual_height)
-            return choose_routed_assignment(assignments[0], assignments,
-                lambda state: build_overview(width, actual_height, state),
-                max_extra=1 if len(rows) > 26 else 3)
-        except _NoSpace as error:
-            last = error
-            if attempt == 2 and inner_count > 12:
-                # Many inner structures need horizontal caption strips beside
-                # the protected centre. Height alone cannot open those strips.
-                # Allow three compact heights first, then try two bounded
-                # wider canvases; successful compact plans remain identical.
-                wide_width = min(16000., max(width*1.8, inner_count*80.+280.))
-                wide_height = max(height+640., inner_count*80.+280.)
-                initial = _peptide_orders(model)
-                for extra in (0., 160.):
-                    retry_width = min(16000., wide_width+extra)
-                    retry_height = wide_height+extra
-                    if retry_height > 24000.:
-                        continue
-                    try:
-                        plan = choose_routed_assignment(initial, [initial],
-                            lambda state: build_overview(retry_width, retry_height, state), max_extra=0)
-                        plan["diagnostics"].update(aspect_fallback=True,
-                            requested_width=width, aspect_inner_sites=inner_count)
-                        return plan
-                    except _NoSpace as wide_error:
-                        last = wide_error
-    raise ValueError("完整接触图排布空间不足；请增大图宽或选择更小的目标。{}".format(last or ""))
+    with _fragment_memo_scope():
+        last = None
+        for attempt in range(7):
+            _layout_checkpoint()
+            if height+attempt*160. > 24000:
+                raise ValueError("完整接触图超过画布上限；请增大图宽或缩小目标范围，未省略任何接触。")
+            try:
+                actual_height = height+attempt*160.
+                assignments = _peptide_assignments(model, width, actual_height)
+                return choose_routed_assignment(assignments[0], assignments,
+                    lambda state: build_overview(width, actual_height, state),
+                    max_extra=1 if len(rows) > 26 else 3)
+            except _NoSpace as error:
+                last = error
+                if attempt == 2 and inner_count > 12:
+                    # Many inner structures need horizontal caption strips beside
+                    # the protected centre. Height alone cannot open those strips.
+                    # Allow three compact heights first, then try two bounded
+                    # wider canvases; successful compact plans remain identical.
+                    wide_width = min(16000., max(width*1.8, inner_count*80.+280.))
+                    wide_height = max(height+640., inner_count*80.+280.)
+                    initial = _peptide_orders(model)
+                    for extra in (0., 160.):
+                        retry_width = min(16000., wide_width+extra)
+                        retry_height = wide_height+extra
+                        if retry_height > 24000.:
+                            continue
+                        try:
+                            plan = choose_routed_assignment(initial, [initial],
+                                lambda state: build_overview(retry_width, retry_height, state), max_extra=0)
+                            plan["diagnostics"].update(aspect_fallback=True,
+                                requested_width=width, aspect_inner_sites=inner_count)
+                            return plan
+                        except _NoSpace as wide_error:
+                            last = wide_error
+        raise ValueError("完整接触图排布空间不足；请增大图宽或选择更小的目标。{}".format(last or ""))

@@ -11,7 +11,8 @@ from functools import lru_cache
 import bisect
 import math
 
-from .diagram_routes import optimize_contact_routes, pair_metrics, obstacle_counts, _layout_checkpoint
+from .diagram_routes import (optimize_contact_routes, pair_metrics, obstacle_counts,
+                             _EPS, _layout_checkpoint)
 from .diagram_placement import (port_objective, swapped_orders, search_assignments,
                                 choose_routed_assignment, refine_contact_labels)
 from .ligand_layout import residue_key, _acyclic_bridges
@@ -21,7 +22,8 @@ from .peptide_layout import (_NoSpace, _box, _mean, _overlap, _inside, _number,
                              _endpoints, _segment_box, _route, _rank_label_routes,
                              _detail, _relax_circular_arc_positions,
                              _route_and_label_contacts, _radial_compact_nodes,
-                             _translate_plan_elements, _content_bbox)
+                             _translate_plan_elements, _content_bbox,
+                             _fragment_memo_scope, _copy_node)
 
 
 def build_small_molecule_model(structure, rows, candidate, visible_indices=None):
@@ -591,10 +593,10 @@ def _contour_slots_and_order(ligand, by_receptor, fragments, *, compact_receptor
         est_depths.append(min(bw, bh) * 0.5)
     avg_depth = sum(est_depths) / len(est_depths)
     # Keep ideal chemical contact length in the tight 85-115 px band.
-    base_radius = (88.0 if compact_receptors else 98.0) + avg_depth * 0.55 + extra_radius
+    base_radius = (88.0 if compact_receptors else 98.0) + avg_depth * 0.55
     hull_perim = _OffsetContour(hull, 1.0).hull_perimeter
     needed_perim = sum(est_widths.values()) * 1.08
-    radius = max(base_radius, (needed_perim - hull_perim) / math.tau)
+    radius = max(base_radius, (needed_perim - hull_perim) / math.tau) + extra_radius
     contour = _OffsetContour(hull, radius)
 
     projected = []
@@ -610,34 +612,63 @@ def _contour_slots_and_order(ligand, by_receptor, fragments, *, compact_receptor
     return ordered_keys, slots, anchors
 
 
+class _LazySlotCache:
+    """Shared per-attempt cache computing each (receptor, slot) fragment at most once."""
+
+    def __init__(self, keys, slots, grouped, ligand, fragments, anchors, *, compact_receptors=False):
+        self._slots = slots
+        self._grouped = grouped
+        self._ligand = ligand
+        self._fragments = fragments
+        self._anchors = anchors
+        self._compact = compact_receptors
+        self._box_w = 152.0 if compact_receptors else 174.0
+        self._box_h = 128.0 if compact_receptors else 142.0
+        self._nodes = {}
+        self._key_meta = {}
+        for key in keys:
+            ids = list(dict.fromkeys(i for row in grouped[key] for i in row["receptor_ids"]))
+            c_targets = []
+            for row in grouped[key]:
+                lpt = _mean(row["ligand_ids"], ligand["positions"])
+                for rid in row["receptor_ids"]:
+                    c_targets.append((rid, lpt))
+            self._key_meta[key] = (ids, c_targets)
+
+    def _build(self, key, slot):
+        ids, c_targets = self._key_meta[key]
+        anc = self._anchors[key]
+        point, normal = self._slots[slot]
+        dx, dy = anc[0] - point[0], anc[1] - point[1]
+        dlen = math.hypot(dx, dy)
+        if dlen > 1e-6:
+            direction = (dx / dlen - 0.35 * normal[0], dy / dlen - 0.35 * normal[1])
+        else:
+            direction = (-normal[0], -normal[1])
+        node = _new_fragment(
+            key, self._fragments[key], point,
+            (point[0] - self._box_w * 0.5, point[1] - self._box_h * 0.5, self._box_w, self._box_h),
+            direction, ids, "receptor:" + key, "receptor",
+            max_scale=23.0, compact_backbone=self._compact,
+            contact_targets=c_targets,
+        )
+        self._nodes[key, slot] = node
+        return node
+
+    def __getitem__(self, item):
+        node = self._nodes.get(item)
+        if node is None:
+            node = self._build(*item)
+        return node
+
+    def get_copy(self, key, slot):
+        return _copy_node(self[key, slot])
+
+
 def _receptor_slot_cache(keys, slots, grouped, ligand, fragments, anchors, *, compact_receptors=False):
-    cache = {}
-    box_w = 152.0 if compact_receptors else 174.0
-    box_h = 128.0 if compact_receptors else 142.0
-    for key in keys:
-        ids = list(dict.fromkeys(i for row in grouped[key] for i in row["receptor_ids"]))
-        anc = anchors[key]
-        c_targets = []
-        for row in grouped[key]:
-            lpt = _mean(row["ligand_ids"], ligand["positions"])
-            for rid in row["receptor_ids"]:
-                c_targets.append((rid, lpt))
-        for slot, (point, normal) in enumerate(slots):
-            # Aim receptor toward its actual ligand anchor (blended gently with inward normal).
-            dx, dy = anc[0] - point[0], anc[1] - point[1]
-            dlen = math.hypot(dx, dy)
-            if dlen > 1e-6:
-                direction = (dx / dlen - 0.35 * normal[0], dy / dlen - 0.35 * normal[1])
-            else:
-                direction = (-normal[0], -normal[1])
-            cache[key, slot] = _new_fragment(
-                key, fragments[key], point,
-                (point[0] - box_w * 0.5, point[1] - box_h * 0.5, box_w, box_h),
-                direction, ids, "receptor:" + key, "receptor",
-                max_scale=23.0, compact_backbone=compact_receptors,
-                contact_targets=c_targets,
-            )
-    return cache
+    lazy = _LazySlotCache(keys, slots, grouped, ligand, fragments, anchors,
+                          compact_receptors=compact_receptors)
+    return {(key, slot): lazy[key, slot] for key in keys for slot in range(len(slots))}
 
 
 def _contour_neighbours(order):
@@ -661,13 +692,19 @@ def _contour_neighbours(order):
                     yield trial
 
 
-def _work_canvas(width, height):
+def _work_canvas(width, height, *, receptor_count=0, extra_radius=0.0):
     """Shared virtual canvas so slot assignment and overview use identical contour slots."""
-    return max(width + 320.0, 1400.0), max(height + 320.0, 1400.0)
+    base_w = max(width + 320.0, 1400.0)
+    base_h = max(height + 320.0, 1400.0)
+    if receptor_count >= 28 or extra_radius > 0.0:
+        span = max(base_w, base_h) + extra_radius * 2.0
+        return span, max(base_h + extra_radius * 2.0, span)
+    return base_w, base_h
 
 
-def _small_assignments(model, width, height, *, compact_receptors=False, extra_radius=0.0):
-    work_w, work_h = _work_canvas(width, height)
+def _build_slot_context(model, width, height, *, compact_receptors=False, extra_radius=0.0, receptor_count=0):
+    """Compute central fragment, contour slots, and lazy receptor cache once per attempt."""
+    work_w, work_h = _work_canvas(width, height, receptor_count=receptor_count, extra_radius=extra_radius)
     ligand = _central_fragment(model, work_w, work_h)
     grouped = defaultdict(list)
     for row in model["rows"]:
@@ -676,24 +713,76 @@ def _small_assignments(model, width, height, *, compact_receptors=False, extra_r
         ligand, grouped, model["fragments"],
         compact_receptors=compact_receptors, extra_radius=extra_radius,
     )
+    cache = _LazySlotCache(keys, slots, grouped, ligand, model["fragments"], anchors,
+                           compact_receptors=compact_receptors)
+    return dict(work_w=work_w, work_h=work_h, ligand=ligand, grouped=grouped,
+                keys=keys, slots=slots, anchors=anchors, cache=cache)
+
+
+def _small_assignments(model, width, height, *, compact_receptors=False, extra_radius=0.0, _ctx=None):
+    ctx = _ctx or _build_slot_context(
+        model, width, height, compact_receptors=compact_receptors, extra_radius=extra_radius,
+    )
+    keys = ctx["keys"]
     if len(keys) <= 1:
         return [tuple(keys)]
-    cache = _receptor_slot_cache(keys, slots, grouped, ligand, model["fragments"], anchors,
-                                 compact_receptors=compact_receptors)
+    ligand, grouped, slots, anchors, cache = (
+        ctx["ligand"], ctx["grouped"], ctx["slots"], ctx["anchors"], ctx["cache"],
+    )
+    slot_data = {}
+    cross_cache = {}
+    eps = _EPS
 
-    def score(order):
-        paths = [_endpoints(row, ligand, cache[key, slot])
-                 for slot, key in enumerate(order) for row in grouped[key]]
-        cross, length = port_objective(paths)
-        # Mild normal alignment penalty prefers placing each receptor facing its own anchor normal.
-        ang_pen = 0.0
-        for slot, key in enumerate(order):
+    def get_slot_data(key, slot):
+        entry = slot_data.get((key, slot))
+        if entry is None:
+            rec = cache[key, slot]
+            paths = tuple(_endpoints(row, ligand, rec) for row in grouped[key])
+            aabbs = tuple(
+                (a[0] if a[0] < b[0] else b[0], a[1] if a[1] < b[1] else b[1],
+                 b[0] if b[0] > a[0] else a[0], b[1] if b[1] > a[1] else a[1])
+                for a, b in paths
+            )
+            dists = tuple(math.dist(a, b) for a, b in paths)
             pt, nrm = slots[slot]
             anc = anchors[key]
             vx, vy = pt[0] - anc[0], pt[1] - anc[1]
             vl = math.hypot(vx, vy) or 1.0
             dot = (vx * nrm[0] + vy * nrm[1]) / vl
-            ang_pen += 14.0 * max(0.0, 1.0 - dot)
+            ang = 14.0 * max(0.0, 1.0 - dot)
+            entry = (paths, aabbs, dists, ang)
+            slot_data[key, slot] = entry
+        return entry
+
+    def score(order):
+        _layout_checkpoint()
+        all_paths = []
+        all_aabbs = []
+        length = 0.0
+        ang_pen = 0.0
+        for slot, key in enumerate(order):
+            paths, aabbs, dists, ang = get_slot_data(key, slot)
+            all_paths.extend(paths)
+            all_aabbs.extend(aabbs)
+            for d in dists:
+                length += d
+            ang_pen += ang
+        cross = 0
+        m = len(all_paths)
+        for i in range(m):
+            ax0, ay0, ax1, ay1 = all_aabbs[i]
+            pa = all_paths[i]
+            for j in range(i + 1, m):
+                bx0, by0, bx1, by1 = all_aabbs[j]
+                if ax1 + eps < bx0 or bx1 + eps < ax0 or ay1 + eps < by0 or by1 + eps < ay0:
+                    continue
+                pb = all_paths[j]
+                ck = (pa, pb)
+                c = cross_cache.get(ck)
+                if c is None:
+                    c = pair_metrics(pa, pb)[0]
+                    cross_cache[ck] = c
+                cross += c
         return cross, round(length + ang_pen, 6)
 
     shifts = [tuple(keys[shift:] + keys[:shift]) for shift in range(len(keys))]
@@ -702,30 +791,22 @@ def _small_assignments(model, width, height, *, compact_receptors=False, extra_r
 
 
 def _overview(model, width, height, placement=None, *,
-              compact_receptors=False, show_index=True, extra_radius=0.0):
+              compact_receptors=False, show_index=True, extra_radius=0.0, _ctx=None):
     rows = model["rows"]
-    fragments = model["fragments"]
-    # Work in a spacious virtual canvas so contour anchoring & compaction are never wall-crushed,
-    # then crop tightly around the finished content.
-    work_w, work_h = _work_canvas(width, height)
-    ligand = _central_fragment(model, work_w, work_h)
+    ctx = _ctx or _build_slot_context(
+        model, width, height, compact_receptors=compact_receptors, extra_radius=extra_radius,
+    )
+    work_w, work_h = ctx["work_w"], ctx["work_h"]
+    ligand = _copy_node(ctx["ligand"])
     core = _union([ligand["bounds"], ligand["title"]["bounds"]])
     lig_center = (ligand["bounds"][0] + ligand["bounds"][2] * 0.5,
                   ligand["bounds"][1] + ligand["bounds"][3] * 0.5)
-    by_receptor = defaultdict(list)
-    for row in rows:
-        by_receptor[row["receptorFragment"]].append(row)
-    ordered_keys, slots, anchors = _contour_slots_and_order(
-        ligand, by_receptor, fragments,
-        compact_receptors=compact_receptors, extra_radius=extra_radius,
-    )
+    ordered_keys, anchors, cache = ctx["keys"], ctx["anchors"], ctx["cache"]
     if placement is not None and len(placement) == len(ordered_keys):
         assigned = tuple(placement)
     else:
         assigned = tuple(ordered_keys)
-    cache = _receptor_slot_cache(ordered_keys, slots, by_receptor, ligand, fragments, anchors,
-                                 compact_receptors=compact_receptors)
-    receptors = {key: cache[key, slot] for slot, key in enumerate(assigned)}
+    receptors = {key: cache.get_copy(key, slot) for slot, key in enumerate(assigned)}
     outer = [receptors[key] for key in assigned]
 
     _resolve_nodes(outer, core, work_w, work_h)
@@ -846,28 +927,36 @@ def layout_small_molecule(model, width=1000, detail_index=None, *,
         return _detail(model, width, row)
     count = len({r["receptorFragment"] for r in rows})
     height = max(620., 400. + count * 30., 420. + len(rows) * 12.)
+    if count >= 28:
+        height = max(height, 400. + count * 48.)
     if not rows:
         height = 420.
-    for attempt in range(7):
-        _layout_checkpoint()
-        if height + attempt * 180. > 24000:
-            raise ValueError("完整接触图超过画布上限；请缩小目标范围，未省略任何接触。")
-        try:
-            actual_height = height + attempt * 180.
-            extra_r = attempt * 34.0
-            assignments = _small_assignments(
-                model, width, actual_height,
-                compact_receptors=compact_receptors, extra_radius=extra_r,
-            )
-            return choose_routed_assignment(
-                assignments[0], assignments,
-                lambda state: _overview(
-                    model, width, actual_height, state,
-                    compact_receptors=compact_receptors, show_index=show_index,
-                    extra_radius=extra_r,
-                ),
-                max_extra=1 if len(rows) > 26 else 3,
-            )
-        except _NoSpace:
-            if attempt == 6:
-                raise ValueError("无法在完整画布中清晰放置全部结构，请缩小目标范围。")
+    with _fragment_memo_scope():
+        for attempt in range(7):
+            _layout_checkpoint()
+            if height + attempt * 180. > 24000:
+                raise ValueError("完整接触图超过画布上限；请缩小目标范围，未省略任何接触。")
+            try:
+                actual_height = height + attempt * 180.
+                extra_r = (max(0, count - 26) * 14.0 + attempt * 48.0) if count >= 28 else attempt * 34.0
+                ctx = _build_slot_context(
+                    model, width, actual_height,
+                    compact_receptors=compact_receptors, extra_radius=extra_r,
+                    receptor_count=count,
+                )
+                assignments = _small_assignments(
+                    model, width, actual_height,
+                    compact_receptors=compact_receptors, extra_radius=extra_r, _ctx=ctx,
+                )
+                return choose_routed_assignment(
+                    assignments[0], assignments,
+                    lambda state: _overview(
+                        model, width, actual_height, state,
+                        compact_receptors=compact_receptors, show_index=show_index,
+                        extra_radius=extra_r, _ctx=ctx,
+                    ),
+                    max_extra=1 if len(rows) > 26 else 3,
+                )
+            except _NoSpace:
+                if attempt == 6:
+                    raise ValueError("无法在完整画布中清晰放置全部结构，请缩小目标范围。")
