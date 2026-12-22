@@ -315,16 +315,11 @@ class EnsembleJob(QtCore.QObject):
             if self._native_gone.is_set():
                 self._running = False
                 return
-        for _ in range(2):
-            if not self.can_submit:
-                break
-            before = self._inflight
+        if self.can_submit:
             self.input_needed.emit()
             if self._native_gone.is_set():
                 self._running = False
                 return
-            if self._inflight == before:
-                break
         if self._wake_reader is None:
             self._poll_timer.setInterval(0 if self.can_submit else 1)
         elif self.can_submit or (self._closed_input and not self._inflight and not self._drained):
