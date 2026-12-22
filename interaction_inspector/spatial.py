@@ -56,6 +56,8 @@ def _kernel(first_count, second_count):
         return 'cube'
     if larger >= 2048 and smaller <= 64:
         return 'query'
+    if larger >= 2048 and smaller >= 128:
+        return 'cell'
     return 'grid'
 
 
@@ -76,7 +78,10 @@ def nearby(first, second, cutoff, scan_progress=None, check_cancel=None):
     method = 'grid' if _SEARCH_BACKEND.get() == 'grid' else _kernel(len(first), len(second))
     np = _numpy() if method != 'grid' else None
     if np is not None:
-        yield from _vector(first, second, cutoff, method, np, scan_progress, check_cancel)
+        if method == 'cell':
+            yield from _vector_cell(first, second, cutoff, np, scan_progress, check_cancel)
+        else:
+            yield from _vector(first, second, cutoff, method, np, scan_progress, check_cancel)
     else:
         yield from _grid(first, second, cutoff, scan_progress, check_cancel)
 
@@ -274,6 +279,175 @@ def _vector(first, second, cutoff, method, np, scan_progress, check_cancel):
                     check_cancel()
                 other_id, other = indexed[begin+position]
                 distance = math.dist(coords, other)
+                if distance <= cutoff:
+                    yield (other_id, endpoint, distance) if reverse else (endpoint, other_id, distance)
+    if scan_progress is not None:
+        scan_progress(1)
+
+
+def _vector_cell(first, second, cutoff, np, scan_progress, check_cancel):
+    """Sorted NumPy cell-list prefilter with exact float64 scalar recheck.
+
+    NumPy only rejects points outside the conservative overlap box and cell
+    neighborhood; every surviving pair is verified with ``math.dist <= cutoff``.
+    Extreme coordinate ratios fall back to ``_grid`` cleanly.
+    """
+    reverse = len(first) > len(second)
+    queries, indexed = (second, first) if reverse else (first, second)
+    q_pts = _points(np, queries, check_cancel)
+    i_pts = _points(np, indexed, check_cancel)
+    limit = math.nextafter(cutoff, math.inf)
+    step = cutoff * (1.0 + 1e-7)
+    if step <= limit:
+        step = math.nextafter(limit, math.inf)
+    if not (math.isfinite(limit) and math.isfinite(step) and step > 0.0):
+        yield from _grid(first, second, cutoff, scan_progress, check_cancel)
+        return
+
+    with np.errstate(over='ignore', invalid='ignore', under='ignore'):
+        q_lo = q_pts.min(axis=0)
+        q_hi = q_pts.max(axis=0)
+        i_lo = i_pts.min(axis=0)
+        i_hi = i_pts.max(axis=0)
+        q_box_lo = np.nextafter(i_lo - limit, -np.inf)
+        q_box_hi = np.nextafter(i_hi + limit, np.inf)
+        i_box_lo = np.nextafter(q_lo - limit, -np.inf)
+        i_box_hi = np.nextafter(q_hi + limit, np.inf)
+        if not (np.isfinite(q_box_lo).all() and np.isfinite(q_box_hi).all()
+                and np.isfinite(i_box_lo).all() and np.isfinite(i_box_hi).all()):
+            yield from _grid(first, second, cutoff, scan_progress, check_cancel)
+            return
+        q_mask = ((q_pts[:, 0] >= q_box_lo[0]) & (q_pts[:, 0] <= q_box_hi[0])
+                  & (q_pts[:, 1] >= q_box_lo[1]) & (q_pts[:, 1] <= q_box_hi[1])
+                  & (q_pts[:, 2] >= q_box_lo[2]) & (q_pts[:, 2] <= q_box_hi[2]))
+        i_mask = ((i_pts[:, 0] >= i_box_lo[0]) & (i_pts[:, 0] <= i_box_hi[0])
+                  & (i_pts[:, 1] >= i_box_lo[1]) & (i_pts[:, 1] <= i_box_hi[1])
+                  & (i_pts[:, 2] >= i_box_lo[2]) & (i_pts[:, 2] <= i_box_hi[2]))
+        q_idx = np.flatnonzero(q_mask)
+        i_idx = np.flatnonzero(i_mask)
+        if len(q_idx) == 0 or len(i_idx) == 0:
+            if check_cancel is not None:
+                check_cancel()
+            if scan_progress is not None:
+                scan_progress(1)
+            return
+        qa = q_pts[q_idx]
+        ib = i_pts[i_idx]
+        origin = np.minimum(qa.min(axis=0), ib.min(axis=0)) - step
+        hi_all = np.maximum(qa.max(axis=0), ib.max(axis=0))
+        spans = (hi_all - origin) / step
+        if not np.isfinite(spans).all() or float(spans.max()) > 1048576.0:
+            yield from _grid(first, second, cutoff, scan_progress, check_cancel)
+            return
+        cq = np.floor((qa - origin) / step).astype(np.int64)
+        ci = np.floor((ib - origin) / step).astype(np.int64)
+        dims = np.maximum(cq.max(axis=0), ci.max(axis=0)) + 3
+        dim_x, dim_y, dim_z = int(dims[0]), int(dims[1]), int(dims[2])
+        if dim_x <= 0 or dim_y <= 0 or dim_z <= 0 or dim_x * dim_y * dim_z >= (1 << 60):
+            yield from _grid(first, second, cutoff, scan_progress, check_cancel)
+            return
+        stride_y = dim_z
+        stride_x = dim_y * stride_y
+        key_i = ci[:, 0] * stride_x + ci[:, 1] * stride_y + ci[:, 2]
+        order = np.argsort(key_i, kind='stable')
+        sorted_keys = key_i[order]
+        key_q_base = cq[:, 0] * stride_x + cq[:, 1] * stride_y + cq[:, 2]
+
+    use_sq = 1e-150 < limit < 1e150
+    sq_limit = limit * limit * (1.0 + 1e-12) if use_sq else 0.0
+    distance_between = math.dist
+    scanned = 0
+    max_chunk_pairs = 65536
+
+    for offset_idx, (dx, dy, dz) in enumerate(_OFFSETS):
+        if check_cancel is not None:
+            check_cancel()
+        if scan_progress is not None:
+            scan_progress(offset_idx / 27.0)
+        delta_key = dx * stride_x + dy * stride_y + dz
+        target_keys = key_q_base + delta_key
+        lo_pos = np.searchsorted(sorted_keys, target_keys, side='left')
+        hi_pos = np.searchsorted(sorted_keys, target_keys, side='right')
+        counts = hi_pos - lo_pos
+        hits = np.flatnonzero(counts)
+        if len(hits) == 0:
+            continue
+        hit_counts = counts[hits]
+        hit_lo = lo_pos[hits]
+        n_hits = len(hits)
+        pos = 0
+        while pos < n_hits:
+            if check_cancel is not None:
+                check_cancel()
+            first_cnt = int(hit_counts[pos])
+            if first_cnt > max_chunk_pairs:
+                h_q = int(hits[pos])
+                q_row = qa[h_q]
+                start_i = int(hit_lo[pos])
+                end_i = start_i + first_cnt
+                for b0 in range(start_i, end_i, max_chunk_pairs):
+                    if check_cancel is not None:
+                        check_cancel()
+                    local_i = order[b0:min(b0 + max_chunk_pairs, end_i)]
+                    with np.errstate(over='ignore', invalid='ignore', under='ignore'):
+                        diff = ib[local_i] - q_row
+                        if use_sq:
+                            ok = (diff[:, 0] * diff[:, 0] + diff[:, 1] * diff[:, 1]
+                                  + diff[:, 2] * diff[:, 2]) <= sq_limit
+                        else:
+                            ok = ((np.abs(diff[:, 0]) <= limit)
+                                  & (np.abs(diff[:, 1]) <= limit)
+                                  & (np.abs(diff[:, 2]) <= limit))
+                    survivors = np.flatnonzero(ok)
+                    if len(survivors) == 0:
+                        continue
+                    qp = int(q_idx[h_q])
+                    endpoint, coords = queries[qp]
+                    for ip in i_idx[local_i[survivors]].tolist():
+                        scanned += 1
+                        if check_cancel is not None and (scanned & 255) == 0:
+                            check_cancel()
+                        other_id, other = indexed[ip]
+                        distance = distance_between(coords, other)
+                        if distance <= cutoff:
+                            yield (other_id, endpoint, distance) if reverse else (endpoint, other_id, distance)
+                pos += 1
+                continue
+            acc = first_cnt
+            end = pos + 1
+            while end < n_hits and acc + int(hit_counts[end]) <= max_chunk_pairs:
+                acc += int(hit_counts[end])
+                end += 1
+            chunk_hits = hits[pos:end]
+            chunk_counts = hit_counts[pos:end]
+            chunk_lo = hit_lo[pos:end]
+            pos = end
+            local_q = np.repeat(chunk_hits, chunk_counts)
+            starts = np.repeat(chunk_lo, chunk_counts)
+            cum = np.cumsum(chunk_counts) - chunk_counts
+            offs = np.arange(acc, dtype=np.intp) - np.repeat(cum, chunk_counts)
+            local_i = order[starts + offs]
+            with np.errstate(over='ignore', invalid='ignore', under='ignore'):
+                diff = qa[local_q] - ib[local_i]
+                if use_sq:
+                    ok = (diff[:, 0] * diff[:, 0] + diff[:, 1] * diff[:, 1]
+                          + diff[:, 2] * diff[:, 2]) <= sq_limit
+                else:
+                    ok = ((np.abs(diff[:, 0]) <= limit)
+                          & (np.abs(diff[:, 1]) <= limit)
+                          & (np.abs(diff[:, 2]) <= limit))
+            survivors = np.flatnonzero(ok)
+            if len(survivors) == 0:
+                continue
+            sq_list = q_idx[local_q[survivors]].tolist()
+            si_list = i_idx[local_i[survivors]].tolist()
+            for qp, ip in zip(sq_list, si_list):
+                scanned += 1
+                if check_cancel is not None and (scanned & 255) == 0:
+                    check_cancel()
+                endpoint, coords = queries[qp]
+                other_id, other = indexed[ip]
+                distance = distance_between(coords, other)
                 if distance <= cutoff:
                     yield (other_id, endpoint, distance) if reverse else (endpoint, other_id, distance)
     if scan_progress is not None:

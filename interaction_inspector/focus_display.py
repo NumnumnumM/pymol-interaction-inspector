@@ -3,6 +3,7 @@
 from collections import defaultdict
 from functools import wraps
 from math import ceil, sqrt, tan, radians
+from typing import NamedTuple
 
 from pymol import cgo, cmd
 from pymol.constants import repmasks
@@ -11,6 +12,41 @@ from .structure_guard import _pause_undo
 from . import residue_scene
 from .bond_geometry import draw_bond
 from .label_text import measure, append_text, text_backend
+
+_NATIVE_GET_MODEL = cmd.get_model
+
+
+class _FocusAtom(NamedTuple):
+    index: int
+    segi: str
+    chain: str
+    resi: str
+    resn: str
+    name: str
+    symbol: str
+    alt: str
+    coord: list
+
+
+def _read_focus_atoms(selection, state, *, include_bonds=False):
+    """Read focused residue atoms/bonds via C columnar APIs with get_model fallback."""
+    if cmd.get_model is _NATIVE_GET_MODEL and hasattr(cmd, "get_coords") and (not include_bonds or hasattr(cmd, "get_bonds")):
+        records = []
+        cmd.iterate_state(
+            state, selection,
+            "records.append((index,segi,chain,resi,resn,name,elem,alt))",
+            space={"records": records},
+        )
+        if not records:
+            return [], []
+        coords = cmd.get_coords(selection, state)
+        if coords is not None and len(coords) == len(records):
+            atoms = [_FocusAtom(*rec, coord) for rec, coord in zip(records, coords.tolist())]
+            bonds = list(cmd.get_bonds(selection, state) or ()) if include_bonds else []
+            return atoms, bonds
+    model = cmd.get_model(selection, state)
+    bonds = [(bond.index[0], bond.index[1], bond.order) for bond in model.bond] if include_bonds else []
+    return list(model.atom), bonds
 
 
 SIDE_COLORS = {"A": (1.0, .69, .34), "B": (.31, .83, .72)}
@@ -188,7 +224,8 @@ class FocusDisplay:
                 raise ValueError("分析来源对象已移除，请重新分析后定位。")
             state = result["object_states"][obj]
             part = _selection(obj, (a["index"] for a, _side in expected))
-            current = {a.index:a for a in cmd.get_model(part,state).atom}
+            part_atoms, _ = _read_focus_atoms(part, state, include_bonds=False)
+            current = {a.index: a for a in part_atoms}
             styles = {}
             for atom, side in expected:
                 actual = current.get(atom["index"])
@@ -196,11 +233,11 @@ class FocusDisplay:
                     or any(abs(x-y) > .002 for x,y in zip(actual.coord,atom["coord"]))):
                     raise ValueError("原子标识或坐标已改变，请重新分析后定位。")
                 styles[_residue(actual)] = side
-            model = cmd.get_model("(byres {})".format(part),state)
-            accepted = {a.index:a for a in model.atom if _residue(a) in styles and (obj,a.index) in self.scene.heavy_indices}
+            res_atoms, res_bonds = _read_focus_atoms("(byres {})".format(part), state, include_bonds=True)
+            accepted = {a.index: a for a in res_atoms if _residue(a) in styles and (obj, a.index) in self.scene.heavy_indices}
             chunks, points, neighbors, radii = defaultdict(list), defaultdict(list), defaultdict(list), {}
-            for bond in model.bond:
-                a,b = (model.atom[j] for j in bond.index)
+            for i_first, i_second, _order in res_bonds:
+                a, b = res_atoms[i_first], res_atoms[i_second]
                 if a.index in accepted and b.index in accepted and _residue(a)==_residue(b):
                     neighbors[a.index].append(b)
                     neighbors[b.index].append(a)
@@ -210,8 +247,8 @@ class FocusDisplay:
                 color = atom_color(atom.symbol,styles[_residue(atom)])
                 radius = max(.115,self._native_radii.get((obj,atom.index),0.)+.03)
                 chunks[key].extend([cgo.COLOR,*color,cgo.SPHERE,*atom.coord,radius])
-            for bond in model.bond:
-                a,b = (model.atom[j] for j in bond.index)
+            for i_first, i_second, order in res_bonds:
+                a, b = res_atoms[i_first], res_atoms[i_second]
                 if a.index not in accepted or b.index not in accepted or _residue(a)!=_residue(b):
                     continue
                 key = (obj,)+_residue(a)
@@ -219,9 +256,9 @@ class FocusDisplay:
                 radius = max(.12,self._native_radii.get((obj,a.index),0.)+.02,self._native_radii.get((obj,b.index),0.)+.02)
                 adjacent = [(a.coord,n.coord) for n in neighbors[a.index] if n.index!=b.index]
                 adjacent += [(b.coord,n.coord) for n in neighbors[b.index] if n.index!=a.index]
-                drawing, metadata = draw_bond(a.coord,b.coord,bond.order,radius,left,right,adjacent)
+                drawing, metadata = draw_bond(a.coord,b.coord,order,radius,left,right,adjacent)
                 chunks[key].extend(drawing)
-                metadata.update(object=obj,atom_indices=(a.index,b.index),residue=key,source_order=bond.order)
+                metadata.update(object=obj,atom_indices=(a.index,b.index),residue=key,source_order=order)
                 self._all_bonds.append(metadata)
                 for atom in (a,b):
                     radii[atom.index] = max(radius,radii.get(atom.index,0.))
