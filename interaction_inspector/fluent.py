@@ -2,20 +2,20 @@
 
 import ctypes
 import sys
+import weakref
 
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 
-# Application filters see every widget mutation, including thousands of action
-# and layout events while analysis results are published. Most need neither an
-# ownership walk nor a focus refresh.
+# Subtree-scoped filters intercept only plugin widgets instead of installing a
+# QApplication filter over all PyMOL widgets.
 _MENU_EVENTS = frozenset((QtCore.QEvent.Polish, QtCore.QEvent.Show))
 _FOCUS_GEOMETRY_EVENTS = frozenset((
     QtCore.QEvent.Move, QtCore.QEvent.Resize, QtCore.QEvent.Show, QtCore.QEvent.Hide,
     QtCore.QEvent.ParentChange, QtCore.QEvent.WindowActivate, QtCore.QEvent.WindowDeactivate,
 ))
 _INPUT_EVENTS = frozenset((QtCore.QEvent.KeyPress, QtCore.QEvent.MouseButtonPress, QtCore.QEvent.FocusIn))
-_OBSERVED_EVENTS = _MENU_EVENTS | _FOCUS_GEOMETRY_EVENTS | _INPUT_EVENTS
+_OBSERVED_EVENTS = _MENU_EVENTS | _FOCUS_GEOMETRY_EVENTS | _INPUT_EVENTS | frozenset((QtCore.QEvent.ChildAdded,))
 _KEYBOARD_FOCUS_REASONS = frozenset((QtCore.Qt.TabFocusReason, QtCore.Qt.BacktabFocusReason,
                                      QtCore.Qt.ShortcutFocusReason))
 
@@ -67,15 +67,48 @@ class FluentController(QtCore.QObject):
         self.focus_overlay = None
         self._overlays = {}
         self._menus = {}
+        self._installed = weakref.WeakSet()
         self._focus_timer = QtCore.QTimer(self)
         self._focus_timer.setSingleShot(True)
         self._focus_timer.timeout.connect(self.refresh_focus)
         application = QtWidgets.QApplication.instance()
-        application.installEventFilter(self)
-        application.focusChanged.connect(self._focus_changed)
+        if application is not None:
+            application.focusChanged.connect(self._focus_changed)
         panel.destroyed.connect(self._deactivate)
+        self._attach_subtree(panel)
+        self._sync_dock_title()
         for menu in panel.findChildren(QtWidgets.QMenu):
             self._prepare_menu(menu)
+
+    def _attach_subtree(self, root):
+        if root is None or not self._active:
+            return
+        stack = [root]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, _FocusRing) or cur in self._installed:
+                continue
+            try:
+                cur.installEventFilter(self)
+                self._installed.add(cur)
+                if isinstance(cur, QtWidgets.QMenu):
+                    self._prepare_menu(cur)
+                elif isinstance(cur, (QtWidgets.QPushButton, QtWidgets.QToolButton)):
+                    menu = cur.menu()
+                    if menu is not None:
+                        stack.append(menu)
+                for ch in cur.children():
+                    if isinstance(ch, QtWidgets.QWidget):
+                        stack.append(ch)
+            except RuntimeError:
+                pass
+
+    def _sync_dock_title(self):
+        dock = self._dock()
+        if dock is not None:
+            title = dock.titleBarWidget()
+            if title is not None:
+                self._attach_subtree(title)
 
     @property
     def animations_enabled(self):
@@ -95,13 +128,20 @@ class FluentController(QtCore.QObject):
 
     def _deactivate(self):
         self._active = False
-        application = QtWidgets.QApplication.instance()
-        if application is not None:
-            application.removeEventFilter(self)
+        for obj in list(self._installed):
+            try:
+                obj.removeEventFilter(self)
+            except RuntimeError:
+                pass
+        self._installed.clear()
         self._focus_timer.stop()
 
     def _focus_changed(self, _old, _new):
-        if self._active and (self.keyboard_mode or self.focus_overlay is not None):
+        try:
+            visible = self.panel.isVisible()
+        except RuntimeError:
+            visible = False
+        if self._active and visible and (self.keyboard_mode or self.focus_overlay is not None):
             self._focus_timer.start(0)
 
     def belongs(self, widget):
@@ -147,8 +187,16 @@ class FluentController(QtCore.QObject):
         kind = event.type()
         if kind not in _OBSERVED_EVENTS:
             return False
+        if kind == QtCore.QEvent.ChildAdded:
+            child = event.child()
+            if isinstance(child, QtWidgets.QWidget) and not isinstance(child, _FocusRing):
+                if self.belongs(watched):
+                    self._attach_subtree(child)
+            return False
         if not isinstance(watched, QtWidgets.QWidget) or isinstance(watched, _FocusRing):
             return False
+        if watched is self.panel and kind == QtCore.QEvent.ParentChange:
+            self._sync_dock_title()
         menu_event = isinstance(watched, QtWidgets.QMenu) and kind in _MENU_EVENTS
         focus_visible = self.keyboard_mode or self.focus_overlay is not None
         if not menu_event:

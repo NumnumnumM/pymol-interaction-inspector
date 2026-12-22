@@ -5,6 +5,7 @@ from pymol import cmd
 from .qt_compat import QtCore
 
 from . import bridge
+from .i18n import is_default_language, tr
 from .workspaces import source_objects, workspace_title
 
 
@@ -14,21 +15,21 @@ class WorkspaceMixin:
         box = self.workspace_selector
         box.blockSignals(True)
         box.clear()
-        box.addItem("新体系 · 选择分析目标", None)
+        box.addItem(tr("新体系 · 选择分析目标"), None)
         for name, entry in self._workspaces.items():
             title = entry.get("title") or workspace_title(entry["result"])
             if entry.get("stale"):
-                title += " · 旧快照"
-            box.addItem(title, name)
+                title += tr(" · 旧快照")
+            box.addItem(tr(title), name)
             result = entry["result"]
-            box.setItemData(box.count()-1, "{}\nA: {}\nB: {}\n{} 条接触".format(
-                title, result["selection_a"], result["selection_b"], len(result["interactions"])), QtCore.Qt.ToolTipRole)
+            box.setItemData(box.count()-1, tr("{}\nA: {}\nB: {}\n{} 条接触".format(
+                title, result["selection_a"], result["selection_b"], len(result["interactions"]))), QtCore.Qt.ToolTipRole)
         target = self.result.get("name") if self.result is not None else None
         box.setCurrentIndex(max(0, box.findData(target)))
         box.blockSignals(False)
         if hasattr(self, "workspace_count_badge"):
             count = len(self._workspaces)
-            self.workspace_count_badge.setText("{} 体系".format(count))
+            self.workspace_count_badge.setText(tr("{} 体系".format(count)))
             self.workspace_count_badge.setVisible(count > 0)
         self.clear_workspaces_action.setEnabled(bool(self._workspaces) and not self._busy)
         self._sync_extended_actions()
@@ -45,9 +46,9 @@ class WorkspaceMixin:
                                for side in ("a", "b")],
                     overlap_mode=self.result.get("overlap_mode", "auto"),
                     settings=dict(self.result["parameters"]), water=self.result.get("water_selection") or "",
-                    line_width=self.line_width.value(), label_mode=self.label_mode.currentData(),
-                    focus_mode=self.focus_mode.currentData(), radius=self.focus_radius.value(),
-                    lock_camera=self.lock_camera.isChecked(), atom_labels=self.atom_label_mode.currentData(),
+                    line_width=self._line_width_val(), label_mode=self._label_mode_val(),
+                    focus_mode=self._focus_mode_val(), radius=self._focus_radius_val(),
+                    lock_camera=self._lock_camera_val(), atom_labels=self._atom_labels_val(),
                     query=self.residue_search.text(), types=[k for k,v in self.filters.items() if v.isChecked()],
                     visible_indices=list(self.visible_indices),
                     evidence=self._evidence_filter, scope=deepcopy(self.selection_scope),
@@ -110,18 +111,7 @@ class WorkspaceMixin:
         for box, text in zip(self.selectors, ui.get("selectors", requested)):
             box.blockSignals(True); box.setCurrentText(text); box.blockSignals(False)
         settings = ui.get("settings", result["parameters"])
-        for key, spin in self.thresholds.items():
-            spin.blockSignals(True); spin.setValue(settings[key]); spin.blockSignals(False)
-        for widget, value in ((self.occupancy_policy, settings["occupancy_policy"]),
-                              (self.label_mode, ui.get("label_mode", "auto")),
-                              (self.focus_mode, ui.get("focus_mode", "local")),
-                              (self.atom_label_mode, ui.get("atom_labels", True))):
-            widget.blockSignals(True); widget.setCurrentIndex(widget.findData(value)); widget.blockSignals(False)
-        for widget, value in ((self.line_width, ui.get("line_width", bridge.DEFAULT_LINE_RADIUS)),
-                              (self.focus_radius, ui.get("radius", 5.0))):
-            widget.blockSignals(True); widget.setValue(value); widget.blockSignals(False)
-        self.lock_camera.blockSignals(True); self.lock_camera.setChecked(ui.get("lock_camera", False)); self.lock_camera.blockSignals(False)
-        self.water_selection.blockSignals(True); self.water_selection.setText(ui.get("water", result.get("water_selection") or "")); self.water_selection.blockSignals(False)
+        self._restore_workspace_settings(settings, ui)
         self.residue_search.blockSignals(True); self.residue_search.setText(ui.get("query", "")); self.residue_search.blockSignals(False)
         self._evidence_filter = ui.get("evidence")
         self.selection_scope = deepcopy(ui.get("scope"))
@@ -134,10 +124,10 @@ class WorkspaceMixin:
             if not self._source_stale:
                 bridge.set_visible(result, kind, button.isChecked())
         if not self._source_stale:
-            bridge.set_line_width(result, self.line_width.value())
-            bridge.set_label_mode(result, self.label_mode.currentData())
-            bridge.configure_focus(result, self.focus_mode.currentData(), self.focus_radius.value(),
-                                   self.lock_camera.isChecked(), atom_labels=self.atom_label_mode.currentData(), refresh=False)
+            bridge.set_line_width(result, self._line_width_val())
+            bridge.set_label_mode(result, self._label_mode_val())
+            bridge.configure_focus(result, self._focus_mode_val(), self._focus_radius_val(),
+                                   self._lock_camera_val(), atom_labels=self._atom_labels_val(), refresh=False)
         self.tabs.blockSignals(True); self.tabs.setCurrentWidget(ui.get("page", self.summary)); self.tabs.blockSignals(False)
         page = self.tabs.currentWidget()
         self.view_actions[page].setChecked(True)

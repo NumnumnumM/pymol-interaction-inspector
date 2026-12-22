@@ -330,11 +330,11 @@ class _ControlStyleController(QtCore.QObject):
             application._interaction_inspector_control_style = style
         self.style = style
         self._widgets = weakref.WeakSet()
+        self._installed = weakref.WeakSet()
         self._active = True
-        application.installEventFilter(self)
         panel.destroyed.connect(self._cleanup)
-        for widget in panel.findChildren(QtWidgets.QWidget):
-            self._apply(widget)
+        self._attach_subtree(panel)
+        self._sync_dock_title()
 
     def _belongs(self, widget):
         parent = self.panel.parentWidget()
@@ -353,18 +353,70 @@ class _ControlStyleController(QtCore.QObject):
             self._widgets.add(widget)
             widget.setStyle(self.style)
 
+    def _attach_subtree(self, root):
+        if root is None or not self._active:
+            return
+        stack = [root]
+        while stack:
+            cur = stack.pop()
+            if not isinstance(cur, QtWidgets.QWidget):
+                continue
+            self._apply(cur)
+            if cur not in self._installed:
+                try:
+                    cur.installEventFilter(self)
+                    self._installed.add(cur)
+                except RuntimeError:
+                    continue
+            if isinstance(cur, (QtWidgets.QPushButton, QtWidgets.QToolButton)):
+                try:
+                    menu = cur.menu()
+                    if menu is not None:
+                        stack.append(menu)
+                except RuntimeError:
+                    pass
+            try:
+                for ch in cur.children():
+                    if isinstance(ch, QtWidgets.QWidget):
+                        stack.append(ch)
+            except RuntimeError:
+                pass
+
+    def _sync_dock_title(self):
+        try:
+            parent = self.panel.parentWidget()
+        except RuntimeError:
+            return
+        title = parent.titleBarWidget() if isinstance(parent, QtWidgets.QDockWidget) else None
+        if title is not None:
+            self._attach_subtree(title)
+
     def eventFilter(self, watched, event):
-        if (self._active and isinstance(watched, QtWidgets.QWidget)
-                and event.type() in (QtCore.QEvent.Polish, QtCore.QEvent.Show, QtCore.QEvent.ParentChange)
-                and self._belongs(watched)):
-            self._apply(watched)
+        if not self._active:
+            return False
+        etype = event.type()
+        if etype == QtCore.QEvent.ChildAdded:
+            child = event.child()
+            if isinstance(child, QtWidgets.QWidget) and self._belongs(watched):
+                self._attach_subtree(child)
+        elif etype == QtCore.QEvent.ParentChange:
+            if watched is self.panel:
+                self._sync_dock_title()
+            elif isinstance(watched, QtWidgets.QWidget) and self._belongs(watched):
+                self._attach_subtree(watched)
+        elif etype in (QtCore.QEvent.Polish, QtCore.QEvent.Show):
+            if isinstance(watched, QtWidgets.QWidget) and self._belongs(watched):
+                self._apply(watched)
         return False
 
     def _cleanup(self):
         self._active = False
-        application = QtWidgets.QApplication.instance()
-        if application is not None:
-            application.removeEventFilter(self)
+        for obj in list(self._installed):
+            try:
+                obj.removeEventFilter(self)
+            except RuntimeError:
+                pass
+        self._installed.clear()
         self._widgets.clear()
 
 

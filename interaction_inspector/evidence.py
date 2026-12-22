@@ -5,7 +5,7 @@ from math import cos, radians, sin
 
 from .qt_compat import QtCore, QtGui, QtWidgets
 
-from .i18n import is_default_language, language_bus, retranslate_widget_tree, tr
+from .i18n import is_default_language, is_live_retranslating, language_bus, retranslate_widget_tree, tr
 from .theme import EVIDENCE_STYLE, PluginTheme, host_background
 
 
@@ -238,7 +238,7 @@ def _evidence_text(result, row, measures=None, sections=None):
 class _SummaryEndpoint(QtWidgets.QLabel):
     """Elide a long residue caption without losing its complete identity."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, theme=None):
         super().__init__(parent)
         self.full_text = ""
         self.setTextFormat(QtCore.Qt.PlainText)
@@ -266,7 +266,7 @@ class EvidenceSummary(QtWidgets.QWidget):
 
     layout_changed = QtCore.Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, theme=None):
         super().__init__(parent)
         self.setObjectName("evidenceSummary")
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
@@ -319,7 +319,7 @@ class EvidenceSummary(QtWidgets.QWidget):
             endpoint_row.addWidget(label, 1)
             self.endpoint_labels.append(label)
         box.addWidget(self.endpoints)
-        self.set_theme(PluginTheme(host_background()))
+        self.set_theme(theme or PluginTheme(host_background()))
         self.clear()
 
     def set_theme(self, theme):
@@ -417,7 +417,7 @@ class EvidenceSummary(QtWidgets.QWidget):
         self.endpoints.show()
         self.setAccessibleName(_kind(row) + " · 几何证据摘要")
         self.setAccessibleDescription(self._text)
-        if not is_default_language():
+        if not is_default_language() and not is_live_retranslating():
             retranslate_widget_tree(self)
         self.updateGeometry()
         self.layout_changed.emit()
@@ -426,7 +426,7 @@ class EvidenceSummary(QtWidgets.QWidget):
 class _GeometryView(QtWidgets.QWidget):
     """A measured triangle or a plane-angle schematic for the selected row."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, theme=None):
         super().__init__(parent)
         self.row = None
         self.setFixedHeight(126)
@@ -695,7 +695,7 @@ class EvidencePanel(QtWidgets.QWidget):
     row_changed = QtCore.Signal(int)
     layout_changed = QtCore.Signal()
 
-    def __init__(self, parent=None, compact=False):
+    def __init__(self, parent=None, compact=False, theme=None):
         super().__init__(parent)
         self.compact = compact
         self._result = None
@@ -798,7 +798,7 @@ class EvidencePanel(QtWidgets.QWidget):
         box.addStretch(1)
         self.scroll.setWidget(body)
         self.clear()
-        self.set_theme(PluginTheme(host_background()))
+        self.set_theme(theme or PluginTheme(host_background()))
         language_bus().changed.connect(lambda _lang: self.diagram.update(), owner=self.diagram)
 
     def set_theme(self, theme):
@@ -838,10 +838,6 @@ class EvidencePanel(QtWidgets.QWidget):
         self.scroll.setAutoFillBackground(False)
         self.scroll.viewport().setAutoFillBackground(False)
         self.scroll.widget().setAutoFillBackground(False)
-        self.copy.setStyleSheet(style)
-        self.copy.setPalette(theme.palette(self.copy.palette()))
-        self.choices.setStyleSheet(style)
-        self.choices.setPalette(theme.palette(self.choices.palette()))
         for label in self.findChildren(QtWidgets.QLabel):
             muted = label.objectName() in {"evidenceKind", "evidenceCaption", "evidenceAtoms"}
             _label_ink(label, theme.values["muted" if muted else "text"])
@@ -968,7 +964,7 @@ class EvidencePanel(QtWidgets.QWidget):
         self.details.setText("".join(paragraphs))
         self._text = _evidence_text(record, row, measures, sections)
         self.scroll.verticalScrollBar().setValue(0)
-        if not is_default_language():
+        if not is_default_language() and not is_live_retranslating():
             retranslate_widget_tree(self)
         if self.compact:
             self.layout_changed.emit()

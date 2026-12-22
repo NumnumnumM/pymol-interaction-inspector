@@ -156,10 +156,10 @@ class FocusMixin:
             origin = self._overview or (cmd.get_view(), cmd.get_state())
             bridge.configure_focus(
                 self.result,
-                mode=self.focus_mode.currentData(),
-                radius=self.focus_radius.value(),
-                lock_camera=self.lock_camera.isChecked(),
-                atom_labels=self.atom_label_mode.currentData(),
+                mode=self._focus_mode_val(),
+                radius=self._focus_radius_val(),
+                lock_camera=self._lock_camera_val(),
+                atom_labels=self._atom_labels_val(),
                 refresh=False,
             )
             notice = bridge.focus(self.result, self.current_index, indices=self.active_indices,
@@ -171,6 +171,8 @@ class FocusMixin:
             self._attach_focus_render()
             self.display_timer.setInterval(150)
             self._update_locate_buttons()
+            if hasattr(self, "_schedule_remember_workspace"):
+                self._schedule_remember_workspace()
             if notice:
                 self._notice(notice)
             self._remember_workspace_action()

@@ -5,7 +5,7 @@ from string import Template
 
 from .qt_compat import QtCore, QtGui, QtWidgets
 
-from .i18n import is_default_language, retranslate_widget_tree, tr
+from .i18n import is_default_language, is_live_retranslating, retranslate_widget_tree, tr
 from .theme import PluginTheme
 
 
@@ -81,7 +81,7 @@ class CompactCards(QtWidgets.QWidget):
               "cation_pi", "halogen_bond", "metal_coordination")
 
     def __init__(self, kinds, on_type, on_evidence, on_scope, parent=None, on_all=None,
-                 popup_only=False):
+                 popup_only=False, theme=None):
         super().__init__(parent)
         self.popup_only = bool(popup_only)
         self.kinds = kinds
@@ -139,6 +139,7 @@ class CompactCards(QtWidgets.QWidget):
             icon = _dot(color)
             button = QtWidgets.QPushButton(label, self)
             button.setObjectName("iiKind")
+            button.setProperty("kind", kind)
             button.setCheckable(True)
             button.setChecked(True)
             button.setIcon(icon)
@@ -175,22 +176,27 @@ class CompactCards(QtWidgets.QWidget):
         menu_body = QtWidgets.QWidgetAction(self.menu)
         menu_body.setDefaultWidget(body)
         self.menu.addAction(menu_body)
-        self.set_theme(PluginTheme(self.palette().window().color().name()))
+        self.set_theme(theme or PluginTheme(self.palette().window().color().name()))
         self.show_result(None)
 
-    def _chip_style(self, kind):
+    def _chip_rules(self):
         if self._theme is None:
             return ""
-        ink, bg, border = self._theme.category_tint(self.kinds[kind][1])
         v = self._theme.values
-        return (
-            "QPushButton#iiKind {border:1px solid %s; border-radius:11px; background:%s; color:%s; "
-            "padding:2px 8px; min-height:20px; font-family:\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",sans-serif; "
+        rules = [
+            "QPushButton#iiKind {border-radius:11px; padding:2px 8px; min-height:20px; "
+            "font-family:\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",sans-serif; "
             "font-size:11.5px; font-weight:500;}"
-            "QPushButton#iiKind:hover {background:%s; border-color:%s;}"
-            "QPushButton#iiKind[excluded=\"true\"] {background:transparent; border:1px solid %s; color:%s;}"
-            % (border, bg, ink, v["hover"], ink, v["divider"], v["muted"])
-        )
+        ]
+        for kind in self._order:
+            ink, bg, border = self._theme.category_tint(self.kinds[kind][1])
+            rules.append(
+                'QPushButton#iiKind[kind="%s"] {border:1px solid %s; background:%s; color:%s;}\n'
+                'QPushButton#iiKind[kind="%s"]:hover {background:%s; border-color:%s;}\n'
+                'QPushButton#iiKind[kind="%s"][excluded="true"] {background:transparent; border:1px solid %s; color:%s;}'
+                % (kind, border, bg, ink, kind, v["hover"], ink, kind, v["divider"], v["muted"])
+            )
+        return "\n".join(rules)
 
     def set_theme(self, theme):
         self._theme = theme
@@ -198,21 +204,14 @@ class CompactCards(QtWidgets.QWidget):
         self.menu.setPalette(theme.palette(self.menu.palette()))
         self.menu_body.setPalette(theme.palette(self.menu_body.palette()))
         sheet = _STYLE.substitute(theme.values)
-        if self.popup_only:
-            sheet += "\nQWidget#iiTypeMenu QPushButton#iiMenuKind {text-align:left; padding:4px 6px;}"
-        else:
-            sheet += "\nQWidget#iiTypeMenu QPushButton#iiMenuKind {text-align:left; padding:4px 6px;}"
-        self.setStyleSheet(sheet)
+        sheet += "\nQWidget#iiTypeMenu QPushButton#iiMenuKind {text-align:left; padding:4px 6px;}"
+        self.setStyleSheet(sheet + "\n" + self._chip_rules())
         self.menu.setStyleSheet(sheet + "\nQMenu {background:%s; color:%s; border:1px solid %s; border-radius:0; padding:8px;}" %
                                (theme.values["surface"], theme.values["text"], theme.values["border"]))
         for kind in self._order:
             dot_icon = _dot(theme.category(self.kinds[kind][1]))
             self.filters[kind].setIcon(dot_icon)
             self.menu_filters[kind].setIcon(dot_icon)
-            self.filters[kind].setStyleSheet(self._chip_style(kind))
-            self.filters[kind].setPalette(theme.palette(self.filters[kind].palette()))
-            self.filters[kind].style().unpolish(self.filters[kind])
-            self.filters[kind].style().polish(self.filters[kind])
             self.filters[kind].update()
         controls = ([self.all_button, self.more]
                     + ([self.menu_all_button] if self.menu_all_button is not None else [])
@@ -338,7 +337,7 @@ class CompactCards(QtWidgets.QWidget):
                     badge.setAccessibleName(description)
                     badge.setToolTip(description + "\n单击只看这些记录，再次单击恢复原筛选。")
         self._update_all()
-        if not is_default_language():
+        if not is_default_language() and not is_live_retranslating():
             retranslate_widget_tree(self)
         else:
             self._align_popup_columns()

@@ -1,5 +1,5 @@
 """Direct system comparison with typed cells and inspectable correspondence."""
-import json
+from .i18n import is_default_language, is_live_retranslating, retranslate_widget_tree, trf
 
 from .qt_compat import QtCore, QtGui, QtWidgets
 
@@ -43,6 +43,7 @@ class FingerprintDialog(QtWidgets.QDialog):
     def __init__(self, parent=None, records=(), theme=None):
         super().__init__(parent)
         self.setObjectName('iiSettings')
+        self.setProperty('_ii_explicit_i18n', True)
         self.setWindowTitle('配体接触对比')
         self.setModal(False)
         self.resize(1140, 820)
@@ -52,6 +53,10 @@ class FingerprintDialog(QtWidgets.QDialog):
         self._maps, self._reviewed, self._mapping_boxes = {}, {}, []
         self._extra_indices, self._primary_indices = set(), ()
         self._active_column, self._issues_dirty = None, True
+        self._mapping_dialog = None
+        self._mapping_built = False
+        self._reference_index = None
+        self._mapping_proposals = {}
         self.pair_comparison, self._detail_feature = None, None
         self.theme = theme or PluginTheme(host_background())
         self._generation_timer = QtCore.QTimer(self)
@@ -266,61 +271,146 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.result_views.currentChanged.connect(self._view_changed)
         install_control_style(self)
         install_fluent(self)
-        install_control_style(self.mapping_dialog)
-        install_fluent(self.mapping_dialog)
         self.set_theme(self.theme)
         self.set_records(records)
         self._sync_splitter()
         from .i18n import install_live_i18n
         install_live_i18n(self)
-        install_live_i18n(self.mapping_dialog)
+
+    def _ensure_mapping_dialog(self):
+        if not self._mapping_built:
+            self._mapping_built = True
+            self._setup_mapping_dialog()
+            install_control_style(self._mapping_dialog)
+            install_fluent(self._mapping_dialog)
+            if self.theme is not None:
+                self._theme_mapping_dialog(self.theme)
+            self._sync_reference()
+            self._populate_mapping_controls()
+            self._fill_residues()
+            from .i18n import install_live_i18n
+            install_live_i18n(self._mapping_dialog)
+
+    def materialize_all(self):
+        """Construct lazy mapping dialog and tables for audits."""
+        self._ensure_mapping_dialog()
+
+    @property
+    def mapping_dialog(self):
+        self._ensure_mapping_dialog()
+        return self._mapping_dialog
+
+    @property
+    def reference(self):
+        self._ensure_mapping_dialog()
+        return self._reference
+
+    @property
+    def mapping_table(self):
+        self._ensure_mapping_dialog()
+        return self._mapping_table
+
+    @property
+    def details_target(self):
+        self._ensure_mapping_dialog()
+        return self._details_target
+
+    @property
+    def residues(self):
+        self._ensure_mapping_dialog()
+        return self._residues
+
+    @property
+    def issues(self):
+        self._ensure_mapping_dialog()
+        return self._issues
+
+    @property
+    def mapping_status(self):
+        self._ensure_mapping_dialog()
+        return self._mapping_status
+
+    @property
+    def tabs(self):
+        self._ensure_mapping_dialog()
+        return self._tabs
+
+    @property
+    def intro(self):
+        self._ensure_mapping_dialog()
+        return self._intro
+
+    @property
+    def suggest_button(self):
+        self._ensure_mapping_dialog()
+        return self._suggest_button
 
     def _setup_mapping_dialog(self):
-        self.mapping_dialog = QtWidgets.QDialog(self)
-        self.mapping_dialog.setObjectName('iiSettings')
-        self.mapping_dialog.setWindowTitle('受体残基对应设置')
-        self.mapping_dialog.setModal(False)
-        self.mapping_dialog.resize(1010, 650)
-        self.mapping_dialog.setMinimumSize(680, 450)
-        layout = QtWidgets.QVBoxLayout(self.mapping_dialog)
+        dlg = self._mapping_dialog = QtWidgets.QDialog(self)
+        dlg.setObjectName('iiSettings')
+        dlg.setWindowTitle('受体残基对应设置')
+        dlg.setModal(False)
+        dlg.resize(1010, 650)
+        dlg.setMinimumSize(680, 450)
+        layout = QtWidgets.QVBoxLayout(dlg)
         layout.setContentsMargins(16, 16, 16, 16)
-        self.intro = _label('编号来源只决定位点名称；选中的体系都参与比较。缺失、突变和无法确认的对应保留为 NA。', True)
-        layout.addWidget(self.intro)
+        self._intro = _label('编号来源只决定位点名称；选中的体系都参与比较。缺失、突变和无法确认的对应保留为 NA。', True)
+        layout.addWidget(self._intro)
         layout.addWidget(self.numbering)
         top = QtWidgets.QHBoxLayout()
         top.addWidget(_label('行编号来源'))
-        self.reference = TargetComboBox()
-        self.reference.currentIndexChanged.connect(self._suggest)
-        top.addWidget(self.reference, 1)
-        self.suggest_button = QtWidgets.QPushButton('重新建议对应')
-        self.suggest_button.clicked.connect(self._suggest)
-        top.addWidget(self.suggest_button)
+        self._reference = TargetComboBox()
+        self._reference.currentIndexChanged.connect(self._on_reference_combo_changed)
+        top.addWidget(self._reference, 1)
+        self._suggest_button = QtWidgets.QPushButton('重新建议对应')
+        self._suggest_button.clicked.connect(self._suggest)
+        top.addWidget(self._suggest_button)
         layout.addLayout(top)
-        self.tabs = QtWidgets.QTabWidget()
-        self.mapping_table = _table(['体系', '编号来源链', '对应受体链', '可比较 / 对齐', '说明'])
-        self.tabs.addTab(self.mapping_table, '受体链对应')
+        self._tabs = QtWidgets.QTabWidget()
+        self._mapping_table = _table(['体系', '编号来源链', '对应受体链', '可比较 / 对齐', '说明'])
+        self._tabs.addTab(self._mapping_table, '受体链对应')
         detail = QtWidgets.QWidget()
         dl = QtWidgets.QVBoxLayout(detail)
         dl.setContentsMargins(0, 8, 0, 0)
         bar = QtWidgets.QHBoxLayout()
         bar.addWidget(_label('查看体系'))
-        self.details_target = TargetComboBox()
-        self.details_target.currentIndexChanged.connect(self._fill_residues)
-        bar.addWidget(self.details_target, 1)
+        self._details_target = TargetComboBox()
+        self._details_target.currentIndexChanged.connect(self._fill_residues)
+        bar.addWidget(self._details_target, 1)
         dl.addLayout(bar)
-        self.residues = _table(['编号来源残基', '对应残基', '状态', '说明'])
-        dl.addWidget(self.residues, 1)
-        self.tabs.addTab(detail, '残基明细')
-        self.issues = _table(['体系', '受体位点', '情况', '说明'])
-        self.issues.itemDoubleClicked.connect(self._open_issue)
-        self.tabs.addTab(self.issues, '需核查与未对应')
-        self.tabs.currentChanged.connect(lambda index: self._fill_issues() if index == 2 else None)
-        layout.addWidget(self.tabs, 1)
-        self.mapping_status = _label('双击异常条目，可在主窗口查看该体系的原始证据。', True)
-        layout.addWidget(self.mapping_status)
+        self._residues = _table(['编号来源残基', '对应残基', '状态', '说明'])
+        dl.addWidget(self._residues, 1)
+        self._tabs.addTab(detail, '残基明细')
+        self._issues = _table(['体系', '受体位点', '情况', '说明'])
+        self._issues.itemDoubleClicked.connect(self._open_issue)
+        self._tabs.addTab(self._issues, '需核查与未对应')
+        self._tabs.currentChanged.connect(lambda index: self._fill_issues() if index == 2 else None)
+        layout.addWidget(self._tabs, 1)
+        self._mapping_status = _label('双击异常条目，可在主窗口查看该体系的原始证据。', True)
+        layout.addWidget(self._mapping_status)
         close = QtWidgets.QPushButton('完成')
-        close.clicked.connect(self.mapping_dialog.hide)
+        close.clicked.connect(dlg.hide)
         layout.addWidget(close, 0, QtCore.Qt.AlignRight)
+
+    def _on_reference_combo_changed(self, _index):
+        if not self._mapping_built:
+            return
+        self._reference_index = self._reference.currentData()
+        self._suggest()
+
+    def _theme_mapping_dialog(self, theme):
+        self._mapping_dialog.setPalette(theme.palette(self._mapping_dialog.palette()))
+        self._mapping_dialog.setStyleSheet(PANEL_STYLE.substitute(theme.values))
+        for table in (self._mapping_table, self._residues, self._issues):
+            table.setPalette(theme.palette(table.palette()))
+            header = table.horizontalHeader()
+            palette = theme.palette(header.palette())
+            for role in (QtGui.QPalette.Window, QtGui.QPalette.Base):
+                palette.setColor(role, QtGui.QColor(theme.values['raised']))
+            header.setPalette(palette)
+            header.viewport().setPalette(palette)
+            header.viewport().setAutoFillBackground(True)
+            table.viewport().update()
 
     def set_theme(self, theme):
         self.theme = theme
@@ -358,9 +448,10 @@ class FingerprintDialog(QtWidgets.QDialog):
             'QStackedWidget#iiComparisonViewTools QLineEdit {font-size:12px;padding:4px 8px;border-radius:6px;}'
             'QStackedWidget#iiComparisonViewTools QComboBox {font-size:12px;min-height:28px;border-radius:6px;}'
             % theme.values) + ''.join(chip_css)
-        for window in (self, self.mapping_dialog):
-            window.setPalette(theme.palette(window.palette()))
-            window.setStyleSheet(style)
+        self.setPalette(theme.palette(self.palette()))
+        self.setStyleSheet(style)
+        if self._mapping_built:
+            self._theme_mapping_dialog(theme)
         self.evidence_scroll.setPalette(theme.palette(self.evidence_scroll.palette()))
         self.evidence_scroll.viewport().setPalette(theme.palette(self.evidence_scroll.viewport().palette()))
         self.evidence_scroll.viewport().setAutoFillBackground(True)
@@ -369,7 +460,7 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.systems.setPalette(theme.palette(self.systems.palette()))
         self.systems.viewport().setPalette(theme.palette(self.systems.viewport().palette()))
         self.systems.viewport().setAutoFillBackground(True)
-        for table in (self.mapping_table, self.residues, self.evidence, self.issues):
+        for table in (self.evidence,):
             table.setPalette(theme.palette(table.palette()))
             header = table.horizontalHeader()
             palette = theme.palette(header.palette())
@@ -437,14 +528,17 @@ class FingerprintDialog(QtWidgets.QDialog):
         del blocker
 
     def _sync_reference(self):
-        current = self.reference.currentData()
         selected = self._selected()
-        blocker = QtCore.QSignalBlocker(self.reference)
-        self.reference.clear()
-        for index in selected:
-            self.reference.addItem(comparison_label(self.records[index]), index)
+        current = self._reference.currentData() if self._mapping_built else self._reference_index
         chosen = current if current in selected else (selected[0] if selected else None)
-        self.reference.setCurrentIndex(self.reference.findData(chosen) if chosen is not None else -1)
+        self._reference_index = chosen
+        if not self._mapping_built:
+            return
+        blocker = QtCore.QSignalBlocker(self._reference)
+        self._reference.clear()
+        for index in selected:
+            self._reference.addItem(comparison_label(self.records[index]), index)
+        self._reference.setCurrentIndex(self._reference.findData(chosen) if chosen is not None else -1)
         del blocker
         self.numbering.setText('编号沿用 ' + comparison_label(self.records[chosen]) if chosen is not None else '')
         self.numbering.setToolTip('编号来源用于建立受体位点对应，不代表标准答案；可在对应设置中修改。')
@@ -490,8 +584,9 @@ class FingerprintDialog(QtWidgets.QDialog):
         self._active_column, self._issues_dirty = None, True
         self.matrix_table.clear_matrix()
         self.evidence.setRowCount(0)
-        self.issues.setRowCount(0)
-        self.residues.setRowCount(0)
+        if self._mapping_built:
+            self._issues.setRowCount(0)
+            self._residues.setRowCount(0)
         self.summary.setText('等待更新对比')
         self.cell_caption.setText('体系或对应已变更，正在更新。')
         self.cell_caption.show()
@@ -516,15 +611,77 @@ class FingerprintDialog(QtWidgets.QDialog):
             return '体系 1 和体系 2 相同，请选择两个不同的已分析体系。'
         return ''
 
+    def _populate_mapping_controls(self):
+        if not self._mapping_built:
+            return
+        self._mapping_boxes = []
+        self._mapping_table.setRowCount(0)
+        self._details_target.clear()
+        reference = self._reference_index
+        if reference is None or reference not in self._selected():
+            return
+        for index in self._selected():
+            if index == reference:
+                continue
+            record = self.records[index]
+            self._details_target.addItem(comparison_label(record), index)
+            proposal = self._mapping_proposals.get(index)
+            if isinstance(proposal, str):
+                row = self._mapping_table.rowCount()
+                self._mapping_table.insertRow(row)
+                for col, value in enumerate((comparison_label(record), '—', '无法建立对应', 'NA', proposal)):
+                    self._mapping_table.setItem(row, col, _item(value))
+                continue
+            if not proposal:
+                continue
+            suggested = self._maps.get(index) or {
+                tuple(c['reference_chain']): c.get('target_chain') for c in proposal['chains']
+            }
+            for chain in proposal['reference_chains']:
+                row = self._mapping_table.rowCount()
+                self._mapping_table.insertRow(row)
+                self._mapping_table.setItem(row, 0, _item(comparison_label(record)))
+                self._mapping_table.setItem(row, 1, _item(chain['label']))
+                box = TargetComboBox()
+                box.addItem('未指定 / NA', None)
+                for target in proposal['target_chains']:
+                    box.addItem(target['label'], tuple(target['key']))
+                target_key = suggested.get(tuple(chain['key']))
+                box.setCurrentIndex(next((i for i in range(1, box.count())
+                    if target_key is not None and tuple(box.itemData(i)) == tuple(target_key)), 0))
+                box.currentIndexChanged.connect(self._review)
+                self._mapping_table.setCellWidget(row, 2, box)
+                self._mapping_table.setRowHeight(row, 38)
+                self._mapping_boxes.append((row, index, tuple(chain['key']), box))
+        self._sync_mapping_table_review()
+
+    def _sync_mapping_table_review(self):
+        if not self._mapping_built:
+            return
+        for index, reviewed in self._reviewed.items():
+            mapping, reason = reviewed.get('mapping'), reviewed.get('reason', '')
+            for row, target_index, key, _box in self._mapping_boxes:
+                if target_index != index:
+                    continue
+                chain = next((c for c in (mapping or {}).get('chains', ())
+                              if tuple(c['reference_chain']) == key), {})
+                score = '{} / {}'.format(chain.get('usable', 0), chain.get('aligned', 0))
+                explanation = reason or chain.get('reason') or '自动对应；缺失、突变等位点保留为 NA。'
+                self._mapping_table.setItem(row, 3, _item(score))
+                self._mapping_table.setItem(row, 4, _item(explanation))
+        self._mapping_table.resizeColumnsToContents()
+        for column, width in ((0, 210), (1, 180), (2, 225), (3, 112)):
+            self._mapping_table.setColumnWidth(column, width)
+
     def _suggest(self, *_):
         if self._building:
             return
         self._invalidate()
         self._building = True
         self._mapping_boxes, self._maps, self._reviewed = [], {}, {}
-        self.mapping_table.setRowCount(0)
-        self.details_target.clear()
-        reference = self.reference.currentData()
+        self._mapping_proposals = {}
+        reference = self._reference.currentData() if self._mapping_built else self._reference_index
+        self._reference_index = reference
         try:
             problem = self._selection_error()
             if problem:
@@ -536,32 +693,19 @@ class FingerprintDialog(QtWidgets.QDialog):
                 if index == reference:
                     continue
                 record = self.records[index]
-                self.details_target.addItem(comparison_label(record), index)
                 try:
                     proposal = plan_mapping(self.records[reference], record)
                 except (ComparisonError, KeyError, TypeError, ValueError) as error:
-                    row = self.mapping_table.rowCount()
-                    self.mapping_table.insertRow(row)
-                    for col, value in enumerate((comparison_label(record), '—', '无法建立对应', 'NA', str(error))):
-                        self.mapping_table.setItem(row, col, _item(value))
+                    self._mapping_proposals[index] = str(error)
                     continue
-                suggested = {tuple(c['reference_chain']): c.get('target_chain') for c in proposal['chains']}
-                for chain in proposal['reference_chains']:
-                    row = self.mapping_table.rowCount()
-                    self.mapping_table.insertRow(row)
-                    self.mapping_table.setItem(row, 0, _item(comparison_label(record)))
-                    self.mapping_table.setItem(row, 1, _item(chain['label']))
-                    box = TargetComboBox()
-                    box.addItem('未指定 / NA', None)
-                    for target in proposal['target_chains']:
-                        box.addItem(target['label'], tuple(target['key']))
-                    target_key = suggested.get(tuple(chain['key']))
-                    box.setCurrentIndex(next((i for i in range(1, box.count())
-                        if target_key is not None and tuple(box.itemData(i)) == tuple(target_key)), 0))
-                    box.currentIndexChanged.connect(self._review)
-                    self.mapping_table.setCellWidget(row, 2, box)
-                    self.mapping_table.setRowHeight(row, 38)
-                    self._mapping_boxes.append((row, index, tuple(chain['key']), box))
+                self._mapping_proposals[index] = proposal
+                self._maps[index] = {
+                    tuple(c['reference_chain']): tuple(c['target_chain'])
+                    for c in proposal['chains']
+                    if c.get('target_chain') is not None
+                }
+            if self._mapping_built:
+                self._populate_mapping_controls()
         except (ComparisonError, KeyError, TypeError, ValueError) as error:
             self.status.setText(str(error))
             self.empty.setText(str(error))
@@ -575,12 +719,15 @@ class FingerprintDialog(QtWidgets.QDialog):
         if self._building:
             return
         self._invalidate()
-        self._maps, self._reviewed = {}, {}
-        ref = self.reference.currentData()
-        for _row, index, key, box in self._mapping_boxes:
-            self._maps.setdefault(index, {})
-            if box.currentData() is not None:
-                self._maps[index][key] = tuple(box.currentData())
+        self._reviewed = {}
+        ref = self._reference.currentData() if self._mapping_built else self._reference_index
+        self._reference_index = ref
+        if self._mapping_built:
+            self._maps = {}
+            for _row, index, key, box in self._mapping_boxes:
+                self._maps.setdefault(index, {})
+                if box.currentData() is not None:
+                    self._maps[index][key] = tuple(box.currentData())
         try:
             problem = self._selection_error()
             if problem:
@@ -603,22 +750,12 @@ class FingerprintDialog(QtWidgets.QDialog):
                 self._reviewed[index] = dict(mapping=mapping, reason=reason)
                 if reason:
                     notes.append(comparison_label(self.records[index]) + '：整列 NA，' + reason)
-                for row, target_index, key, _box in self._mapping_boxes:
-                    if target_index != index:
-                        continue
-                    chain = next((c for c in (mapping or {}).get('chains', ())
-                                  if tuple(c['reference_chain']) == key), {})
-                    score = '{} / {}'.format(chain.get('usable', 0), chain.get('aligned', 0))
-                    explanation = reason or chain.get('reason') or '自动对应；缺失、突变等位点保留为 NA。'
-                    self.mapping_table.setItem(row, 3, _item(score))
-                    self.mapping_table.setItem(row, 4, _item(explanation))
             self.status.setText('正在更新 {} 个体系的接触对比。'.format(len(self._selected())))
             self.status.setToolTip('\n'.join(notes))
             self.build_button.setEnabled(True)
-            self._fill_residues()
-            self.mapping_table.resizeColumnsToContents()
-            for column, width in ((0, 210), (1, 180), (2, 225), (3, 112)):
-                self.mapping_table.setColumnWidth(column, width)
+            if self._mapping_built:
+                self._sync_mapping_table_review()
+                self._fill_residues()
             self._generation_timer.start(0)
         except (ComparisonError, KeyError, TypeError, ValueError) as error:
             self.status.setText(str(error))
@@ -626,19 +763,19 @@ class FingerprintDialog(QtWidgets.QDialog):
             self.build_button.setEnabled(False)
 
     def _fill_residues(self, *_):
-        if self._building:
+        if not self._mapping_built or self._building:
             return
-        self.residues.setRowCount(0)
-        mapping = self._reviewed.get(self.details_target.currentData(), {}).get('mapping') or {}
+        self._residues.setRowCount(0)
+        mapping = self._reviewed.get(self._details_target.currentData(), {}).get('mapping') or {}
         for pair in mapping.get('pairs', []) + mapping.get('missing', []):
-            row = self.residues.rowCount()
-            self.residues.insertRow(row)
+            row = self._residues.rowCount()
+            self._residues.insertRow(row)
             values = (residue_label(pair['reference_residue']) if pair['reference_residue'] else '—',
                       residue_label(pair['target_residue']) if pair['target_residue'] else '—',
                       _STATES.get(pair['status'], pair['status']), pair.get('reason', ''))
             for column, value in enumerate(values):
-                self.residues.setItem(row, column, _item(value))
-        self.residues.resizeColumnsToContents()
+                self._residues.setItem(row, column, _item(value))
+        self._residues.resizeColumnsToContents()
 
     def generate(self, *_):
         self._generation_timer.stop()
@@ -648,7 +785,8 @@ class FingerprintDialog(QtWidgets.QDialog):
                 raise ComparisonError(problem)
             indices = self._selected()
             records = [self.records[i] for i in indices]
-            reference = indices.index(self.reference.currentData())
+            ref_id = self._reference.currentData() if self._mapping_built else self._reference_index
+            reference = indices.index(ref_id)
             maps = {new: self._maps[old] for new, old in enumerate(indices) if old in self._maps}
             matrix = build_fingerprint(records, reference, maps)
             self.matrix, self._matrix_records = matrix, records
@@ -669,8 +807,10 @@ class FingerprintDialog(QtWidgets.QDialog):
             self._fill_matrix()
             self._sync_type_filters()
             self._view_changed(self.result_views.currentIndex())
-            if self.mapping_dialog.isVisible() and self.tabs.currentIndex() == 2:
+            if self._mapping_dialog is not None and self._mapping_dialog.isVisible() and self._tabs.currentIndex() == 2:
                 self._fill_issues()
+            if not is_default_language() and not is_live_retranslating():
+                retranslate_widget_tree(self)
         except (ComparisonError, ValueError, KeyError, TypeError) as error:
             self._invalidate()
             self.status.setText(str(error))
@@ -892,11 +1032,24 @@ class FingerprintDialog(QtWidgets.QDialog):
             evidence = source['interactions'][source_index]
             self.evidence.insertRow(evidence_row)
             text = self.evidence_pane.contact_label(evidence)
+            kind_lbl = TYPE_NAMES.get(evidence.get('type'), evidence.get('type', ''))
+            status_lbl = '候选' if evidence.get('status') == 'candidate' else '符合判据'
+            angle = evidence.get('angle')
+            tip_parts = [
+                trf('原始记录 {}', source_index + 1),
+                '{} · {}'.format(kind_lbl, status_lbl),
+                '{} ↔ {}'.format(evidence.get('a_residue', ''), evidence.get('b_residue', '')),
+                trf('距离 {:.2f} Å', float(evidence['distance'])) + (
+                    ' · ' + trf('角度 {:.1f}°', float(angle)) if angle is not None else ''
+                ),
+            ]
+            if evidence.get('notes'):
+                tip_parts.append(str(evidence['notes']))
+            tip = '\n'.join(tip_parts)
             for col, value in enumerate((text, '{:.2f}'.format(evidence['distance']))):
                 item = _item(value)
                 item.setData(QtCore.Qt.UserRole, source_index)
-                item.setToolTip('原始记录 {}\n'.format(source_index + 1) +
-                                json.dumps(evidence, ensure_ascii=False, indent=2))
+                item.setToolTip(tip)
                 self.evidence.setItem(evidence_row, col, item)
             self.evidence.setRowHeight(evidence_row, 56)
         if self._source_rows:
@@ -1054,5 +1207,6 @@ class FingerprintDialog(QtWidgets.QDialog):
 
     def closeEvent(self, event):
         self._generation_timer.stop()
-        self.mapping_dialog.hide()
+        if self._mapping_dialog is not None:
+            self._mapping_dialog.hide()
         super().closeEvent(event)

@@ -25,6 +25,8 @@ from .theme import PluginTheme, PANEL_STYLE, host_background
 from .controls import (install_control_style, ChevronSpinBox, ChevronDoubleSpinBox,
                        TargetComboBox, ActionButton, line_icon)
 from .fluent import install_fluent
+from .i18n import is_default_language, is_live_retranslating, retranslate_widget_tree
+from .ui_widgets import _VirtualTableModel, _VirtualTableWidget, _color_brush
 
 
 SHORT_KIND_LABELS = {
@@ -39,18 +41,101 @@ SHORT_KIND_LABELS = {
 }
 
 
+class _EnsembleContactsModel(_VirtualTableModel):
+    """Virtual table model for EnsembleDialog.contacts with precomputed row tuples."""
+
+    def __init__(self, headers, parent=None):
+        super().__init__(headers, parent)
+        self._rows = []
+
+    def _row_count(self):
+        return len(self._rows)
+
+    def clear_rows(self):
+        if not self._rows and not self._extra:
+            return
+        self.beginResetModel()
+        self._rows = []
+        self._extra.clear()
+        self.endResetModel()
+
+    def set_rows(self, display_rows, theme=None):
+        self.beginResetModel()
+        if theme is not None:
+            self._theme = theme
+        built = []
+        for row in display_rows:
+            metrics = contact_metrics(row)
+            run_frac = metrics['max_run_fraction']
+            run_text = '{} ({:.0%})'.format(metrics['max_run'], run_frac) if run_frac is not None else '—'
+            mean_val = metrics['mean']
+            mean_txt = '{:.2f} ± {:.2f}'.format(mean_val, metrics['std']) if mean_val is not None else '—'
+            cells = (
+                _residue(row['a_residue']),
+                _residue(row['b_residue']),
+                KINDS.get(row['type'], row['type']),
+                '候选' if row['status'] == 'candidate' else '满足规则',
+                '{}/{}'.format(row['frames_present'], row['valid_frames']),
+                '{:.1%}'.format(row['frequency']),
+                run_text,
+                '{:.2f}'.format(row['minimum']),
+                '{:.2f}'.format(row['median']),
+                mean_txt,
+                '{:.2f}'.format(row['maximum']),
+            )
+            sort_keys = (
+                cells[0], cells[1], cells[2], cells[3],
+                float(row['frames_present']),
+                float(row['frequency']),
+                float(metrics['max_run']),
+                float(row['minimum']),
+                float(row['median']),
+                float(mean_val if mean_val is not None else 0.0),
+                float(row['maximum']),
+            )
+            built.append((row, cells, sort_keys))
+        self._rows = built
+        self._extra.clear()
+        self.endResetModel()
+
+    def _cell_data(self, row, col, role):
+        key_extra = (row, col, int(role))
+        if key_extra in self._extra:
+            return self._extra[key_extra]
+        src_row, cells, _sort_keys = self._rows[row]
+        if role == _ROW_ROLE and col == 0:
+            return src_row
+        if role == _KIND_ROLE and col in (2, 5):
+            return src_row['type']
+        if role == _FREQ_ROLE and col == 5:
+            return src_row['frequency']
+        if role == _STATUS_ROLE and col == 5:
+            return src_row['status']
+        if role == QtCore.Qt.DisplayRole:
+            from .i18n import tr
+            val = cells[col]
+            return val if col in (4, 5, 7, 8, 9, 10) else tr(val)
+        if role == QtCore.Qt.ForegroundRole and col == 3 and src_row['status'] == 'candidate' and self._theme is not None:
+            return _color_brush(self._theme.values['warn'])
+        if role == QtCore.Qt.TextAlignmentRole and col in (4, 6, 7, 8, 9, 10):
+            return int(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        return None
+
+    def sort(self, column, order=QtCore.Qt.AscendingOrder):
+        if column < 0 or column >= len(self._headers) or not self._rows:
+            return
+        reverse = (order == QtCore.Qt.DescendingOrder)
+        self.layoutAboutToBeChanged.emit()
+        self._rows.sort(key=lambda item: item[2][column], reverse=reverse)
+        self._extra.clear()
+        self.layoutChanged.emit()
+
+
 def _table(columns):
-    table = QtWidgets.QTableWidget(0, len(columns))
-    table.setHorizontalHeaderLabels(columns)
-    table.setAlternatingRowColors(True)
-    table.verticalHeader().hide()
-    table.verticalHeader().setMinimumSectionSize(24)
+    model = _EnsembleContactsModel(columns)
+    table = _VirtualTableWidget(model)
+    model.setParent(table)
     table.verticalHeader().setDefaultSectionSize(30)
-    table.setWordWrap(False)
-    table.setShowGrid(False)
-    table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-    table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
-    table.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
     header = table.horizontalHeader()
     header_style = QtWidgets.QStyleFactory.create('Fusion')
     header_style.setParent(header)
@@ -707,6 +792,7 @@ class EnsembleDialog(QtWidgets.QDialog):
         self._fluent = install_fluent(self)
         self._set_busy(False)
         from .i18n import install_live_i18n
+        self.setProperty('_ii_explicit_i18n', True)
         install_live_i18n(self, self._update_report)
 
     # --- Scope helpers ---
@@ -873,7 +959,7 @@ class EnsembleDialog(QtWidgets.QDialog):
             if last > available:
                 self.message.setText('终止构象超出已载入的最大 state（{}）；静态对象不能当作多帧重复统计。'.format(available))
                 return
-            self._search_backend = 'grid' if available >= 2048 else 'auto'
+            self._search_backend = 'auto'
         except Exception as error:
             self.message.setText('无法读取构象范围：'+str(error))
             return
@@ -1071,6 +1157,8 @@ class EnsembleDialog(QtWidgets.QDialog):
             self.message.setText('统计完成 · 用时 {:.1f} 秒{}'.format(elapsed,
                 '（已取消，保留已核对结果）' if self._cancel_requested else ''))
             self.message.setToolTip('失败／不兼容构象为 NA，不计入出现率分母；接触组按残基对、类型和证据状态分别统计。')
+            if not is_default_language() and not is_live_retranslating():
+                retranslate_widget_tree(self)
 
     def _batch_failed(self, message):
         self.message.setText('构象统计失败：' + str(message))
@@ -1162,53 +1250,28 @@ class EnsembleDialog(QtWidgets.QDialog):
         filtered.sort(key=lambda row: (-row['frequency'], row['a_residue'], row['b_residue'], row['type'], row['status']))
         self._display_rows = filtered
 
-        # Populate sortable Contacts table without distorting default sort order
+        # Populate sortable Contacts table via virtual model (O(1) item overhead)
         was_sorting = self.contacts.isSortingEnabled()
+        hdr = self.contacts.horizontalHeader()
+        sort_col = hdr.sortIndicatorSection()
+        sort_ord = hdr.sortIndicatorOrder()
         self.contacts.setUpdatesEnabled(False)
         self.contacts.setSortingEnabled(False)
         try:
-            self.contacts.setRowCount(len(self._display_rows))
-            for i, row in enumerate(self._display_rows):
-                metrics = contact_metrics(row)
-                a_item = QtWidgets.QTableWidgetItem(_residue(row['a_residue']))
-                a_item.setData(_ROW_ROLE, row)
-                b_item = QtWidgets.QTableWidgetItem(_residue(row['b_residue']))
-                t_item = QtWidgets.QTableWidgetItem(KINDS.get(row['type'], row['type']))
-                t_item.setData(_KIND_ROLE, row['type'])
-                e_item = QtWidgets.QTableWidgetItem('候选' if row['status'] == 'candidate' else '满足规则')
-                if row['status'] == 'candidate' and self.theme is not None:
-                    e_item.setForeground(QtGui.QColor(self.theme.values['warn']))
-                cnt_item = NumericTableItem('{}/{}'.format(row['frames_present'], row['valid_frames']), row['frames_present'])
-                cnt_item.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-                freq_item = NumericTableItem('{:.1%}'.format(row['frequency']), row['frequency'])
-                freq_item.setData(_FREQ_ROLE, row['frequency'])
-                freq_item.setData(_KIND_ROLE, row['type'])
-                freq_item.setData(_STATUS_ROLE, row['status'])
-                run_frac = metrics['max_run_fraction']
-                run_text = '{} ({:.0%})'.format(metrics['max_run'], run_frac) if run_frac is not None else '—'
-                run_item = NumericTableItem(run_text, metrics['max_run'])
-                run_item.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-                min_item = NumericTableItem('{:.2f}'.format(row['minimum']), row['minimum'])
-                med_item = NumericTableItem('{:.2f}'.format(row['median']), row['median'])
-                mean_txt = ('{:.2f} ± {:.2f}'.format(metrics['mean'], metrics['std'])
-                            if metrics['mean'] is not None else '—')
-                mean_item = NumericTableItem(mean_txt, metrics['mean'] if metrics['mean'] is not None else 0.0)
-                max_item = NumericTableItem('{:.2f}'.format(row['maximum']), row['maximum'])
-                for num_it in (min_item, med_item, mean_item, max_item):
-                    num_it.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-                for j, item in enumerate((a_item, b_item, t_item, e_item, cnt_item, freq_item,
-                                          run_item, min_item, med_item, mean_item, max_item)):
-                    self.contacts.setItem(i, j, item)
+            self.contacts.model().set_rows(self._display_rows, theme=self.theme)
+            if was_sorting and sort_col >= 0:
+                self.contacts.model().sort(sort_col, sort_ord)
         finally:
             self.contacts.setSortingEnabled(was_sorting)
             self.contacts.setUpdatesEnabled(True)
 
-        self.contacts.resizeColumnsToContents()
         header = self.contacts.horizontalHeader()
         for column in (0, 1):
             header.setSectionResizeMode(column, QtWidgets.QHeaderView.Stretch)
-        self.contacts.setColumnWidth(2, max(104, self.contacts.columnWidth(2)))
-        self.contacts.setColumnWidth(5, max(130, self.contacts.columnWidth(5)))
+        widths = (0, 0, 108, 76, 98, 134, 88, 66, 66, 94, 66)
+        for col, w in enumerate(widths):
+            if col >= 2:
+                self.contacts.setColumnWidth(col, w)
 
         self.heatmap.set_result(self._display_rows, result['states'])
         if result['states']:
@@ -1219,6 +1282,8 @@ class EnsembleDialog(QtWidgets.QDialog):
         self._sync_selected_contact()
         self.export_button.setEnabled(not self._busy)
         self.hotspot_map_button.setEnabled(not self._busy and bool(self._display_rows))
+        if not is_default_language() and not is_live_retranslating():
+            retranslate_widget_tree(self)
 
     def _sync_selected_contact(self):
         if self.statistics is None or not self._display_rows:
