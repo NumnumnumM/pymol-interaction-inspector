@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from copy import deepcopy
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from functools import wraps
 from math import ceil, isfinite, sqrt
 import re
@@ -15,6 +15,15 @@ from . import __version__
 from .residue_scene import LABEL_MODES, ResidueScene, private_selections as _scene_selections
 from .local_context import LocalContext, private_selections as _context_selections
 from .focus_display import FocusDisplay
+
+_NATIVE_GET_MODEL = cmd.get_model
+_NATIVE_GET_COORDS = getattr(cmd, "get_coords", None)
+_NATIVE_GET_BONDS = getattr(cmd, "get_bonds", None)
+_NATIVE_COPY_KEYS = frozenset((
+    "id", "object", "index", "segi", "chain", "resi", "resn", "name",
+    "elem", "alt", "coord", "formal_charge", "occupancy", "is_protein",
+    "bridge_water", "water_scope_selected", "donor", "acceptor",
+))
 
 
 COLORS = {
@@ -156,7 +165,7 @@ def _selection_snapshot(expression, state, static_objects, stack):
         # Combine the two snapshots in the all-state atom domain instead.
         cmd.select(name, "(%{} or %{})".format(name, static_name), enable=0, state=0)
     indices = cmd.index("%" + name)
-    return name, {_atom_id(obj, index) for obj, index in indices}
+    return name, {f"{obj}`{index}" for obj, index in indices}
 
 
 @_read_without_undo
@@ -170,6 +179,42 @@ def selection_counts(selection_a, selection_b, state=None):
         return len(a), len(b), len(a & b)
 
 
+def check_signature(guard, *, fast=False):
+    """Validate a live source guard; ``fast=True`` uses the tiered timer path."""
+    from .structure_guard import check_signature as _check
+    return _check(guard, fast=fast)
+
+
+def _resolve_from_snapshots(selection_a, selection_b, state, mode, a, ids_a, b, ids_b):
+    from .region_selection import resolve_membership
+    mode_norm = str(mode).strip().lower()
+    if mode_norm == "auto" and ids_a and ids_b and ids_b < ids_a:
+        records = []
+        cmd.iterate("(%{} or %{})".format(a, b),
+                    "records.append((model,index,segi,chain,resi,resn))",
+                    space={"records": records})
+        atoms = {"{}`{}".format(obj, index): dict(object=obj, index=index, segi=segi,
+                                                  chain=chain, resi=resi, resn=resn)
+                 for obj, index, segi, chain, resi, resn in records}
+    else:
+        atoms = {}
+    effective_a, resolution = resolve_membership(atoms, ids_a, ids_b, mode)
+    effective = selection_a
+    if resolution["active"]:
+        by_object = defaultdict(list)
+        for aid in sorted(ids_a - effective_a):
+            atom = atoms[aid]
+            by_object[atom["object"]].append(atom["index"])
+        excluded = " or ".join("({} and index {})".format(
+            _model_selection(obj), "+".join(str(index) for index in sorted(indices)))
+            for obj, indices in sorted(by_object.items()))
+        effective = "({}) and not ({})".format(selection_a, excluded)
+    resolution.update(selection_a=effective, selection_b=selection_b,
+                      requested_selection_a=selection_a, requested_selection_b=selection_b,
+                      state=state)
+    return resolution
+
+
 @_read_without_undo
 def resolve_analysis_targets(selection_a, selection_b, state=None, mode="auto"):
     """Preview exactly the same chain-region normalization used by analysis.
@@ -178,7 +223,6 @@ def resolve_analysis_targets(selection_a, selection_b, state=None, mode="auto"):
     exact state-specific model/index members, including all selected A atoms
     in each B residue; the original B expression is never widened.
     """
-    from .region_selection import resolve_membership
     requested = int(state or 0)
     if requested < 0:
         raise ValueError("state 必须是正整数或 0（当前状态）。")
@@ -188,37 +232,246 @@ def resolve_analysis_targets(selection_a, selection_b, state=None, mode="auto"):
     with ExitStack() as stack:
         a, ids_a = _selection_snapshot(selection_a, state, static, stack)
         b, ids_b = _selection_snapshot(selection_b, state, static, stack)
-        records = []
-        cmd.iterate("(%{} or %{})".format(a, b),
-                    "records.append((model,index,segi,chain,resi,resn))",
-                    space={"records": records})
-        atoms = {_atom_id(obj, index): dict(object=obj, index=index, segi=segi,
-                                            chain=chain, resi=resi, resn=resn)
-                 for obj, index, segi, chain, resi, resn in records}
-        effective_a, resolution = resolve_membership(atoms, ids_a, ids_b, mode)
-        effective = selection_a
-        if resolution["active"]:
-            by_object = defaultdict(list)
-            for aid in sorted(ids_a - effective_a):
-                atom = atoms[aid]
-                by_object[atom["object"]].append(atom["index"])
-            excluded = " or ".join("({} and index {})".format(
-                _model_selection(obj), "+".join(str(index) for index in sorted(indices)))
-                for obj, indices in sorted(by_object.items()))
-            effective = "({}) and not ({})".format(selection_a, excluded)
-    resolution.update(selection_a=effective, selection_b=selection_b,
-                      requested_selection_a=selection_a, requested_selection_b=selection_b,
-                      state=state)
-    return resolution
+        return _resolve_from_snapshots(selection_a, selection_b, state, mode, a, ids_a, b, ids_b)
 
 
-@_read_without_undo
-def _read_structure(selection_a, selection_b, state, water_selection=None, allow_overlap=False):
+def _group_index_by_object(pairs):
+    by_obj = defaultdict(set)
+    for obj, idx in pairs:
+        by_obj[obj].add(idx)
+    return by_obj
+
+
+def _use_columnar_read():
+    return (cmd.get_model is _NATIVE_GET_MODEL
+            and _NATIVE_GET_COORDS is not None
+            and _NATIVE_GET_BONDS is not None)
+
+
+def _read_object_columns(obj, obj_sel, effective_state):
+    """Extract per-atom attributes, coordinates and bonds via PyMOL C APIs."""
+    records = []
+    cmd.iterate_state(
+        effective_state, obj_sel,
+        "records.append((index,segi,chain,resi,resn,name,elem,alt,formal_charge,q))",
+        space={"records": records},
+    )
+    if not records:
+        return records, None, ()
+    raw_coords = _NATIVE_GET_COORDS(obj_sel, effective_state)
+    if raw_coords is None or len(raw_coords) != len(records):
+        return None, None, None
+    raw_bonds = _NATIVE_GET_BONDS(obj_sel, effective_state) or ()
+    return records, raw_coords, raw_bonds
+
+
+@contextmanager
+def _read_structure_with_context(selection_a, selection_b, state, water_selection=None,
+                                 allow_overlap=False, *, pre_a=None, pre_b=None,
+                                 compute_digest=True):
+    """Read detached structure while keeping its materialized context selection alive."""
+    from .structure_guard import (
+        _binary_digest, _coords_to_bytes, _hash_native_columns, _numpy, _object_matrices,
+    )
+
     atoms, bonds, object_states = [], [], {}
     nonzero_scopes = set()
     if state > cmd.count_states("all"):
         raise ValueError("当前场景没有状态 {}。".format(state))
     static = _static_objects(state)
+    columnar = _use_columnar_read()
+    with ExitStack() as stack:
+        if pre_a is not None:
+            a, ids_a = pre_a[0], set(pre_a[1])
+        else:
+            a, ids_a = _selection_snapshot(selection_a, state, static, stack)
+        if pre_b is not None:
+            b, ids_b = pre_b[0], set(pre_b[1])
+        else:
+            b, ids_b = _selection_snapshot(selection_b, state, static, stack)
+        if not ids_a or not ids_b:
+            raise ValueError("至少一个目标在指定状态中没有原子坐标。")
+        targets = "(%{} or %{})".format(a, b)
+        objects = cmd.get_object_list(targets)
+        selected_water_atoms = set()
+        if water_selection:
+            water_snapshot, selected_water_atoms = _selection_snapshot(water_selection, state, static, stack)
+            water_source = "%" + water_snapshot
+        else:
+            water_source = " or ".join(_model_selection(obj) for obj in objects)
+        water_context = "(byres (({}) and resn {}))".format(water_source, "+".join(sorted(_WATER)))
+        waters_raw = cmd.index(water_context)
+        waters = set(waters_raw)
+        # Classify with complete residues and bonded neighbors, even when the
+        # user selected just a side-chain atom. Only the original targets count.
+        residues = "(byres {})".format(targets)
+        context = "({0} or (neighbor {0}) or {1})".format(residues, water_context)
+        context_name = cmd.get_unused_name("_ia_context")
+        stack.callback(cmd.delete, context_name)
+        # All queries use the same atom-domain context. Resolving byres and
+        # bonded neighbors once avoids reparsing it for every classification
+        # and per-object model read; state 0 retains discrete/static members.
+        cmd.select(context_name, context, enable=0, state=0)
+        context = "%" + context_name
+        donors_raw = cmd.index("{} and donors".format(context))
+        acceptors_raw = cmd.index("{} and acceptors".format(context))
+        protein_raw = cmd.index("{} and polymer.protein".format(context))
+        donors = set(donors_raw)
+        acceptors = set(acceptors_raw)
+        protein = set(protein_raw)
+        waters_by_obj = _group_index_by_object(waters_raw) if columnar and waters_raw else {}
+        donors_by_obj = _group_index_by_object(donors_raw) if columnar else {}
+        acceptors_by_obj = _group_index_by_object(acceptors_raw) if columnar else {}
+        protein_by_obj = _group_index_by_object(protein_raw) if columnar else {}
+        per_obj_digest_data = {} if (compute_digest and columnar) else None
+        np = _numpy() if per_obj_digest_data is not None else None
+        for obj in cmd.get_object_list(context):
+            count = cmd.count_states(_model_selection(obj))
+            effective_state = 1 if count == 1 else state
+            if effective_state > count:
+                raise ValueError("对象 {} 没有状态 {}。".format(obj, state))
+            object_states[obj] = effective_state
+            obj_sel = "({}) and {}".format(_model_selection(obj), context)
+            used_col = False
+            if columnar:
+                records, raw_coords, raw_bonds = _read_object_columns(obj, obj_sel, effective_state)
+                if records is not None:
+                    used_col = True
+                    if records:
+                        if any(r[9] == 0 for r in records):
+                            space = {"scopes": nonzero_scopes}
+                            cmd.iterate_state(effective_state, _model_selection(obj),
+                                              "scopes.add((model,)) if q != 0 else None", space=space)
+                            cmd.iterate_state(effective_state, _model_selection(obj) + " and polymer.protein",
+                                              "scopes.add((model, segi.strip(), chain.strip())) if q != 0 else None", space=space)
+                        coords_list = raw_coords.tolist()
+                        prefix = obj + "`"
+                        local_ids = []
+                        append_atom = atoms.append
+                        append_id = local_ids.append
+                        obj_meta = [] if per_obj_digest_data is not None else None
+                        obj_waters = waters_by_obj.get(obj)
+                        obj_donors = donors_by_obj.get(obj, ())
+                        obj_acceptors = acceptors_by_obj.get(obj, ())
+                        obj_protein = protein_by_obj.get(obj, ())
+                        all_protein = len(obj_protein) == len(records)
+                        prev_idx = -1
+                        monotonic = True
+                        for (idx, segi, chain, resi, resn, name, elem, alt, fc, q), coord in zip(records, coords_list):
+                            if idx < prev_idx:
+                                monotonic = False
+                            prev_idx = idx
+                            aid = prefix + str(idx)
+                            append_id(aid)
+                            in_waters = (idx in obj_waters) if obj_waters else False
+                            in_protein = True if all_protein else (idx in obj_protein)
+                            water_sel_hit = in_waters and aid in selected_water_atoms
+                            in_donors = idx in obj_donors
+                            in_acceptors = idx in obj_acceptors
+                            append_atom({
+                                "id": aid, "object": obj, "index": idx,
+                                "segi": segi, "chain": chain, "resi": resi,
+                                "resn": resn, "name": name, "elem": elem,
+                                "alt": alt, "coord": coord,
+                                "formal_charge": fc, "occupancy": q,
+                                "is_protein": in_protein, "bridge_water": in_waters,
+                                "water_scope_selected": water_sel_hit,
+                                "donor": in_donors, "acceptor": in_acceptors,
+                            })
+                            if obj_meta is not None:
+                                obj_meta.append((
+                                    aid, obj, idx, segi, chain, resi, resn, name, elem, alt,
+                                    int(fc), float(q), in_protein, in_waters, water_sel_hit,
+                                    in_donors, in_acceptors,
+                                ))
+                        if raw_bonds:
+                            bonds.extend((local_ids[first], local_ids[second], order)
+                                         for first, second, order in raw_bonds)
+                        if per_obj_digest_data is not None:
+                            if monotonic and np is not None:
+                                arr64 = np.ascontiguousarray(raw_coords, dtype="<f8")
+                                if not np.isfinite(arr64).all():
+                                    raise ValueError("原子坐标包含非有限数值。")
+                                cbytes = arr64.tobytes()
+                            elif monotonic:
+                                cbytes = _coords_to_bytes(coords_list)
+                            else:
+                                order_idx = sorted(range(len(obj_meta)), key=lambda k: obj_meta[k][2])
+                                obj_meta = [obj_meta[k] for k in order_idx]
+                                cbytes = _coords_to_bytes([coords_list[k] for k in order_idx])
+                            per_obj_digest_data[obj] = (obj_meta, cbytes)
+                    elif per_obj_digest_data is not None:
+                        per_obj_digest_data[obj] = ([], b"")
+            if not used_col:
+                per_obj_digest_data = None
+                model = cmd.get_model(obj_sel, effective_state)
+                if any(atom.q == 0 for atom in model.atom):
+                    # Query the entire object at this state, even for an atom-only
+                    # input selection. One observed atom disqualifies its scope.
+                    space = {"scopes": nonzero_scopes}
+                    cmd.iterate_state(effective_state, _model_selection(obj),
+                                      "scopes.add((model,)) if q != 0 else None", space=space)
+                    cmd.iterate_state(effective_state, _model_selection(obj) + " and polymer.protein",
+                                      "scopes.add((model, segi.strip(), chain.strip())) if q != 0 else None", space=space)
+                local_ids = []
+                for atom in model.atom:
+                    key = (obj, atom.index)
+                    aid = _atom_id(*key)
+                    local_ids.append(aid)
+                    atoms.append({
+                        "id": aid, "object": obj, "index": atom.index,
+                        "segi": atom.segi, "chain": atom.chain, "resi": atom.resi,
+                        "resn": atom.resn, "name": atom.name, "elem": atom.symbol,
+                        "alt": atom.alt, "coord": list(atom.coord),
+                        "formal_charge": atom.formal_charge, "occupancy": atom.q,
+                        "is_protein": key in protein, "bridge_water": key in waters,
+                        "water_scope_selected": key in waters and aid in selected_water_atoms,
+                        "donor": key in donors, "acceptor": key in acceptors,
+                    })
+                for bond in model.bond:
+                    first, second = bond.index
+                    bonds.append((local_ids[first], local_ids[second], bond.order))
+
+        present = {atom["id"] for atom in atoms}
+        ids_a.intersection_update(present)
+        ids_b.intersection_update(present)
+        if not ids_a or not ids_b:
+            raise ValueError("至少一个目标在指定状态中没有原子坐标。")
+        if ids_a.intersection(ids_b) and not allow_overlap:
+            raise ValueError("A 与 B 包含相同原子，请选择互不重叠的两个目标。")
+        structure = (atoms, bonds, ids_a, ids_b, object_states, nonzero_scopes)
+        digest = None
+        if compute_digest:
+            if per_obj_digest_data is not None:
+                all_meta = []
+                cchunks = []
+                for obj in sorted(object_states):
+                    om, cb = per_obj_digest_data[obj]
+                    all_meta.extend(om)
+                    if cb:
+                        cchunks.append(cb)
+                digest = _hash_native_columns(
+                    all_meta, b"".join(cchunks), bonds, ids_a, ids_b,
+                    object_states, _object_matrices(object_states), nonzero_scopes,
+                )
+            else:
+                digest = _binary_digest(structure)
+        yield structure, context_name, digest
+
+
+@_read_without_undo
+def _live_binary_digest(selection_a, selection_b, state, water_selection=None, allow_overlap=False):
+    """Compute exact K1 binary digest directly from PyMOL columns without atom dicts."""
+    from .structure_guard import (
+        _binary_digest, _coords_to_bytes, _hash_native_columns, _numpy, _object_matrices,
+    )
+
+    if not _use_columnar_read():
+        return _binary_digest(_read_structure(selection_a, selection_b, state, water_selection, allow_overlap))
+    if state > cmd.count_states("all"):
+        raise ValueError("当前场景没有状态 {}。".format(state))
+    static = _static_objects(state)
+    np = _numpy()
     with ExitStack() as stack:
         a, ids_a = _selection_snapshot(selection_a, state, static, stack)
         b, ids_b = _selection_snapshot(selection_b, state, static, stack)
@@ -233,64 +486,104 @@ def _read_structure(selection_a, selection_b, state, water_selection=None, allow
         else:
             water_source = " or ".join(_model_selection(obj) for obj in objects)
         water_context = "(byres (({}) and resn {}))".format(water_source, "+".join(sorted(_WATER)))
-        waters = set(cmd.index(water_context))
-        # Classify with complete residues and bonded neighbors, even when the
-        # user selected just a side-chain atom. Only the original targets count.
+        waters_raw = cmd.index(water_context)
         residues = "(byres {})".format(targets)
         context = "({0} or (neighbor {0}) or {1})".format(residues, water_context)
         context_name = cmd.get_unused_name("_ia_context")
         stack.callback(cmd.delete, context_name)
-        # All queries use the same atom-domain context. Resolving byres and
-        # bonded neighbors once avoids reparsing it for every classification
-        # and per-object model read; state 0 retains discrete/static members.
         cmd.select(context_name, context, enable=0, state=0)
         context = "%" + context_name
-        donors = set(cmd.index("{} and donors".format(context)))
-        acceptors = set(cmd.index("{} and acceptors".format(context)))
-        protein = set(cmd.index("{} and polymer.protein".format(context)))
-        for obj in cmd.get_object_list(context):
+        waters_by_obj = _group_index_by_object(waters_raw) if waters_raw else {}
+        donors_by_obj = _group_index_by_object(cmd.index("{} and donors".format(context)))
+        acceptors_by_obj = _group_index_by_object(cmd.index("{} and acceptors".format(context)))
+        protein_by_obj = _group_index_by_object(cmd.index("{} and polymer.protein".format(context)))
+        all_meta = []
+        cchunks = []
+        bonds = []
+        present = set()
+        object_states = {}
+        nonzero_scopes = set()
+        for obj in sorted(cmd.get_object_list(context)):
             count = cmd.count_states(_model_selection(obj))
             effective_state = 1 if count == 1 else state
             if effective_state > count:
                 raise ValueError("对象 {} 没有状态 {}。".format(obj, state))
             object_states[obj] = effective_state
-            model = cmd.get_model("({}) and {}".format(_model_selection(obj), context),
-                                  effective_state)
-            if any(atom.q == 0 for atom in model.atom):
-                # Query the entire object at this state, even for an atom-only
-                # input selection. One observed atom disqualifies its scope.
+            obj_sel = "({}) and {}".format(_model_selection(obj), context)
+            records, raw_coords, raw_bonds = _read_object_columns(obj, obj_sel, effective_state)
+            if records is None:
+                return _binary_digest(_read_structure(selection_a, selection_b, state, water_selection, allow_overlap))
+            if not records:
+                continue
+            if any(r[9] == 0 for r in records):
                 space = {"scopes": nonzero_scopes}
                 cmd.iterate_state(effective_state, _model_selection(obj),
                                   "scopes.add((model,)) if q != 0 else None", space=space)
                 cmd.iterate_state(effective_state, _model_selection(obj) + " and polymer.protein",
                                   "scopes.add((model, segi.strip(), chain.strip())) if q != 0 else None", space=space)
+            prefix = obj + "`"
             local_ids = []
-            for atom in model.atom:
-                key = (obj, atom.index)
-                aid = _atom_id(*key)
-                local_ids.append(aid)
-                atoms.append({
-                    "id": aid, "object": obj, "index": atom.index,
-                    "segi": atom.segi, "chain": atom.chain, "resi": atom.resi,
-                    "resn": atom.resn, "name": atom.name, "elem": atom.symbol,
-                    "alt": atom.alt, "coord": list(atom.coord),
-                    "formal_charge": atom.formal_charge, "occupancy": atom.q,
-                    "is_protein": key in protein, "bridge_water": key in waters,
-                    "water_scope_selected": key in waters and aid in selected_water_atoms,
-                    "donor": key in donors, "acceptor": key in acceptors,
-                })
-            for bond in model.bond:
-                first, second = bond.index
-                bonds.append((local_ids[first], local_ids[second], bond.order))
+            obj_meta = []
+            obj_waters = waters_by_obj.get(obj)
+            obj_donors = donors_by_obj.get(obj, ())
+            obj_acceptors = acceptors_by_obj.get(obj, ())
+            obj_protein = protein_by_obj.get(obj, ())
+            all_protein = len(obj_protein) == len(records)
+            prev_idx = -1
+            monotonic = True
+            append_id = local_ids.append
+            append_meta = obj_meta.append
+            present_add = present.add
+            for idx, segi, chain, resi, resn, name, elem, alt, fc, q in records:
+                if idx < prev_idx:
+                    monotonic = False
+                prev_idx = idx
+                aid = prefix + str(idx)
+                append_id(aid)
+                present_add(aid)
+                in_waters = (idx in obj_waters) if obj_waters else False
+                append_meta((
+                    aid, obj, idx, segi, chain, resi, resn, name, elem, alt,
+                    int(fc), float(q), True if all_protein else (idx in obj_protein),
+                    in_waters, in_waters and aid in selected_water_atoms,
+                    idx in obj_donors, idx in obj_acceptors,
+                ))
+            if raw_bonds:
+                bonds.extend((local_ids[first], local_ids[second], order)
+                             for first, second, order in raw_bonds)
+            if monotonic:
+                all_meta.extend(obj_meta)
+                if np is not None:
+                    arr64 = np.ascontiguousarray(raw_coords, dtype="<f8")
+                    if not np.isfinite(arr64).all():
+                        raise ValueError("原子坐标包含非有限数值。")
+                    cchunks.append(arr64.tobytes())
+                else:
+                    cchunks.append(_coords_to_bytes(raw_coords.tolist()))
+            else:
+                order_idx = sorted(range(len(obj_meta)), key=lambda k: obj_meta[k][2])
+                all_meta.extend(obj_meta[k] for k in order_idx)
+                clist = raw_coords.tolist()
+                cchunks.append(_coords_to_bytes([clist[k] for k in order_idx]))
+        ids_a.intersection_update(present)
+        ids_b.intersection_update(present)
+        if not ids_a or not ids_b:
+            raise ValueError("至少一个目标在指定状态中没有原子坐标。")
+        if ids_a.intersection(ids_b) and not allow_overlap:
+            raise ValueError("A 与 B 包含相同原子，请选择互不重叠的两个目标。")
+        return _hash_native_columns(
+            all_meta, b"".join(cchunks), bonds, ids_a, ids_b,
+            object_states, _object_matrices(object_states), nonzero_scopes,
+        )
 
-    present = {atom["id"] for atom in atoms}
-    ids_a.intersection_update(present)
-    ids_b.intersection_update(present)
-    if not ids_a or not ids_b:
-        raise ValueError("至少一个目标在指定状态中没有原子坐标。")
-    if ids_a.intersection(ids_b) and not allow_overlap:
-        raise ValueError("A 与 B 包含相同原子，请选择互不重叠的两个目标。")
-    return atoms, bonds, ids_a, ids_b, object_states, nonzero_scopes
+
+@_read_without_undo
+def _read_structure(selection_a, selection_b, state, water_selection=None, allow_overlap=False):
+    with _read_structure_with_context(
+        selection_a, selection_b, state, water_selection,
+        allow_overlap=allow_overlap, compute_digest=False,
+    ) as (structure, _ctx, _digest):
+        return structure
 
 
 def _unused_group(name):
@@ -485,11 +778,12 @@ def refresh_focus_labels(result):
     return False
 
 
+@_read_without_undo
 def prepare_analysis(selection_a, selection_b, settings=None, state=None, name="ia_result",
                      water_selection=None, line_width=DEFAULT_LINE_RADIUS, label_mode="auto",
                      overlap_mode="auto"):
     """Read one detached input snapshot on the PyMOL caller thread."""
-    from .structure_guard import capture_signature
+    from .structure_guard import capture_signature, compute_receptor_digest
     radius = _line_radius(line_width)
     label_mode = _label_mode(label_mode)
     requested = int(state or 0)
@@ -499,26 +793,66 @@ def prepare_analysis(selection_a, selection_b, settings=None, state=None, name="
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name)):
         raise ValueError("结果组名可使用英文字母、数字和下划线，首位不能是数字。")
     water_selection = str(water_selection or "").strip() or None
-    resolution = resolve_analysis_targets(selection_a, selection_b, state, overlap_mode)
-    selection_a, selection_b = resolution["selection_a"], resolution["selection_b"]
+    req_a, req_b = str(selection_a), str(selection_b)
+    settings_dict = dict(settings or {})
+    occ_policy = settings_dict.get("occupancy_policy", "auto")
+    static = _static_objects(state)
+    with ExitStack() as stack:
+        snap_a, snap_ids_a = _selection_snapshot(req_a, state, static, stack)
+        snap_b, snap_ids_b = _selection_snapshot(req_b, state, static, stack)
+        resolution = _resolve_from_snapshots(req_a, req_b, state, overlap_mode,
+                                             snap_a, snap_ids_a, snap_b, snap_ids_b)
+        eff_a, eff_b = resolution["selection_a"], resolution["selection_b"]
+        if not resolution["active"]:
+            with _read_structure_with_context(
+                eff_a, eff_b, state, water_selection,
+                pre_a=(snap_a, snap_ids_a), pre_b=(snap_b, snap_ids_b),
+                compute_digest=True,
+            ) as (structure, context_name, live_digest):
+                atoms, bonds, ids_a, ids_b, object_states, nonzero_scopes = structure
+                receptor_digest = compute_receptor_digest(
+                    atoms, bonds, ids_a, nonzero_scopes, object_states, occ_policy,
+                )
+                prepared = dict(atoms=atoms, bonds=bonds, ids_a=ids_a, ids_b=ids_b,
+                                settings=settings_dict, nonzero_scopes=nonzero_scopes,
+                                selection_a=eff_a, selection_b=eff_b,
+                                requested_selection_a=resolution["requested_selection_a"],
+                                requested_selection_b=resolution["requested_selection_b"],
+                                selection_resolution=resolution, overlap_mode=resolution["mode"],
+                                water_selection=water_selection, state=state, name_base=name,
+                                object_states=object_states, radius=radius, label_mode=label_mode,
+                                structure_digest=live_digest, receptor_digest=receptor_digest,
+                                _native_atoms_owner=(id(atoms), len(atoms)),
+                                finalized=False)
+                prepared["source_guard"] = capture_signature(
+                    resolution["requested_selection_a"], resolution["requested_selection_b"], state,
+                    water_selection, structure=prepared, allow_overlap=False,
+                    context_scope=context_name, binary_digest=live_digest,
+                )
+            return prepared
+
     atoms, bonds, ids_a, ids_b, object_states, nonzero_scopes = _read_structure(
-        selection_a, selection_b, state, water_selection)
+        eff_a, eff_b, state, water_selection)
+    # Guard the requested chain as well as B. An atom added to an excluded
+    # residue, or an edit outside the effective remainder, changes the source
+    # of the normalization and must invalidate its historical measurements.
+    guard = capture_signature(
+        resolution["requested_selection_a"], resolution["requested_selection_b"], state,
+        water_selection, structure=None, allow_overlap=True,
+    )
+    receptor_digest = compute_receptor_digest(
+        atoms, bonds, ids_a, nonzero_scopes, object_states, occ_policy,
+    )
     prepared = dict(atoms=atoms, bonds=bonds, ids_a=ids_a, ids_b=ids_b,
-                    settings=dict(settings or {}), nonzero_scopes=nonzero_scopes,
-                    selection_a=selection_a, selection_b=selection_b,
+                    settings=settings_dict, nonzero_scopes=nonzero_scopes,
+                    selection_a=eff_a, selection_b=eff_b,
                     requested_selection_a=resolution["requested_selection_a"],
                     requested_selection_b=resolution["requested_selection_b"],
                     selection_resolution=resolution, overlap_mode=resolution["mode"],
                     water_selection=water_selection, state=state, name_base=name,
                     object_states=object_states, radius=radius, label_mode=label_mode,
-                    finalized=False)
-    # Guard the requested chain as well as B. An atom added to an excluded
-    # residue, or an edit outside the effective remainder, changes the source
-    # of the normalization and must invalidate its historical measurements.
-    prepared["source_guard"] = capture_signature(
-        resolution["requested_selection_a"], resolution["requested_selection_b"], state,
-        water_selection, structure=None if resolution["active"] else prepared,
-        allow_overlap=resolution["active"])
+                    structure_digest=guard.binary_digest, receptor_digest=receptor_digest,
+                    source_guard=guard, finalized=False)
     return prepared
 
 
@@ -533,6 +867,8 @@ def discard_analysis(prepared):
     if prepared and not prepared.get("finalized"):
         guard = prepared.get("source_guard")
         if guard is not None:
+            if hasattr(guard, "_release_deferred"):
+                guard._release_deferred()
             guard.close()
 
 
@@ -547,39 +883,85 @@ def _copy_chemical_atoms(atoms):
     """
     if type(atoms) is not list:
         return deepcopy(atoms)
-    seen, copied = set(), []
+    seen = set()
+    seen_add = seen.add
+    copied = []
+    copied_append = copied.append
+    scalars = _SNAPSHOT_SCALARS
+    native_keys = _NATIVE_COPY_KEYS
     for atom in atoms:
-        if type(atom) is not dict or id(atom) in seen:
+        if type(atom) is not dict:
             return deepcopy(atoms)
-        seen.add(id(atom))
+        aid = id(atom)
+        if aid in seen:
+            return deepcopy(atoms)
+        seen_add(aid)
         coord = atom.get("coord")
-        if type(coord) not in (list, tuple) or id(coord) in seen:
+        ct = type(coord)
+        if ct is not list and ct is not tuple:
             return deepcopy(atoms)
-        seen.add(id(coord))
-        if not all(type(key) is str and (key == "coord" or type(value) in _SNAPSHOT_SCALARS)
-                   for key, value in atom.items()):
+        cid = id(coord)
+        if cid in seen:
             return deepcopy(atoms)
-        if not all(type(value) in _SNAPSHOT_SCALARS for value in coord):
-            return deepcopy(atoms)
+        seen_add(cid)
+        if len(coord) == 3:
+            if (type(coord[0]) not in scalars or type(coord[1]) not in scalars
+                    or type(coord[2]) not in scalars):
+                return deepcopy(atoms)
+        else:
+            for item in coord:
+                if type(item) not in scalars:
+                    return deepcopy(atoms)
+        if atom.keys() == native_keys:
+            coord_hits = 0
+            for val in atom.values():
+                if type(val) not in scalars:
+                    if val is coord:
+                        coord_hits += 1
+                    else:
+                        return deepcopy(atoms)
+            if coord_hits != 1:
+                return deepcopy(atoms)
+        else:
+            for key, val in atom.items():
+                if type(key) is not str or (key != "coord" and type(val) not in scalars):
+                    return deepcopy(atoms)
         record = atom.copy()
-        record["coord"] = list(coord) if type(coord) is list else coord
-        copied.append(record)
+        if ct is list:
+            record["coord"] = coord[:]
+        copied_append(record)
     return copied
 
 
 def finalize_analysis(prepared, result):
     """Validate and publish a completed computation on the PyMOL caller thread."""
-    from .structure_guard import check_signature
+    from .structure_guard import check_signature as _check_signature
     if prepared.get("finalized"):
         raise ValueError("这次分析已经发布，不能重复提交。")
     guard = prepared["source_guard"]
-    unchanged, reason = check_signature(guard)
+    unchanged, reason = _check_signature(guard)
     if not unchanged:
         discard_analysis(prepared)
         raise SourceChangedError(reason or "结构已变化，请重新分析。")
     group = _unused_group(prepared["name_base"])
     atoms, ids_a, ids_b = (prepared[k] for k in ("atoms", "ids_a", "ids_b"))
     involved = referenced_atom_ids(result["interactions"])
+    if (type(atoms) is list and prepared.get("_native_atoms_owner") == (id(atoms), len(atoms))
+            and all(type(a) is dict and type(a.get("coord")) is list for a in atoms)):
+        copied_atoms = [{**a, "coord": a["coord"][:]} for a in atoms]
+    else:
+        copied_atoms = _copy_chemical_atoms(atoms)
+    structure_digest = prepared.get("structure_digest") or guard.binary_digest
+    receptor_digest = prepared.get("receptor_digest")
+    chemical_structure = {
+        "atoms": copied_atoms,
+        "bonds": list(map(list, prepared["bonds"])),
+        "ids_a": sorted(ids_a), "ids_b": sorted(ids_b),
+        "nonzero_scopes": [list(scope) for scope in sorted(prepared["nonzero_scopes"])],
+        "structure_digest": structure_digest,
+    }
+    if receptor_digest:
+        chemical_structure["receptor_digest"] = receptor_digest
     result.update({
         "schema_version": 2, "plugin_version": __version__, "rules_version": "1.1.0",
         "selection_a": prepared["selection_a"], "selection_b": prepared["selection_b"],
@@ -591,19 +973,18 @@ def finalize_analysis(prepared, result):
                            for side, selected in (("A", ids_a), ("B", ids_b))},
         "water_selection": prepared["water_selection"],
         "state": prepared["state"], "object_states": prepared["object_states"], "name": group,
-        "atoms": {a["id"]: a for a in atoms if a["id"] in involved},
+        "atoms": {a["id"]: a for a in copied_atoms if a["id"] in involved},
         # Retain the complete detached residue/bond context, including atoms
         # that are not contact endpoints. 2D diagrams and batch exports must
         # never infer missing chemistry from the live, potentially edited scene.
-        "chemical_structure": {
-            "atoms": _copy_chemical_atoms(atoms),
-            "bonds": [list(bond) for bond in prepared["bonds"]],
-            "ids_a": sorted(ids_a), "ids_b": sorted(ids_b),
-            "nonzero_scopes": [list(scope) for scope in sorted(prepared["nonzero_scopes"])],
-        },
+        "chemical_structure": chemical_structure,
+        "structure_digest": structure_digest,
         "scene_objects": {},
-        "source_validation": {"status": "current", "signature": guard.digest},
+        "source_validation": {"status": "current", "signature": guard.binary_digest},
     })
+    if receptor_digest:
+        result["receptor_digest"] = receptor_digest
+    guard._release_deferred()
     try:
         _draw(result, prepared["radius"])
         scene = ResidueScene(result, atoms, ids_a, ids_b, prepared["nonzero_scopes"],

@@ -18,10 +18,12 @@ def _compatible_alternates(ids, atoms):
     return True
 
 
-def _leg_options(endpoint, water, distance, atoms, roles, water_h, min_angle):
+def _leg_options(endpoint, water, distance, atoms, roles, water_h, min_angle, coordinate=None):
     """Generate admissible directions and H assignments; known bad angles never pass."""
     donor, acceptor, endpoint_h, uncertain = roles[endpoint]
     options = []
+    if coordinate is None:
+        coordinate = getattr(atoms, "coordinate", None) or (lambda aid: atoms[aid]["coord"])
     for source, target, hs, direction in (
         (endpoint, water, endpoint_h, "endpoint"),
         (water, endpoint, water_h, "water"),
@@ -31,7 +33,7 @@ def _leg_options(endpoint, water, distance, atoms, roles, water_h, min_angle):
         for h in sorted(hs) if hs else (None,):
             angle = None
             if h is not None:
-                angle = _angle(atoms[source]["coord"], atoms[h]["coord"], atoms[target]["coord"])
+                angle = _angle(coordinate(source), coordinate(h), coordinate(target))
                 if angle is None or angle < min_angle:
                     continue
             options.append({"distance": distance, "donor": direction, "hydrogen_id": h,
@@ -69,7 +71,8 @@ def water_oxygens(atoms):
             and atom["formal_charge"] == 0 and atom.get("bridge_water", True)]
 
 
-def water_interactions(atoms, graph, a, b, roles, p, excluded, warnings, *, waters=None):
+def water_interactions(atoms, graph, a, b, roles, p, excluded, warnings, *,
+                       waters=None, water_h=None, polar_a=None, polar_b=None):
     _check_cancel()
     if waters is None:
         waters = water_oxygens(atoms)
@@ -77,29 +80,56 @@ def water_interactions(atoms, graph, a, b, roles, p, excluded, warnings, *, wate
         warnings.append("本次结构与指定水分子范围内没有可用的水氧坐标，无法评估单水桥。")
         return []
 
-    water_h = {w: [h for h in graph[w] if atoms[h]["elem"] in _H
-                   and _reskey(atoms[h]) == _reskey(atoms[w])] for w, _ in waters}
+    coordinate = getattr(atoms, "coordinate", None)
+    if coordinate is None:
+        coordinate = lambda aid: atoms[aid]["coord"]
 
-    def neighbors(selected):
-        points = [(i, atoms[i]["coord"]) for i in sorted(selected) if roles[i][0] or roles[i][1]]
+    if water_h is None:
+        water_h = {w: tuple(h for h in graph[w] if atoms[h]["elem"] in _H
+                            and _reskey(atoms[h]) == _reskey(atoms[w])) for w, _ in waters}
+
+    if polar_a is None:
+        polar_a = [i for i in sorted(a) if (i in roles and (roles[i][0] or roles[i][1]))]
+    if polar_b is None:
+        polar_b = [i for i in sorted(b) if (i in roles and (roles[i][0] or roles[i][1]))]
+    if not polar_a or not polar_b:
+        return []
+
+    def neighbors(polar_ids, candidate_waters):
+        points = [(i, coordinate(i)) for i in polar_ids]
         contacts = defaultdict(list)
-        for i, w, distance in _nearby(points, waters, p["water_distance"]):
+        for i, w, distance in _nearby(points, candidate_waters, p["water_distance"]):
             if distance < MIN_WATER_DISTANCE or excluded(i, w):
                 continue
-            options = _leg_options(i, w, distance, atoms, roles, water_h[w], p["hbond_angle"])
+            options = _leg_options(i, w, distance, atoms, roles, water_h.get(w, ()),
+                                   p["hbond_angle"], coordinate=coordinate)
             if options:
                 contacts[w].append((i, options))
         return contacts
 
-    side_a, side_b = neighbors(a), neighbors(b)
+    # Search the smaller polar target first: only waters that form at least one
+    # admissible leg with the smaller side can bridge to the larger side.
+    if len(polar_a) <= len(polar_b):
+        side_a = neighbors(polar_a, waters)
+        if not side_a:
+            return []
+        shared_waters = [(w, coord) for w, coord in waters if w in side_a]
+        side_b = neighbors(polar_b, shared_waters)
+    else:
+        side_b = neighbors(polar_b, waters)
+        if not side_b:
+            return []
+        shared_waters = [(w, coord) for w, coord in waters if w in side_b]
+        side_a = neighbors(polar_a, shared_waters)
+
     rows = []
     for w in sorted(side_a.keys() & side_b.keys()):
         _check_cancel()
-        origin = atoms[w]["coord"]
+        origin = coordinate(w)
         for (i, a_options), (j, b_options) in product(side_a[w], side_b[w]):
             if excluded(i, j):
                 continue
-            x, y = atoms[i]["coord"], atoms[j]["coord"]
+            x, y = coordinate(i), coordinate(j)
             bend = _angle(x, origin, y)
             if bend is None or not p["water_min_angle"] <= bend <= p["water_max_angle"]:
                 continue
