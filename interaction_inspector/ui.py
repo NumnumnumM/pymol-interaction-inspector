@@ -827,6 +827,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             panel.setVisible(bool(self.active_indices) and not self._evidence_collapsed)
             if self.active_indices and self.result is not None:
                 panel.show_rows(self.result, self.active_indices, self.current_index)
+            if not is_default_language():
+                retranslate_widget_tree(panel)
         return self._detail_panel
 
     def materialize_all(self):
@@ -1128,7 +1130,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                                    or QtWidgets.QApplication.mouseButtons() != QtCore.Qt.NoButton))):
             return not self._source_stale
         try:
-            unchanged, reason = check_signature(self._source_guard, fast=True)
+            unchanged, reason = check_signature(self._source_guard, fast=not force)
         except TypeError:
             unchanged, reason = check_signature(self._source_guard)
         if not unchanged:
