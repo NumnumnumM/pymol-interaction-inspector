@@ -10,6 +10,7 @@ from .qt_compat import QtCore, QtGui, QtWidgets
 from .fingerprint import KINDS, TYPE_NAMES
 from .residue_mapping import residue_label
 from .theme import _legible, _mix
+from .ui_widgets import _VirtualTableModel, _VirtualTableWidget
 
 
 COLORS = dict(zip(KINDS, ('#45c6d4', '#efa945', '#bf86d3', '#729de0', '#d77e99', '#4ab3a9', '#e56b4e', '#86bd42')))
@@ -170,7 +171,120 @@ class _TypeDelegate(QtWidgets.QStyledItemDelegate):
         painter.restore()
 
 
-class TypedFingerprintTable(QtWidgets.QTableWidget):
+class _TypedFingerprintModel(_VirtualTableModel):
+    """Virtual model for TypedFingerprintTable with lazy delegate metadata and tooltips."""
+
+    def __init__(self, headers, parent=None):
+        super().__init__(headers, parent)
+        self._matrix = None
+        self._row_sources = []
+        self._row_common = []
+        self._compact_system_labels = False
+        self._kind_colors = {}
+
+    def _row_count(self):
+        return len(self._row_sources)
+
+    def clear_matrix(self):
+        if self._matrix is None and not self._row_sources and not self._extra:
+            return
+        self.beginResetModel()
+        self._matrix = None
+        self._row_sources = []
+        self._row_common = []
+        self._extra.clear()
+        self.endResetModel()
+
+    def set_matrix(self, matrix, shown_rows):
+        self.beginResetModel()
+        self._matrix = matrix
+        self._row_sources = []
+        self._row_common = []
+        self._extra.clear()
+        count = len(matrix['columns'])
+        for group, source_row in enumerate(shown_rows):
+            site = matrix['rows'][source_row]
+            key = site['reference_residue']
+            site_label = '{} {}'.format(key[4], key[3])
+            for system_index, (column, cell) in enumerate(zip(matrix['columns'], site['cells'])):
+                self._row_sources.append((source_row, system_index))
+                self._row_common.append((
+                    group,
+                    dict(cell=cell, source_row=source_row, column_index=system_index,
+                         group=group, group_end=system_index == count - 1),
+                    site_label,
+                    key,
+                    column,
+                    cell,
+                ))
+        self.endResetModel()
+
+    def set_compact_system_labels(self, compact):
+        self._compact_system_labels = bool(compact)
+        rows = len(self._row_sources)
+        if rows > 0:
+            self.dataChanged.emit(self.index(0, 1), self.index(rows - 1, 1))
+
+    def set_kind_colors(self, kind_colors):
+        self._kind_colors = dict(kind_colors)
+        if self._headers:
+            self.headerDataChanged.emit(QtCore.Qt.Horizontal, 2, len(self._headers) - 1)
+
+    def headerData(self, section, orientation, role=QtCore.Qt.DisplayRole):
+        if orientation == QtCore.Qt.Horizontal and 2 <= section < 2 + len(KINDS):
+            kind = KINDS[section - 2]
+            if role == QtCore.Qt.ForegroundRole and kind in self._kind_colors:
+                return QtGui.QBrush(QtGui.QColor(self._kind_colors[kind]))
+            if role == QtCore.Qt.ToolTipRole:
+                return tr(TYPE_NAMES[kind] + '\n实色：符合判据；空心：候选')
+        return super().headerData(section, orientation, role)
+
+    def _cell_data(self, row, col, role):
+        key_extra = (row, col, int(role))
+        if key_extra in self._extra:
+            return self._extra[key_extra]
+        _group, common, site_label, key, column, cell = self._row_common[row]
+        unavailable = cell['state'] == 'unavailable'
+        kind = None if (col < 2 or unavailable) else KINDS[col - 2]
+        if role == QtCore.Qt.UserRole:
+            out = dict(common)
+            out['kind'] = kind
+            return out
+        if role == QtCore.Qt.DisplayRole:
+            if col == 0:
+                return site_label
+            if col == 1:
+                lbl = '体系 {}'.format(common['column_index'] + 1) if self._compact_system_labels else column['label']
+                return tr(lbl)
+            if unavailable:
+                return tr('NA · 不可比较')
+            parts = [f for f in cell['features'] if f['type'] == kind]
+            txt = ' / '.join('候选' if f['status'] == 'candidate' else '符合判据' for f in parts) or '—'
+            return tr(txt)
+        if role == QtCore.Qt.ToolTipRole:
+            if col == 0:
+                return tr(_identity_tooltip(key))
+            source_tooltip = column['label'] + '\n' + _identity_tooltip(cell['target_residue'])
+            if col == 1:
+                return tr(source_tooltip)
+            if unavailable:
+                return tr(source_tooltip + '\nNA：' + cell['reason'])
+            parts = [f for f in cell['features'] if f['type'] == kind]
+            evidence = [
+                '{} · {} 条 · {:.2f} Å\n{}'.format(
+                    '候选' if f['status'] == 'candidate' else '符合判据',
+                    f['count'],
+                    f['nearest_distance'],
+                    DISTANCE_LABELS.get(f['distance_definition'], f['distance_definition']),
+                )
+                for f in parts
+            ]
+            explanation = TYPE_NAMES[kind] + '\n' + ('\n'.join(evidence) or '可比较，该类型无接触。')
+            return tr(source_tooltip + '\n' + explanation)
+        return None
+
+
+class TypedFingerprintTable(_VirtualTableWidget):
     """Six type columns, grouped receptor sites, and explicit system labels.
 
     ``source_at`` returns ``(matrix_row, system_column, kind)``. Label columns
@@ -179,7 +293,10 @@ class TypedFingerprintTable(QtWidgets.QTableWidget):
     cell still returns its kind; it must not display unrelated evidence.
     """
     def __init__(self, theme, parent=None):
-        super().__init__(0, 2 + len(KINDS), parent)
+        headers = ['受体残基', '体系'] + [TYPE_NAMES[k] for k in KINDS]
+        model = _TypedFingerprintModel(headers)
+        super().__init__(model, parent)
+        model.setParent(self)
         self.setObjectName('iiTypedFingerprint')
         self.theme = theme
         self.kind_colors = {}
@@ -188,7 +305,6 @@ class TypedFingerprintTable(QtWidgets.QTableWidget):
         self._row_sources = []
         self._focus_tracker = _KeyboardFocusTracker(self)
         self.setHorizontalHeader(_TypeHeader(self))
-        self.setHorizontalHeaderLabels(['受体残基', '体系'] + [TYPE_NAMES[k] for k in KINDS])
         self.setWordWrap(False)
         self.setShowGrid(False)
         self.setAlternatingRowColors(False)
@@ -223,6 +339,7 @@ class TypedFingerprintTable(QtWidgets.QTableWidget):
         self.group_background = _mix(theme.values['base'], theme.values['text'], .025)
         grounds = tuple(theme.values[key] for key in ('base', 'surface', 'raised', 'selected'))
         self.kind_colors = {kind: _legible(color, grounds) for kind, color in COLORS.items()}
+        self.model().set_kind_colors(self.kind_colors)
         self.setPalette(theme.palette(self.palette()))
         self.viewport().setPalette(theme.palette(self.viewport().palette()))
         self.viewport().setAutoFillBackground(True)
@@ -233,9 +350,6 @@ class TypedFingerprintTable(QtWidgets.QTableWidget):
         header.setPalette(palette)
         header.viewport().setPalette(palette)
         header.viewport().setAutoFillBackground(True)
-        for column, kind in enumerate(KINDS, 2):
-            self.horizontalHeaderItem(column).setForeground(QtGui.QBrush(QtGui.QColor(self.kind_colors[kind])))
-            self.horizontalHeaderItem(column).setToolTip(TYPE_NAMES[kind] + '\n实色：符合判据；空心：候选')
         self.viewport().update()
         self.horizontalHeader().viewport().update()
 
@@ -243,62 +357,28 @@ class TypedFingerprintTable(QtWidgets.QTableWidget):
         """Use stable source ordinals in dense views; keep full tooltips."""
         self._compact_system_labels = bool(compact)
         self.setColumnWidth(1, 96 if compact else 190)
-        if self._matrix is not None:
-            for row, (_source_row, column) in enumerate(self._row_sources):
-                item = self.item(row, 1)
-                if item is not None:
-                    item.setText('体系 {}'.format(column + 1) if compact else
-                                 self._matrix['columns'][column]['label'])
+        self.model().set_compact_system_labels(compact)
         self.viewport().update()
 
     def clear_matrix(self):
         self._matrix = None
         self._row_sources = []
         self.clearSpans()
-        self.clearContents()
-        self.setRowCount(0)
+        self.model().clear_matrix()
 
     def set_matrix(self, matrix, shown_rows):
         blocker = QtCore.QSignalBlocker(self)
-        self.clear_matrix()
+        self.clearSpans()
         self._matrix = matrix
+        self.model().set_matrix(matrix, shown_rows)
+        self._row_sources = list(self.model()._row_sources)
         count = len(matrix['columns'])
-        self.setRowCount(len(shown_rows) * count)
         for group, source_row in enumerate(shown_rows):
             site = matrix['rows'][source_row]
             first = group * count
-            key = site['reference_residue']
-            for system_index, (column, cell) in enumerate(zip(matrix['columns'], site['cells'])):
-                view_row = first + system_index
-                self._row_sources.append((source_row, system_index))
-                common = dict(cell=cell, source_row=source_row, column_index=system_index,
-                              group=group, group_end=system_index == count - 1)
-                source_tooltip = column['label'] + '\n' + _identity_tooltip(cell['target_residue'])
-                values = ['{} {}'.format(key[4], key[3]),
-                          '体系 {}'.format(system_index + 1) if self._compact_system_labels else column['label']]
-                for col, value in enumerate(values):
-                    item = QtWidgets.QTableWidgetItem(value)
-                    item.setData(QtCore.Qt.UserRole, dict(common, kind=None))
-                    item.setToolTip(_identity_tooltip(key) if col == 0 else source_tooltip)
-                    self.setItem(view_row, col, item)
-                for slot, kind in enumerate(KINDS, 2):
-                    parts = [f for f in cell['features'] if f['type'] == kind]
-                    evidence = ['{} · {} 条 · {:.2f} Å\n{}'.format(
-                        '候选' if feature['status'] == 'candidate' else '符合判据',
-                        feature['count'], feature['nearest_distance'], DISTANCE_LABELS.get(
-                            feature['distance_definition'], feature['distance_definition']))
-                        for feature in parts]
-                    unavailable = cell['state'] == 'unavailable'
-                    text = 'NA · 不可比较' if unavailable else ' / '.join(
-                        '候选' if feature['status'] == 'candidate' else '符合判据' for feature in parts) or '—'
-                    item = QtWidgets.QTableWidgetItem(text)
-                    item.setData(QtCore.Qt.UserRole, dict(common, kind=None if unavailable else kind))
-                    explanation = 'NA：' + cell['reason'] if unavailable else (
-                        TYPE_NAMES[kind] + '\n' + ('\n'.join(evidence) or '可比较，该类型无接触。'))
-                    item.setToolTip(source_tooltip + '\n' + explanation)
-                    self.setItem(view_row, slot, item)
+            for system_index, cell in enumerate(site['cells']):
                 if cell['state'] == 'unavailable':
-                    self.setSpan(view_row, 2, 1, len(KINDS))
+                    self.setSpan(first + system_index, 2, 1, len(KINDS))
             if count > 1:
                 self.setSpan(first, 0, count, 1)
         del blocker

@@ -1749,7 +1749,16 @@
     "这个残基已锁定；在布局菜单中解锁后可移动。": "This residue is locked; unlock it in the Layout menu to move.",
     "经水桥接示意；不表示两端直接氢键。": "Schematic water bridge; does not imply a direct hydrogen bond.",
     "未提供残基内连接；未补造化学键。": "Intra-residue bonds not provided; no synthetic bonds inferred.",
-    "；另含 _states.csv 构象状态表": " (plus _states.csv state status table)"
+    "；另含 _states.csv 构象状态表": " (plus _states.csv state status table)",
+    "{} 对疏水原子": "{} hydrophobic atom pairs",
+    "最近 ": "Min ",
+    "原始记录 {}": "Source #{}",
+    "距离 {:.2f} Å": "Distance {:.2f} Å",
+    "角度 {:.1f}°": "Angle {:.1f}°",
+    "{} 条提示": "{} warnings",
+    "{} / {} 对 · {} / {} 条": "{} / {} pairs · {} / {} rows",
+    "{} 对 · {} 条": "{} pairs · {} rows",
+    "当前 {} 对残基、{} 条接触；本次分析共有 {} 对残基、{} 条接触。": "Showing {} residue pairs, {} contacts ({} pairs, {} contacts total)."
   },
   "patterns": [
     [

@@ -273,6 +273,8 @@ class InteractionMap(QtWidgets.QWidget):
         self._manual_zoom = False
         self._sort_mode = "crossing"
         self._building = False
+        self._deferred_layout = False
+        self._kind_color_cache = {}
         self._resize_timer = QtCore.QTimer(self)
         self._resize_timer.setSingleShot(True)
         self._resize_timer.timeout.connect(self._resize_scene)
@@ -352,10 +354,16 @@ class InteractionMap(QtWidgets.QWidget):
         self.setMinimumWidth(0)
 
     def kind_color(self, kind):
+        bg = self.theme.values["base"] if self.theme is not None else None
+        key = (bg, kind)
+        cached = self._kind_color_cache.get(key)
+        if cached is not None:
+            return cached
         color = QtGui.QColor.fromRgbF(*COLORS[kind])
         # Retain the scientific hue with sufficient contrast on either host.
-        if self.theme is not None:
-            color = QtGui.QColor(_legible(color.name(), (self.theme.values["base"],)))
+        if bg is not None:
+            color = QtGui.QColor(_legible(color.name(), (bg,)))
+        self._kind_color_cache[key] = color
         return color
 
     def set_theme(self, theme):
@@ -381,6 +389,8 @@ class InteractionMap(QtWidgets.QWidget):
           QWidget#iiInteractionMap QLabel#iiZoomPct {color:%(muted)s; font-size:11px; font-weight:600;}
         """ % v)
         self.scene.setBackgroundBrush(QtGui.QColor(v["base"]))
+        if self._deferred_layout and not self.isVisible():
+            return
         self._rebuild()
         self.legend.update()
         self._position_zoom_pill()
@@ -420,9 +430,9 @@ class InteractionMap(QtWidgets.QWidget):
         pct = max(10, round(self.view.transform().m11() * 100))
         self.zoom_label.setText("{}%".format(pct))
 
-    def set_rows(self, result, visible_indices):
+    def set_rows(self, result, visible_indices, defer=False):
         indices = list(dict.fromkeys(visible_indices))
-        if result is self.result and indices == self.visible_indices:
+        if result is self.result and indices == self.visible_indices and not (self._deferred_layout and not defer):
             return
         same_run = result is self.result
         self.result, self.visible_indices = result, indices
@@ -430,9 +440,24 @@ class InteractionMap(QtWidgets.QWidget):
             self._selected_pair = self._selected_index = self._highlighted_node = None
             self._selected_members = []
             self._manual_zoom = False
+        if defer and not self.isVisible():
+            self._deferred_layout = True
+            return
+        self._deferred_layout = False
         self._rebuild()
         if not same_run:
             self.view.verticalScrollBar().setValue(0)
+
+    def ensure_layout(self):
+        if self._deferred_layout:
+            self._deferred_layout = False
+            self._rebuild()
+            self.legend.update()
+            self._position_zoom_pill()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.ensure_layout()
 
     def _rebuild(self):
         if self._building:

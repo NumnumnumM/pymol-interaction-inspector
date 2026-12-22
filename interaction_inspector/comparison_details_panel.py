@@ -2,11 +2,11 @@
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .controls import TargetComboBox
-from .comparison_widgets import _table, _item
 from .fingerprint import TYPE_NAMES
 from .fingerprint_matrix import COLORS, DISTANCE_LABELS, QuietFocusDelegate
 from .residue_mapping import residue_label
 from .theme import PANEL_STYLE, _legible
+from .ui_widgets import _VirtualTableModel, _VirtualTableWidget, _color_brush
 
 
 CHANGES = {'shared': '共同', 'lost': '仅体系 1', 'new': '仅体系 2',
@@ -135,6 +135,113 @@ def _identity(key):
         residue_label(key), key[0], key[1] or '—', key[2] or '空链')
 
 
+def _detail_tooltip(feature):
+    lines = [CHANGES[feature['change']]]
+    for label, side in (('体系 1', 'reference'), ('体系 2', 'target')):
+        rows = feature.get(side + '_rows') or []
+        lines.append(label + '：' + _identity(feature.get(side + '_residue')))
+        lines.append('原始接触记录：' + ('、'.join(str(i + 1) for i in rows) or '—'))
+    definition = feature.get('distance_definition')
+    if definition:
+        lines.append('距离定义：' + DISTANCE_LABELS.get(definition, definition))
+    if feature.get('reason'):
+        lines.append('NA 原因：' + feature['reason'])
+    return '\n'.join(lines)
+
+
+class _ComparisonDetailsModel(_VirtualTableModel):
+    """Virtual model for ComparisonDetailsPanel.table."""
+
+    def __init__(self, headers, parent=None):
+        super().__init__(headers, parent)
+        self._features = []
+        self._shown = []
+        self._grounds = ()
+
+    def _row_count(self):
+        return len(self._shown)
+
+    def clear_rows(self):
+        if not self._shown and not self._features and not self._extra:
+            return
+        self.beginResetModel()
+        self._features = []
+        self._shown = []
+        self._extra.clear()
+        self.endResetModel()
+
+    def set_rows(self, features, shown, theme=None):
+        self.beginResetModel()
+        if theme is not None:
+            self._theme = theme
+            v = theme.values
+            self._grounds = (v['base'], v['surface'], v['selected'])
+        self._features = features or []
+        self._shown = list(shown)
+        self._extra.clear()
+        self.endResetModel()
+
+    def set_theme(self, theme):
+        self._theme = theme
+        if theme is not None:
+            v = theme.values
+            self._grounds = (v['base'], v['surface'], v['selected'])
+        rows = self._row_count()
+        cols = self._column_count()
+        if rows > 0 and cols > 0:
+            self.dataChanged.emit(self.index(0, 0), self.index(rows - 1, cols - 1))
+
+    def _cell_data(self, row, col, role):
+        key_extra = (row, col, int(role))
+        if key_extra in self._extra:
+            return self._extra[key_extra]
+        source_index = self._shown[row]
+        feature = self._features[source_index]
+        if role == QtCore.Qt.UserRole:
+            return source_index
+        if role == _CHANGE_ROLE and col == 0:
+            return feature['change']
+        if role == _TYPE_ROLE and col == 3:
+            return feature.get('type')
+        if role == QtCore.Qt.TextAlignmentRole and col in (4, 5):
+            return int(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        if role == QtCore.Qt.ForegroundRole and self._theme is not None:
+            values = self._theme.values
+            if col == 0:
+                change = feature['change']
+                color = values['side_a'] if change == 'lost' else (
+                    values['side_b'] if change == 'new' else values['muted'])
+                return _color_brush(color)
+            if col == 3:
+                kind = feature.get('type')
+                if kind in COLORS:
+                    return _color_brush(_legible(COLORS[kind], self._grounds))
+        if role == QtCore.Qt.DisplayRole:
+            from .i18n import tr
+            if col == 0:
+                return tr(CHANGES[feature['change']])
+            if col == 1:
+                return tr(_residue(feature.get('reference_residue')))
+            if col == 2:
+                return tr(_residue(feature.get('target_residue')))
+            if col == 3:
+                kind, status = feature.get('type'), feature.get('status')
+                type_text = TYPE_NAMES.get(kind, str(kind)) if kind else '对应位点'
+                if status:
+                    type_text += '\n' + ('候选' if status == 'candidate' else '符合判据')
+                elif feature['change'] == 'unavailable':
+                    type_text += '\n无可比较接触'
+                return tr(type_text)
+            if col == 4:
+                return '{} / {}'.format(_count(feature.get('reference_count')), _count(feature.get('target_count')))
+            if col == 5:
+                return '{} / {}'.format(_distance(feature.get('reference_distance')), _distance(feature.get('target_distance')))
+        if role == QtCore.Qt.ToolTipRole:
+            from .i18n import tr
+            return tr(_detail_tooltip(feature))
+        return None
+
+
 class ComparisonDetailsPanel(QtWidgets.QWidget):
     """Readable first/second-system changes without another selection workflow.
 
@@ -198,8 +305,10 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         self.filter.setMaximumHeight(34)
         bar.addWidget(self.filter)
         layout.addWidget(self.toolbar)
-        self.table = _table(['变化', '体系 1 受体', '体系 2 受体', '类型 / 证据',
-                             '条数 1 / 2', '距离 1 / 2（Å）'])
+        details_model = _ComparisonDetailsModel(['变化', '体系 1 受体', '体系 2 受体', '类型 / 证据',
+                                                 '条数 1 / 2', '距离 1 / 2（Å）'])
+        self.table = _VirtualTableWidget(details_model)
+        details_model.setParent(self.table)
         self.table.setMinimumSize(0, 90)
         self.delegate = _DetailBadgeDelegate(self.table, lambda: self.theme)
         self.table.setItemDelegate(self.delegate)
@@ -324,34 +433,7 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
             if included and (not query or query in text.casefold().replace(' ', '')):
                 self._shown.append(index)
         blocker = QtCore.QSignalBlocker(self.table)
-        self.table.setRowCount(0)
-        for view_row, index in enumerate(self._shown):
-            feature = features[index]
-            self.table.insertRow(view_row)
-            self.table.setRowHeight(view_row, 44)
-            kind, status = feature.get('type'), feature.get('status')
-            type_text = TYPE_NAMES.get(kind, str(kind)) if kind else '对应位点'
-            if status:
-                type_text += '\n' + ('候选' if status == 'candidate' else '符合判据')
-            elif feature['change'] == 'unavailable':
-                type_text += '\n无可比较接触'
-            values = (CHANGES[feature['change']], _residue(feature.get('reference_residue')),
-                _residue(feature.get('target_residue')), type_text,
-                '{} / {}'.format(_count(feature.get('reference_count')), _count(feature.get('target_count'))),
-                '{} / {}'.format(_distance(feature.get('reference_distance')), _distance(feature.get('target_distance'))))
-            tooltip = self._tooltip(feature)
-            for column, value in enumerate(values):
-                item = _item(value)
-                item.setData(QtCore.Qt.UserRole, index)
-                if column == 0:
-                    item.setData(_CHANGE_ROLE, feature['change'])
-                elif column == 3:
-                    item.setData(_TYPE_ROLE, kind)
-                elif column in (4, 5):
-                    item.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-                item.setToolTip(tooltip)
-                self.table.setItem(view_row, column, item)
-        self._color_items()
+        self.table.model().set_rows(features, self._shown, theme=self.theme)
         if self._shown:
             selected = self._shown.index(previous) if previous in self._shown else 0
             self.table.setCurrentCell(selected, 0)
@@ -368,34 +450,12 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         self._emit_selection()
 
     def _tooltip(self, feature):
-        lines = [CHANGES[feature['change']]]
-        for label, side in (('体系 1', 'reference'), ('体系 2', 'target')):
-            rows = feature.get(side + '_rows') or []
-            lines.append(label + '：' + _identity(feature.get(side + '_residue')))
-            lines.append('原始接触记录：' + ('、'.join(str(i + 1) for i in rows) or '—'))
-        definition = feature.get('distance_definition')
-        if definition:
-            lines.append('距离定义：' + DISTANCE_LABELS.get(definition, definition))
-        if feature.get('reason'):
-            lines.append('NA 原因：' + feature['reason'])
-        return '\n'.join(lines)
+        return _detail_tooltip(feature)
 
     def _color_items(self):
         if self.comparison is None:
             return
-        values = self.theme.values
-        grounds = (values['base'], values['surface'], values['selected'])
-        for view_row, source_index in enumerate(self._shown):
-            feature = self.comparison['features'][source_index]
-            change_color = values['side_a'] if feature['change'] == 'lost' else (
-                values['side_b'] if feature['change'] == 'new' else values['muted'])
-            item = self.table.item(view_row, 0)
-            if item is not None:
-                item.setForeground(QtGui.QColor(change_color))
-            kind = feature.get('type')
-            item = self.table.item(view_row, 3)
-            if item is not None and kind in COLORS:
-                item.setForeground(QtGui.QColor(_legible(COLORS[kind], grounds)))
+        self.table.set_theme(self.theme)
 
     def _emit_selection(self):
         row = self.table.currentRow()

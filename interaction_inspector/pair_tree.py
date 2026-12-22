@@ -98,6 +98,8 @@ class PairTree(QtWidgets.QTreeWidget):
         self.result = None
         self._groups = {}
         self._children = {}
+        self._pending_children = {}
+        self._source_to_group = {}
         self._expanded = set()
         self._auto_pair = None
         self._press_item = None
@@ -108,9 +110,14 @@ class PairTree(QtWidgets.QTreeWidget):
         self._kind_swatches = {}
         self._kind_foregrounds = {}
         self._layout_width = None
+        self._first_col_width = None
+        self._type_col_width = None
         self._longest_value = ""
+        self._atom_font = None
+        self._group_font = None
+        self._type_font = None
         self.currentItemChanged.connect(self._current_changed)
-        self.itemExpanded.connect(lambda item: self._expanded.add(item.data(0, _ROLE)))
+        self.itemExpanded.connect(self._on_item_expanded)
         self.itemCollapsed.connect(self._collapsed)
         self._fit_columns()
 
@@ -180,6 +187,13 @@ class PairTree(QtWidgets.QTreeWidget):
         """Select silently when synchronising another view. Reveal the source if needed."""
         item = self._children.get(index)
         if item is None:
+            pair = self._source_to_group.get(index)
+            if pair is not None and pair in self._pending_children:
+                group = self._groups.get(pair)
+                if group is not None:
+                    self._materialize_group(group, pair)
+                    item = self._children.get(index)
+        if item is None:
             return False
         blocker = QtCore.QSignalBlocker(self)
         parent = item.parent()
@@ -192,6 +206,75 @@ class PairTree(QtWidgets.QTreeWidget):
         self.scrollToItem(item, QtWidgets.QAbstractItemView.EnsureVisible)
         del blocker
         return True
+
+    def _ensure_fonts(self):
+        base = self.font()
+        if self._atom_font is None:
+            self._atom_font = QtGui.QFont(base)
+            self._atom_font.setPixelSize(14)
+            self._group_font = QtGui.QFont(self._atom_font)
+            self._group_font.setWeight(QtGui.QFont.DemiBold)
+            self._type_font = QtGui.QFont(self._atom_font)
+            self._type_font.setPixelSize(12)
+        return self._atom_font, self._group_font, self._type_font
+
+    def _build_child_item(self, group, idx, header_prefix, rows):
+        atom_font, _, type_font = self._ensure_fonts()
+        row = rows[idx]
+        endpoints, measurement = _child_label(self.result, row)
+        distance = "{:.2f} Å".format(row["distance"])
+        child = QtWidgets.QTreeWidgetItem(group, [endpoints, _kind(row), distance])
+        child.setData(0, _ROLE, idx)
+        child.setData(0, _LABEL, endpoints)
+        child.setFont(0, atom_font)
+        child.setFont(1, type_font)
+        child.setData(1, _ROLE, row["type"])
+        self._children[idx] = child
+        parts = [header_prefix, endpoints, _kind(row), measurement + " " + distance]
+        if row["type"] == "water_bridge":
+            geo = row["geometry"]
+            parts.append("A–水氧 {:.2f} Å，B–水氧 {:.2f} Å".format(
+                geo["leg_a"]["distance"], geo["leg_b"]["distance"]))
+        self._style_item(child, "\n".join(parts))
+        return child
+
+    def _materialize_group(self, group, pair):
+        pending = self._pending_children.pop(pair, None)
+        if pending is None or self.result is None:
+            return
+        indices, header_prefix = pending
+        rows = self.result["interactions"]
+        blocker = QtCore.QSignalBlocker(self)
+        was_updates = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
+        try:
+            metric = self.fontMetrics()
+            atom_font, _, _ = self._ensure_fonts()
+            atom_metric = QtGui.QFontMetrics(atom_font)
+            first_w = (self._first_col_width - self.indentation()) if self._first_col_width else 180
+            type_w = (self._type_col_width - 10) if self._type_col_width else 96
+            for idx in indices:
+                child = self._build_child_item(group, idx, header_prefix, rows)
+                self._size_item(child, first_w, type_w, metric=metric, first_metric=atom_metric)
+        finally:
+            self.setUpdatesEnabled(was_updates)
+            del blocker
+
+    def _on_item_expanded(self, item):
+        pair = item.data(0, _ROLE)
+        if isinstance(pair, tuple):
+            self._expanded.add(pair)
+            if pair in self._pending_children:
+                self._materialize_group(item, pair)
+            elif self._first_col_width:
+                metric = self.fontMetrics()
+                atom_metric = QtGui.QFontMetrics(self._ensure_fonts()[0])
+                first_w = self._first_col_width - self.indentation()
+                type_w = (self._type_col_width or 96) - 10
+                for i in range(item.childCount()):
+                    ch = item.child(i)
+                    if not ch.data(0, _ROLE + 2):
+                        self._size_item(ch, first_w, type_w, metric=metric, first_metric=atom_metric)
 
     def set_rows(self, result, visible_indices, expand_single=False):
         """Rebuild from filtered source indices, retaining visible selection and disclosure."""
@@ -211,6 +294,8 @@ class PairTree(QtWidgets.QTreeWidget):
             self.clear()
             self._groups.clear()
             self._children.clear()
+            self._pending_children.clear()
+            self._source_to_group.clear()
             self._longest_value = ""
             grouped = defaultdict(list)
             rows = result["interactions"] if result is not None else []
@@ -221,12 +306,8 @@ class PairTree(QtWidgets.QTreeWidget):
             if auto is not None and auto != self._auto_pair:
                 self._expanded.add(auto)
             self._auto_pair = auto
-            atom_font = QtGui.QFont(self.font())
-            atom_font.setPixelSize(14)
-            group_font = QtGui.QFont(atom_font)
-            group_font.setWeight(QtGui.QFont.DemiBold)
-            type_font = QtGui.QFont(atom_font)
-            type_font.setPixelSize(12)
+            atom_font, group_font, type_font = self._ensure_fonts()
+            defer_children = len(visible_indices) > 200
             for pair in sorted(grouped, key=lambda p: (-len(grouped[p]), p)):
                 indices = sorted(grouped[pair], key=lambda i: (
                     _KIND_ORDER[rows[i]["type"]], rows[i]["distance"], i))
@@ -247,26 +328,27 @@ class PairTree(QtWidgets.QTreeWidget):
                 self._groups[pair] = item
                 tip = "{} ↔ {}\n{}".format(*pair, " · ".join(captions))
                 self._style_item(item, tip)
-                for i in indices:
-                    row = rows[i]
-                    endpoints, measurement = _child_label(result, row)
-                    distance = "{:.2f} Å".format(row["distance"])
-                    child = QtWidgets.QTreeWidgetItem(item, [endpoints, _kind(row), distance])
-                    child.setData(0, _ROLE, i)
-                    child.setData(0, _LABEL, endpoints)
-                    child.setFont(0, atom_font)
-                    child.setFont(1, type_font)
-                    child.setData(1, _ROLE, row["type"])
-                    self._children[i] = child
-                    parts = [tip.split("\n", 1)[0], endpoints, _kind(row), measurement + " " + distance]
-                    if row["type"] == "water_bridge":
-                        geo = row["geometry"]
-                        parts.append("A–水氧 {:.2f} Å，B–水氧 {:.2f} Å".format(
-                            geo["leg_a"]["distance"], geo["leg_b"]["distance"]))
-                    self._style_item(child, "\n".join(parts))
+                header_prefix = tip.split("\n", 1)[0]
+                for idx in indices:
+                    self._source_to_group[idx] = pair
+                if defer_children and pair not in self._expanded:
+                    self._pending_children[pair] = (indices, header_prefix)
+                    item.setChildIndicatorPolicy(QtWidgets.QTreeWidgetItem.ShowIndicator)
+                    for idx in indices:
+                        dtxt = "{:.2f} Å".format(rows[idx]["distance"])
+                        if len(dtxt) > len(self._longest_value):
+                            self._longest_value = dtxt
+                else:
+                    for idx in indices:
+                        self._build_child_item(item, idx, header_prefix, rows)
                 item.setExpanded(pair in self._expanded)
             self._fit_columns(force=True)
             previous = self._groups.get(key) if isinstance(key, tuple) else self._children.get(key)
+            if previous is None and isinstance(key, int):
+                pair = self._source_to_group.get(key)
+                if pair is not None and pair in self._pending_children:
+                    self._materialize_group(self._groups[pair], pair)
+                    previous = self._children.get(key)
             self.setCurrentItem(previous)
             self.verticalScrollBar().setValue(position)
         finally:
@@ -277,8 +359,7 @@ class PairTree(QtWidgets.QTreeWidget):
         item.setTextAlignment(2, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         if len(item.text(2)) > len(self._longest_value):
             self._longest_value = item.text(2)
-        for column in range(3):
-            item.setToolTip(column, tooltip)
+        item.setToolTip(0, tooltip)
         self._color(item)
 
     def _fit_columns(self, force=False):
@@ -298,15 +379,23 @@ class PairTree(QtWidgets.QTreeWidget):
         self.setColumnWidth(1, type_width)
         self.setColumnWidth(2, value_width)
         first = width - value_width - type_width - self.indentation() - 10
+        self._first_col_width = first
+        self._type_col_width = type_width
+        atom_font, _, _ = self._ensure_fonts()
+        atom_metric = QtGui.QFontMetrics(atom_font)
         for group in self._groups.values():
-            self._size_item(group, first, type_width - 10)
-            for i in range(group.childCount()):
-                self._size_item(group.child(i), first - self.indentation(), type_width - 10)
+            self._size_item(group, first, type_width - 10, metric=metric)
+            if group.isExpanded():
+                for i in range(group.childCount()):
+                    self._size_item(group.child(i), first - self.indentation(), type_width - 10,
+                                    metric=metric, first_metric=atom_metric)
 
-    def _size_item(self, item, first_width, type_width):
-        metric = self.fontMetrics()
+    def _size_item(self, item, first_width, type_width, metric=None, first_metric=None):
+        if metric is None:
+            metric = self.fontMetrics()
         atom_label = item.data(0, _LABEL)
-        first_metric = QtGui.QFontMetrics(item.font(0)) if atom_label else metric
+        if first_metric is None:
+            first_metric = QtGui.QFontMetrics(item.font(0)) if atom_label else metric
         if atom_label:
             caption = tr(atom_label)
             # Some native Qt styles paint with the view's stylesheet font even
@@ -319,9 +408,16 @@ class PairTree(QtWidgets.QTreeWidget):
                         break
             if caption != item.text(0):
                 item.setText(0, caption)
+            item.setData(0, _ROLE + 2, True)
         flags = QtCore.Qt.TextWordWrap | QtCore.Qt.AlignLeft
-        h = max(metric.boundingRect(0, 0, max(8, w), 2048, flags, item.text(i)).height()
-                for i, w in ((0, first_width), (1, type_width)))
+        t0 = item.text(0)
+        t1 = item.text(1)
+        if ("\n" not in t0 and first_metric.horizontalAdvance(t0) <= first_width
+                and metric.horizontalAdvance(t1) <= type_width):
+            item.setSizeHint(0, QtCore.QSize(0, 32))
+            return
+        h = max(metric.boundingRect(0, 0, max(8, w), 2048, flags, txt).height()
+                for txt, w in ((t0, first_width), (t1, type_width)))
         item.setSizeHint(0, QtCore.QSize(0, max(32, h + 8)))
 
     def resizeEvent(self, event):
@@ -404,9 +500,17 @@ class PairTree(QtWidgets.QTreeWidget):
         super().mouseDoubleClickEvent(event)
 
     def viewportEvent(self, event):
-        if event.type() in (QtCore.QEvent.Hide, QtCore.QEvent.UngrabMouse):
+        etype = event.type()
+        if etype in (QtCore.QEvent.Hide, QtCore.QEvent.UngrabMouse):
             self._mouse_down = False
             self._press_item = self._disclosure_child = None
+        elif etype == QtCore.QEvent.ToolTip:
+            item = self.itemAt(event.pos())
+            if item is not None:
+                tip = item.toolTip(0)
+                if tip:
+                    QtWidgets.QToolTip.showText(event.globalPos(), tr(tip), self.viewport())
+                    return True
         return super().viewportEvent(event)
 
     def mouseReleaseEvent(self, event):
