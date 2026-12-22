@@ -98,6 +98,23 @@ class AnalysisToolsMixin:
         group = bridge._unused_group(prepared["name_base"])
         atoms, ids_a, ids_b = prepared["atoms"], prepared["ids_a"], prepared["ids_b"]
         involved = referenced_atom_ids(computed["interactions"])
+        if (type(atoms) is list and prepared.get("_native_atoms_owner") == (id(atoms), len(atoms))
+                and all(type(a) is dict and type(a.get("coord")) is list for a in atoms)):
+            copied_atoms = [{**a, "coord": a["coord"][:]} for a in atoms]
+        else:
+            copied_atoms = bridge._copy_chemical_atoms(atoms)
+        signature = getattr(guard, "binary_digest", None) or guard.digest
+        structure_digest = prepared.get("structure_digest") or signature
+        receptor_digest = prepared.get("receptor_digest")
+        chemical_structure = {
+            "atoms": copied_atoms,
+            "bonds": list(map(list, prepared["bonds"])),
+            "ids_a": sorted(ids_a), "ids_b": sorted(ids_b),
+            "nonzero_scopes": [list(scope) for scope in sorted(prepared["nonzero_scopes"])],
+            "structure_digest": structure_digest,
+        }
+        if receptor_digest:
+            chemical_structure["receptor_digest"] = receptor_digest
         result = computed
         result.update({
             "schema_version": 2, "plugin_version": __version__, "rules_version": "1.1.0",
@@ -110,16 +127,17 @@ class AnalysisToolsMixin:
                                for side, selected in (("A", ids_a), ("B", ids_b))},
             "water_selection": prepared["water_selection"],
             "state": prepared["state"], "object_states": prepared["object_states"], "name": group,
-            "atoms": {a["id"]: a for a in atoms if a["id"] in involved},
-            "chemical_structure": {
-                "atoms": bridge._copy_chemical_atoms(atoms),
-                "bonds": [list(bond) for bond in prepared["bonds"]],
-                "ids_a": sorted(ids_a), "ids_b": sorted(ids_b),
-                "nonzero_scopes": [list(scope) for scope in sorted(prepared["nonzero_scopes"])],
-            },
+            "atoms": {a["id"]: a for a in copied_atoms if a["id"] in involved},
+            "chemical_structure": chemical_structure,
+            "structure_digest": structure_digest,
             "scene_objects": {},
-            "source_validation": {"status": "current", "signature": guard.digest},
+            "source_validation": {"status": "current", "signature": signature},
         })
+        if receptor_digest:
+            result["receptor_digest"] = receptor_digest
+        release_deferred = getattr(guard, "_release_deferred", None)
+        if release_deferred is not None:
+            release_deferred()
         by_kind = defaultdict(list)
         for i, row in enumerate(result["interactions"]):
             by_kind[row["type"]].append(i)

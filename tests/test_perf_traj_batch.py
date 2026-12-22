@@ -321,6 +321,55 @@ class NativeTrajBatchTests(unittest.TestCase):
         self.assertTrue(insp.switch_workspace(ws_results[0]['name']))
         self.assertTrue(bridge.is_active(ws_results[0]))
 
+    def test_finalize_suspended_batch_item_prefers_binary_digest_and_releases_deferred(self):
+        from types import SimpleNamespace
+        from interaction_inspector.advanced_tools import AnalysisToolsMixin
+
+        released = []
+
+        class _BinaryOnlyGuard:
+            binary_digest = 'bin-digest-xyz'
+            closed = False
+
+            @property
+            def digest(self):
+                raise AssertionError('must not access legacy .digest when binary_digest exists')
+
+            def _release_deferred(self):
+                released.append(True)
+
+            def close(self):
+                self.closed = True
+
+        atoms, bonds, ids_a, ids_b = _rich_complex_inputs()
+        guard = _BinaryOnlyGuard()
+        prepared = dict(
+            atoms=atoms, bonds=bonds, ids_a=ids_a, ids_b=ids_b,
+            nonzero_scopes=set(), selection_a='rec', selection_b='lig',
+            requested_selection_a='rec', requested_selection_b='lig',
+            selection_resolution={'active': False, 'mode': 'auto'},
+            overlap_mode='auto', water_selection=None, state=1,
+            object_states={'demo_complex': 1}, name_base='ia_batch_bin',
+            structure_digest='struct-dig-1', receptor_digest='rec-dig-1',
+            source_guard=guard, finalized=False,
+        )
+        computed = {'interactions': [], 'summary': [], 'warnings': [], 'parameters': {}}
+        host = SimpleNamespace()
+        with patch('interaction_inspector.structure_guard.check_signature', return_value=(True, '')):
+            result = AnalysisToolsMixin._finalize_suspended_batch_item(
+                host, prepared, computed,
+                radius=0.08, label_mode='auto', focus_mode='local',
+                focus_radius=5.0, lock_camera=False, atom_labels=True,
+            )
+        self.addCleanup(bridge.clear_result, result)
+        self.assertEqual(released, [True])
+        self.assertEqual(result['source_validation'], {'status': 'current', 'signature': 'bin-digest-xyz'})
+        self.assertEqual(result['structure_digest'], 'struct-dig-1')
+        self.assertEqual(result['receptor_digest'], 'rec-dig-1')
+        self.assertEqual(result['chemical_structure']['structure_digest'], 'struct-dig-1')
+        self.assertEqual(result['chemical_structure']['receptor_digest'], 'rec-dig-1')
+        self.assertTrue(bridge.is_suspended(result))
+
 
 if __name__ == '__main__':
     unittest.main()
