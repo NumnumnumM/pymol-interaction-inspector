@@ -86,7 +86,8 @@ class ExportOptions:
         return replace(self, width=width, height=height, dpi=dpi)
 
 
-class _SceneOwner(QtWidgets.QWidget):
+class _SceneOwner(QtCore.QObject):
+    """Non-visual scene owner; must never be a QWidget child that intercepts dialog clicks."""
     def __init__(self, snapshot, options):
         super().__init__()
         base = snapshot.background if options.background == 'current' else '#ffffff'
@@ -94,10 +95,16 @@ class _SceneOwner(QtWidgets.QWidget):
         font=QtGui.QFont(snapshot.font_family)
         font.setStyleHint(QtGui.QFont.SansSerif)
         font.setStyleStrategy(QtGui.QFont.PreferAntialias)
-        self.setFont(font)
+        self._font = font
         self.scene = QtWidgets.QGraphicsScene(self)
         self._selected_index = self._selected_pair = None
         self._editing_enabled = False
+
+    def font(self):
+        return QtGui.QFont(self._font)
+
+    def setFont(self, font):
+        self._font = QtGui.QFont(font)
 
     def kind_color(self, kind):
         color = QtGui.QColor.fromRgbF(*COLORS.get(kind, (.5, .5, .5)))
@@ -178,7 +185,7 @@ class DiagramRenderer:
         self.scene = QtWidgets.QGraphicsScene(self.owner)
         self.items = []
         for source in self.owner.scene.items(QT.AscendingOrder):
-            if isinstance(source, _FragmentGroup):
+            if isinstance(source, _FragmentGroup) or not source.isVisible():
                 continue
             item = _FigureItem(source, self.options, self.owner)
             item.setZValue(len(self.items)); self.scene.addItem(item); self.items.append(item)

@@ -83,6 +83,9 @@ class LigandDiagram(QtWidgets.QWidget):
         self._manual_zoom = False
         self._async_layout = False
         self._stable_layout = False
+        self._compact_receptors = True
+        self._consolidate_receptors = True
+        self._show_index = False
         self._editing_enabled = False
         self._editors = {}
         self._saved_editor_states = {}
@@ -150,6 +153,22 @@ class LigandDiagram(QtWidgets.QWidget):
         self.stable_action.setCheckable(True)
         self.stable_action.toggled.connect(self.set_stable_layout)
         self.compact_action = self.layout_menu.addAction("按当前筛选紧凑重排", self.compact_layout)
+        self.layout_menu.addSeparator()
+        self.compact_receptors_action = self.layout_menu.addAction("精简残基主链")
+        self.compact_receptors_action.setCheckable(True)
+        self.compact_receptors_action.setChecked(self._compact_receptors)
+        self.compact_receptors_action.setToolTip("仅侧链接触时隐藏未参与接触的主链 N/C/O，缩小残基占地。")
+        self.compact_receptors_action.toggled.connect(self.set_compact_receptors)
+        self.consolidate_receptors_action = self.layout_menu.addAction("合并共享受体残基")
+        self.consolidate_receptors_action.setCheckable(True)
+        self.consolidate_receptors_action.setChecked(self._consolidate_receptors)
+        self.consolidate_receptors_action.setToolTip("多肽模式下将相邻位点共享的同一受体残基合并为一个节点。")
+        self.consolidate_receptors_action.toggled.connect(self.set_consolidate_receptors)
+        self.show_index_action = self.layout_menu.addAction("底部索引")
+        self.show_index_action.setCheckable(True)
+        self.show_index_action.setChecked(self._show_index)
+        self.show_index_action.setToolTip("在画布底部展开或收起多行接触索引表。")
+        self.show_index_action.toggled.connect(self.set_show_index)
         self.layout_menu.addSeparator()
         self.lock_action = self.layout_menu.addAction("锁定 / 解锁选中残基", self.toggle_fragment_lock)
         self.arrange_action = self.layout_menu.addAction("局部整理选中残基", self.arrange_selected_fragments)
@@ -571,7 +590,8 @@ class LigandDiagram(QtWidgets.QWidget):
             self._selected_members = []
         indices = self._layout_indices()
         cache_key = (candidate["key"], indices)
-        plan_key = cache_key + (self._peptide_detail_index,)
+        view_flags = (self._compact_receptors, self._show_index, self._consolidate_receptors)
+        plan_key = cache_key + (self._peptide_detail_index,) + view_flags
         job_key = (id(self.result), plan_key)
         if plan_key in self._peptide_layouts:
             self._layout_job.cancel()
@@ -592,6 +612,7 @@ class LigandDiagram(QtWidgets.QWidget):
             self._end_layout_progress('failed')
             raise
         peptide,detail = self._peptide_mode,self._peptide_detail_index
+        compact_receptors,show_index,consolidate_receptors = view_flags
         context = json.dumps([cache_key[0],list(cache_key[1])],ensure_ascii=False,separators=(",",":"))
         editor_state = deepcopy(self._saved_editor_states.get(context))
         prepare_editor = detail is None and context not in self._editors
@@ -601,8 +622,20 @@ class LigandDiagram(QtWidgets.QWidget):
             build = build_peptide_model if peptide else build_small_molecule_model
             model = annotate_region_model(build(structure,rows,candidate_copy,visible_indices=indices),roles)
             report_layout_stage('优化残基与连线布局')
-            layout = layout_peptide if peptide else layout_small_molecule
-            plan = bind_occurrences(annotate_region_plan(layout(model,width=1000,detail_index=detail),model))
+            if peptide:
+                raw_plan = layout_peptide(
+                    model, width=1000, detail_index=detail,
+                    compact_receptors=compact_receptors,
+                    consolidate_receptors=consolidate_receptors,
+                    show_index=show_index,
+                )
+            else:
+                raw_plan = layout_small_molecule(
+                    model, width=1000, detail_index=detail,
+                    compact_receptors=compact_receptors,
+                    show_index=show_index,
+                )
+            plan = bind_occurrences(annotate_region_plan(raw_plan,model))
             report_layout_stage('准备图形')
             prepared = None
             if prepare_editor:
@@ -642,7 +675,9 @@ class LigandDiagram(QtWidgets.QWidget):
         model,plan=value[:2]
         prepared=value[2] if len(value)>2 else None
         plan_key=key[1]; cache_key=plan_key[:2]
-        if plan_key[0] != self._ligand_key or plan_key[2] != self._peptide_detail_index:
+        current_flags=(self._compact_receptors,self._show_index,self._consolidate_receptors)
+        if (plan_key[0] != self._ligand_key or plan_key[2] != self._peptide_detail_index
+                or plan_key[3:] != current_flags):
             self._end_layout_progress()
             return
         self._peptide_models[cache_key],self._peptide_layouts[plan_key]=model,plan
@@ -698,7 +733,7 @@ class LigandDiagram(QtWidgets.QWidget):
         detail=self._peptide_detail_index is not None
         restore_warning=''
         if len(self._peptide_layouts)>24:
-            keep=cache_key+(self._peptide_detail_index,)
+            keep=cache_key+(self._peptide_detail_index,self._compact_receptors,self._show_index,self._consolidate_receptors)
             self._peptide_layouts={keep:base}
             self._peptide_models={cache_key:model}
         self._editor=None
@@ -790,7 +825,12 @@ class LigandDiagram(QtWidgets.QWidget):
 
     def _sync_layout_actions(self):
         available=self._editor is not None and self._peptide_detail_index is None and self.has_diagram()
+        in_overview=self._uses_structure_diagram() and self._peptide_detail_index is None
         self.edit_action.setEnabled(available)
+        self.compact_receptors_action.setEnabled(in_overview)
+        self.consolidate_receptors_action.setVisible(self._peptide_mode)
+        self.consolidate_receptors_action.setEnabled(in_overview and self._peptide_mode)
+        self.show_index_action.setEnabled(in_overview)
         valid={key for key,group in self.fragment_groups.items() if group.opacity()>.4}
         self._selected_fragments.intersection_update(valid)
         if self._selected_fragment not in valid:self._selected_fragment=None
@@ -928,6 +968,51 @@ class LigandDiagram(QtWidgets.QWidget):
 
     def compact_layout(self):
         self.set_stable_layout(False)
+
+    def set_compact_receptors(self, enabled=True):
+        value = bool(enabled)
+        self.compact_receptors_action.blockSignals(True)
+        self.compact_receptors_action.setChecked(value)
+        self.compact_receptors_action.blockSignals(False)
+        if value == self._compact_receptors:
+            return
+        self.cancel_local_arrangement()
+        self.cancel_fragment_preview()
+        self._compact_receptors = value
+        self._editors.clear()
+        self._editor = None
+        if self.result is not None:
+            self._rebuild()
+
+    def set_consolidate_receptors(self, enabled=True):
+        value = bool(enabled)
+        self.consolidate_receptors_action.blockSignals(True)
+        self.consolidate_receptors_action.setChecked(value)
+        self.consolidate_receptors_action.blockSignals(False)
+        if value == self._consolidate_receptors:
+            return
+        self.cancel_local_arrangement()
+        self.cancel_fragment_preview()
+        self._consolidate_receptors = value
+        self._editors.clear()
+        self._editor = None
+        if self.result is not None:
+            self._rebuild()
+
+    def set_show_index(self, enabled=True):
+        value = bool(enabled)
+        self.show_index_action.blockSignals(True)
+        self.show_index_action.setChecked(value)
+        self.show_index_action.blockSignals(False)
+        if value == self._show_index:
+            return
+        self.cancel_local_arrangement()
+        self.cancel_fragment_preview()
+        self._show_index = value
+        self._editors.clear()
+        self._editor = None
+        if self.result is not None:
+            self._rebuild()
 
     def has_active_drag(self):
         return self._fragment_drag is not None
@@ -1258,6 +1343,9 @@ class LigandDiagram(QtWidgets.QWidget):
         return dict(candidate=self._ligand_key, detail=self._peptide_detail_index,
                     manual=camera.get('manual',self._manual_zoom), scale=camera.get('scale',self.view.transform().m11()),
                     center=deepcopy(camera.get('center',[center.x(), center.y()])),stable_layout=self._stable_layout,
+                    compact_receptors=self._compact_receptors,
+                    consolidate_receptors=self._consolidate_receptors,
+                    show_index=self._show_index,
                     layout_editor={**deepcopy(self._saved_editor_states),**{key:editor.snapshot() for key,editor in self._editors.items()}})
 
     def _restore_camera(self, state):
@@ -1276,6 +1364,15 @@ class LigandDiagram(QtWidgets.QWidget):
         self.cancel_fragment_preview()
         self._stable_layout=bool(state.get("stable_layout",self._stable_layout))
         self.stable_action.blockSignals(True); self.stable_action.setChecked(self._stable_layout); self.stable_action.blockSignals(False)
+        self._compact_receptors=bool(state.get("compact_receptors",self._compact_receptors))
+        self._consolidate_receptors=bool(state.get("consolidate_receptors",self._consolidate_receptors))
+        self._show_index=bool(state.get("show_index",self._show_index))
+        for action, flag in (
+            (self.compact_receptors_action, self._compact_receptors),
+            (self.consolidate_receptors_action, self._consolidate_receptors),
+            (self.show_index_action, self._show_index),
+        ):
+            action.blockSignals(True); action.setChecked(flag); action.blockSignals(False)
         self._saved_editor_states=deepcopy(state.get("layout_editor") or {})
         self._editors.clear()
         self._pending_restore_camera=deepcopy(state)
@@ -1328,7 +1425,8 @@ class LigandDiagram(QtWidgets.QWidget):
         if self._expanded_dialog is not None:
             self._sync_edit_canvas()
             token = (id(self.result), self._ligand_key, tuple(self.visible_indices),
-                     self._peptide_detail_index if self._uses_structure_diagram() else None)
+                     self._peptide_detail_index if self._uses_structure_diagram() else None,
+                     self._compact_receptors, self._show_index, self._consolidate_receptors)
             self._expanded_dialog.sync_context(token)
 
     def _build_contacts(self, points, rows, channels, anchors, others):

@@ -11,15 +11,17 @@ from functools import lru_cache
 import bisect
 import math
 
-from .diagram_routes import optimize_contact_routes, pair_metrics, obstacle_counts
+from .diagram_routes import optimize_contact_routes, pair_metrics, obstacle_counts, _layout_checkpoint
 from .diagram_placement import (port_objective, swapped_orders, search_assignments,
                                 choose_routed_assignment, refine_contact_labels)
-from .ligand_layout import residue_key
+from .ligand_layout import residue_key, _acyclic_bridges
 from .peptide_model import _atoms, _heavy, _group_residues, _order_map, _fragment
 from .peptide_layout import (_NoSpace, _box, _mean, _overlap, _inside, _number,
                              _new_fragment, _resolve_nodes, _place_titles,
                              _endpoints, _segment_box, _route, _rank_label_routes,
-                             _detail)
+                             _detail, _relax_circular_arc_positions,
+                             _route_and_label_contacts, _radial_compact_nodes,
+                             _translate_plan_elements, _content_bbox)
 
 
 def build_small_molecule_model(structure, rows, candidate, visible_indices=None):
@@ -160,191 +162,664 @@ def _ring_slots(count, center, rx, ry):
     return result
 
 
+def _convex_hull(points):
+    """Return unique 2D convex hull vertices ordered with positive cross product."""
+    raw = [(float(p[0]), float(p[1])) for p in points]
+    if not raw:
+        return []
+    # Deduplicate and sort in mean-centered, micro-quantized coordinates so
+    # vertical/horizontal ties never flip hull[0] under canvas translation.
+    mx = sum(p[0] for p in raw) / len(raw)
+    my = sum(p[1] for p in raw) / len(raw)
+    unique = {}
+    for x, y in raw:
+        key = (round(x - mx, 6), round(y - my, 6))
+        unique.setdefault(key, (x, y))
+    pts = [unique[k] for k in sorted(unique)]
+    if len(pts) <= 2:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 1e-10:
+            lower.pop()
+        lower.append(p)
+    upper = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 1e-10:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _pca_align_horizontal(positions):
+    """Align heavy-atom 2D coordinates so the first principal axis is horizontal."""
+    keys = sorted(positions)
+    if len(keys) <= 1:
+        return {k: (float(positions[k][0]), float(positions[k][1])) for k in keys}
+    pts = [positions[k] for k in keys]
+    mx = sum(p[0] for p in pts) / len(pts)
+    my = sum(p[1] for p in pts) / len(pts)
+    centered = {k: (positions[k][0] - mx, positions[k][1] - my) for k in keys}
+    cxx = sum(p[0] * p[0] for p in centered.values())
+    cyy = sum(p[1] * p[1] for p in centered.values())
+    cxy = sum(p[0] * p[1] for p in centered.values())
+    if abs(cxy) > 1e-10 or abs(cxx - cyy) > 1e-10:
+        theta = 0.5 * math.atan2(2.0 * cxy, cxx - cyy)
+        co, si = math.cos(theta), math.sin(theta)
+        var1 = co * co * cxx + 2.0 * co * si * cxy + si * si * cyy
+        var2 = si * si * cxx - 2.0 * co * si * cxy + co * co * cyy
+        if var2 > var1 + 1e-10:
+            theta += math.pi * 0.5
+        co, si = math.cos(-theta), math.sin(-theta)
+        rotated = {k: (co * p[0] - si * p[1], si * p[0] + co * p[1]) for k, p in centered.items()}
+    else:
+        rotated = dict(centered)
+    # Canonical deterministic sign orientation independent of eigenvector sign.
+    for axis in (0, 1):
+        for k in keys:
+            val = rotated[k][axis]
+            if abs(val) > 1e-7:
+                if val < 0.0:
+                    if axis == 0:
+                        rotated = {kk: (-p[0], p[1]) for kk, p in rotated.items()}
+                    else:
+                        rotated = {kk: (p[0], -p[1]) for kk, p in rotated.items()}
+                break
+    return rotated
+
+
+def _point_to_hull_depth(point, hull):
+    """Return distance from ``point`` to nearest point on convex hull boundary."""
+    if len(hull) <= 1:
+        return 0.0
+    n = len(hull)
+    best = float("inf")
+    px, py = point
+    for i in range(n):
+        a = hull[i]
+        b = hull[(i + 1) % n]
+        vx, vy = b[0] - a[0], b[1] - a[1]
+        t = max(0.0, min(1.0, ((px - a[0]) * vx + (py - a[1]) * vy) / (vx * vx + vy * vy or 1.0)))
+        d = math.hypot(px - a[0] - t * vx, py - a[1] - t * vy)
+        if d < best:
+            best = d
+    return best
+
+
+def _optimize_ligand_pose(fragment, rows):
+    """PCA-align ligand horizontally, test acyclic branch 180° flips and (sx, sy) reflections."""
+    raw = {str(k): (float(p[0]), float(p[1])) for k, p in fragment.get("positions", {}).items()}
+    if len(raw) <= 1:
+        return raw, True
+    pos = _pca_align_horizontal(raw)
+    if not rows:
+        return pos, True
+
+    # Build local bond graph for optional acyclic single-bond 180° planar flips.
+    graph = {k: set() for k in pos}
+    for a, b, _order in fragment.get("bonds", ()):
+        sa, sb = str(a), str(b)
+        if sa in graph and sb in graph and sa != sb:
+            graph[sa].add(sb)
+            graph[sb].add(sa)
+    by_rec = defaultdict(list)
+    contact_atoms = set()
+    for row in rows:
+        by_rec[row["receptorFragment"]].append(row)
+        contact_atoms.update(str(i) for i in row.get("ligand_ids", ()))
+
+    def exposure_score(positions):
+        hull = _convex_hull(positions.values())
+        depth = 0.0
+        anchors = []
+        for rec_key in sorted(by_rec):
+            ids = [str(i) for r in by_rec[rec_key] for i in r["ligand_ids"] if str(i) in positions]
+            if not ids:
+                continue
+            anc = _mean(ids, positions)
+            anchors.append(anc)
+            depth += _point_to_hull_depth(anc, hull)
+        # Mild bonus for wider separation among distinct receptor anchors.
+        crowd = 0.0
+        for i, a in enumerate(anchors):
+            for b in anchors[i + 1:]:
+                d = math.dist(a, b)
+                if d < 1.2:
+                    crowd += (1.2 - d) ** 2
+        return depth + 0.5 * crowd
+
+    rings = [tuple(str(x) for x in c) for c in fragment.get("rings", ())]
+    bridges = _acyclic_bridges(graph, rings)
+    all_nodes = set(pos)
+    if bridges and contact_atoms:
+        def min_nb_dist(positions, moving, fixed):
+            best_d2 = float("inf")
+            for a in moving:
+                pa = positions[a]
+                nbrs = graph[a]
+                for b in fixed:
+                    if b in nbrs:
+                        continue
+                    d2 = (pa[0] - positions[b][0]) ** 2 + (pa[1] - positions[b][1]) ** 2
+                    if d2 < best_d2:
+                        best_d2 = d2
+            return math.sqrt(best_d2) if best_d2 < float("inf") else 10.0
+
+        for pivot, child, moving in bridges:
+            fixed = all_nodes - moving
+            if len(moving) < 2 or len(fixed) < 2 or not (moving & contact_atoms):
+                continue
+            base_exp = exposure_score(pos)
+            base_min = min_nb_dist(pos, moving, fixed)
+            px, py = pos[pivot]
+            cx, cy = pos[child]
+            ax, ay = cx - px, cy - py
+            alen2 = ax * ax + ay * ay
+            if alen2 < 1e-12:
+                continue
+            trial = dict(pos)
+            for k in moving:
+                dx, dy = pos[k][0] - px, pos[k][1] - py
+                proj = 2.0 * (dx * ax + dy * ay) / alen2
+                trial[k] = (px + proj * ax - dx, py + proj * ay - dy)
+            t_min = min_nb_dist(trial, moving, fixed)
+            if t_min >= max(0.82, base_min - 0.05) and exposure_score(trial) < base_exp - 0.12:
+                pos = _pca_align_horizontal(trial)
+
+    # Evaluate the 4 global planar symmetries (0°/180° rotation + horizontal/vertical mirror)
+    # to minimize contacts crowding the ligand caption band (top preferred).
+    best_pose = None
+    for rank, (sx, sy) in enumerate(((1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0))):
+        cand = {k: (sx * p[0], sy * p[1]) for k, p in pos.items()}
+        xs = [p[0] for p in cand.values()]
+        ys = [p[1] for p in cand.values()]
+        mx = (min(xs) + max(xs)) * 0.5
+        my = (min(ys) + max(ys)) * 0.5
+        half_span = max(1.0, (max(xs) - min(xs)) * 0.35)
+        # Note: _geometry flips raw Y when projecting (raw +Y maps to screen top).
+        top_crowd = 0
+        bot_crowd = 0
+        for rec_key in sorted(by_rec):
+            ids = [str(i) for r in by_rec[rec_key] for i in r["ligand_ids"] if str(i) in cand]
+            if not ids:
+                continue
+            anc = _mean(ids, cand)
+            if abs(anc[0] - mx) <= half_span:
+                if anc[1] > my:
+                    top_crowd += 1
+                elif anc[1] < my:
+                    bot_crowd += 1
+        title_on_top = top_crowd <= bot_crowd
+        caption_hits = top_crowd if title_on_top else bot_crowd
+        score = (caption_hits, 0 if title_on_top else 1, rank)
+        if best_pose is None or score < best_pose[0]:
+            best_pose = (score, cand, title_on_top)
+    return best_pose[1], best_pose[2]
+
+
+class _OffsetContour:
+    """Exact C1-smooth Minkowski offset polygon around the ligand's convex hull.
+
+    Consists of straight offset edges alternating with circular corner arcs of
+    radius ``radius`` (exact total perimeter = hull_perimeter + 2*pi*radius).
+    Screen coordinate convention: hull vertices are ordered with positive
+    2D cross product so outward normal of edge (a -> b) is (dy/L, -dx/L).
+    """
+
+    def __init__(self, hull_points, radius):
+        self.radius = max(1.0, float(radius))
+        self.hull = list(hull_points) if hull_points else [(0.0, 0.0)]
+        self.segments = []  # tuples of ('line', a, b, normal, s0, s1) or ('arc', center, a0, da, s0, s1)
+        s = 0.0
+        n = len(self.hull)
+        if n == 1:
+            c = self.hull[0]
+            self.segments.append(("arc", c, -math.pi * 0.5, math.tau, 0.0, math.tau * self.radius))
+            self.perimeter = math.tau * self.radius
+            self.hull_perimeter = 0.0
+            return
+        if n == 2:
+            a, b = self.hull[0], self.hull[1]
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            elen = math.hypot(dx, dy) or 1.0
+            n0 = (dy / elen, -dx / elen)
+            n1 = (-n0[0], -n0[1])
+            ang0 = math.atan2(n0[1], n0[0])
+            ang1 = math.atan2(n1[1], n1[0])
+            p0 = (a[0] + n0[0] * self.radius, a[1] + n0[1] * self.radius)
+            p1 = (b[0] + n0[0] * self.radius, b[1] + n0[1] * self.radius)
+            p2 = (b[0] + n1[0] * self.radius, b[1] + n1[1] * self.radius)
+            p3 = (a[0] + n1[0] * self.radius, a[1] + n1[1] * self.radius)
+            arc_len = math.pi * self.radius
+            self.segments.append(("line", p0, p1, n0, s, s + elen)); s += elen
+            self.segments.append(("arc", b, ang0, math.pi, s, s + arc_len)); s += arc_len
+            self.segments.append(("line", p2, p3, n1, s, s + elen)); s += elen
+            self.segments.append(("arc", a, ang1, math.pi, s, s + arc_len)); s += arc_len
+            self.perimeter = s
+            self.hull_perimeter = 2.0 * elen
+            return
+        normals = []
+        edge_lens = []
+        for i in range(n):
+            a, b = self.hull[i], self.hull[(i + 1) % n]
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            elen = math.hypot(dx, dy) or 1.0
+            normals.append((dy / elen, -dx / elen))
+            edge_lens.append(elen)
+        self.hull_perimeter = sum(edge_lens)
+        for i in range(n):
+            a, b = self.hull[i], self.hull[(i + 1) % n]
+            nx, ny = normals[i]
+            elen = edge_lens[i]
+            pa = (a[0] + nx * self.radius, a[1] + ny * self.radius)
+            pb = (b[0] + nx * self.radius, b[1] + ny * self.radius)
+            self.segments.append(("line", pa, pb, (nx, ny), s, s + elen))
+            s += elen
+            n_next = normals[(i + 1) % n]
+            ang0 = math.atan2(ny, nx)
+            ang1 = math.atan2(n_next[1], n_next[0])
+            da = (ang1 - ang0) % math.tau
+            if da > 1e-8:
+                arc_len = da * self.radius
+                self.segments.append(("arc", b, ang0, da, s, s + arc_len))
+                s += arc_len
+        self.perimeter = s
+
+    def point_and_normal(self, s):
+        s = float(s) % self.perimeter
+        for seg in self.segments:
+            if seg[-2] <= s <= seg[-1] + 1e-9:
+                span = (seg[-1] - seg[-2]) or 1.0
+                t = max(0.0, min(1.0, (s - seg[-2]) / span))
+                if seg[0] == "line":
+                    _, a, b, normal, _, _ = seg
+                    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), normal
+                _, c, a0, da, _, _ = seg
+                ang = a0 + da * t
+                nx, ny = math.cos(ang), math.sin(ang)
+                return (c[0] + nx * self.radius, c[1] + ny * self.radius), (nx, ny)
+        seg = self.segments[0]
+        if seg[0] == "line":
+            return seg[1], seg[3]
+        _, c, a0, _, _, _ = seg
+        nx, ny = math.cos(a0), math.sin(a0)
+        return (c[0] + nx * self.radius, c[1] + ny * self.radius), (nx, ny)
+
+    def outward_normal_for(self, anchor):
+        """Local outward normal perpendicular to nearest hull edge (not canvas center ray)."""
+        n = len(self.hull)
+        ax, ay = anchor
+        if n == 1:
+            dx, dy = ax - self.hull[0][0], ay - self.hull[0][1]
+            d = math.hypot(dx, dy)
+            return (dx / d, dy / d) if d > 1e-8 else (0.0, -1.0)
+        if n == 2:
+            p0, p1 = self.hull
+            vx, vy = p1[0] - p0[0], p1[1] - p0[1]
+            elen = math.hypot(vx, vy) or 1.0
+            t = ((ax - p0[0]) * vx + (ay - p0[1]) * vy) / (elen * elen)
+            if t <= 0.12:
+                return (-vx / elen, -vy / elen)
+            if t >= 0.88:
+                return (vx / elen, vy / elen)
+            return (vy / elen, -vx / elen)
+        # Find nearest boundary point on convex hull edges.
+        best = None
+        for i in range(n):
+            a, b = self.hull[i], self.hull[(i + 1) % n]
+            vx, vy = b[0] - a[0], b[1] - a[1]
+            elen2 = vx * vx + vy * vy or 1.0
+            elen = math.sqrt(elen2)
+            t = max(0.0, min(1.0, ((ax - a[0]) * vx + (ay - a[1]) * vy) / elen2))
+            qx, qy = a[0] + t * vx, a[1] + t * vy
+            d = math.hypot(ax - qx, ay - qy)
+            en = (vy / elen, -vx / elen)
+            cand = (d, i, t, (qx, qy), en)
+            if best is None or cand[0] < best[0]:
+                best = cand
+        d, i, t, q, en = best
+        if t < 1e-3:
+            # Near vertex i: blend incoming and outgoing edge normals.
+            prev_a, prev_b = self.hull[(i - 1) % n], self.hull[i]
+            pvx, pvy = prev_b[0] - prev_a[0], prev_b[1] - prev_a[1]
+            plen = math.hypot(pvx, pvy) or 1.0
+            pn = (pvy / plen, -pvx / plen)
+            bx, by = pn[0] + en[0], pn[1] + en[1]
+            bl = math.hypot(bx, by) or 1.0
+            return (bx / bl, by / bl)
+        if t > 1.0 - 1e-3:
+            nxt_a, nxt_b = self.hull[(i + 1) % n], self.hull[(i + 2) % n]
+            nvx, nvy = nxt_b[0] - nxt_a[0], nxt_b[1] - nxt_a[1]
+            nlen = math.hypot(nvx, nvy) or 1.0
+            nn = (nvy / nlen, -nvx / nlen)
+            bx, by = en[0] + nn[0], en[1] + nn[1]
+            bl = math.hypot(bx, by) or 1.0
+            return (bx / bl, by / bl)
+        return en
+
+    def project_anchor(self, anchor, ideal_dist=None):
+        """Return (s, point, normal) on the offset contour closest to anchor + ideal_dist*n."""
+        normal = self.outward_normal_for(anchor)
+        dist = self.radius if ideal_dist is None else float(ideal_dist)
+        target = (anchor[0] + normal[0] * dist, anchor[1] + normal[1] * dist)
+        best = None
+        tx, ty = target
+        for seg in self.segments:
+            if seg[0] == "line":
+                _, a, b, n_seg, s0, s1 = seg
+                vx, vy = b[0] - a[0], b[1] - a[1]
+                v2 = vx * vx + vy * vy or 1.0
+                t = max(0.0, min(1.0, ((tx - a[0]) * vx + (ty - a[1]) * vy) / v2))
+                pt = (a[0] + t * vx, a[1] + t * vy)
+                d = math.dist(pt, target)
+                s_val = s0 + t * (s1 - s0)
+                if best is None or d < best[0]:
+                    best = (d, s_val, pt, n_seg)
+            else:
+                _, c, a0, da, s0, s1 = seg
+                ang = math.atan2(ty - c[1], tx - c[0])
+                rel = (ang - a0) % math.tau
+                if rel <= da:
+                    t = rel / (da or 1.0)
+                else:
+                    # Clamp to nearer arc endpoint.
+                    d_end = math.tau - rel
+                    d_start = rel - da
+                    t = 0.0 if d_end < d_start else 1.0
+                eff_ang = a0 + t * da
+                nx, ny = math.cos(eff_ang), math.sin(eff_ang)
+                pt = (c[0] + nx * self.radius, c[1] + ny * self.radius)
+                d = math.dist(pt, target)
+                s_val = s0 + t * (s1 - s0)
+                if best is None or d < best[0]:
+                    best = (d, s_val, pt, (nx, ny))
+        return best[1] % self.perimeter, best[2], best[3]
+
+
 def _central_fragment(model, width, height):
     key = model["ligand_key"]
     fragment = deepcopy(model["fragments"][key])
+    posed_pos, title_on_top = _optimize_ligand_pose(fragment, model.get("rows", ()))
+    fragment["positions"] = posed_pos
     bounds = _box(list(fragment["positions"].values()))
-    # A rigid quarter turn uses the available height for extended molecules.
-    if bounds[2] > bounds[3]*1.35:
-        fragment["positions"] = {k: (-p[1], p[0]) for k, p in fragment["positions"].items()}
-    center = (width/2, height/2)
-    rect = (center[0]-min(174., width*.18), center[1]-min(245., height*.29),
-            min(348., width*.36), min(490., height*.58))
-    node = _new_fragment(key, fragment, center, rect, (1, 0), [], "ligand:"+key, "ligand", max_scale=32.)
-    # Keep the name next to the actual chemistry, not the unused layout cell.
+    center = (width / 2.0, height / 2.0)
+    # Give horizontal elongated ligands generous horizontal span and compact vertical span.
+    max_w = min(480.0, max(300.0, width * 0.48))
+    max_h = min(280.0, max(200.0, height * 0.34))
+    rect = (center[0] - max_w * 0.5, center[1] - max_h * 0.5, max_w, max_h)
+    node = _new_fragment(key, fragment, center, rect, (1, 0), [], "ligand:" + key, "ligand",
+                         max_scale=28., optimize_orientation=False)
+    # Place ligand caption snugly on the sparser side (top preferred).
     text = node["title"]
-    point = (center[0], node["bounds"][1]-13)
-    text.update(point=point, bounds=(point[0]-text["bounds"][2]/2, point[1]-15, text["bounds"][2], 20))
+    tw = text["bounds"][2]
+    b = node["bounds"]
+    if title_on_top:
+        point = (b[0] + b[2] * 0.5, b[1] - 11.0)
+        text.update(point=point, bounds=(point[0] - tw / 2.0, point[1] - 15.0, tw, 20.0))
+    else:
+        point = (b[0] + b[2] * 0.5, b[1] + b[3] + 22.0)
+        text.update(point=point, bounds=(point[0] - tw / 2.0, point[1] - 15.0, tw, 20.0))
     return node
 
 
-def _receptor_slot_cache(keys, slots, grouped, ligand, fragments, center):
+def _contour_slots_and_order(ligand, by_receptor, fragments, *, compact_receptors=False, extra_radius=0.0):
+    """Compute offset-contour close slots and ideal cyclic receptor order."""
+    keys = sorted(by_receptor)
+    if not keys:
+        return [], [], {}
+    anchors = {
+        key: _mean([i for row in by_receptor[key] for i in row["ligand_ids"]], ligand["positions"])
+        for key in keys
+    }
+    hull = _convex_hull(ligand["positions"].values())
+    # Estimate each receptor's real tangential footprint under the active backbone mode.
+    est_widths = {}
+    est_depths = []
+    for key in keys:
+        ids = list(dict.fromkeys(i for row in by_receptor[key] for i in row["receptor_ids"]))
+        probe = _new_fragment(key, fragments[key], (0.0, 0.0), (-75.0, -60.0, 150.0, 120.0),
+                              (1.0, 0.0), ids, "receptor:" + key, "receptor",
+                              max_scale=23.0, compact_backbone=compact_receptors)
+        bw, bh = probe["bounds"][2], probe["bounds"][3]
+        tw = probe["title"]["bounds"][2]
+        est_widths[key] = max(78.0 if compact_receptors else 96.0,
+                              min(148.0, max(bw, bh) * 0.82 + 20.0, max(bw, tw * 0.72) + 18.0))
+        est_depths.append(min(bw, bh) * 0.5)
+    avg_depth = sum(est_depths) / len(est_depths)
+    # Keep ideal chemical contact length in the tight 85-115 px band.
+    base_radius = (88.0 if compact_receptors else 98.0) + avg_depth * 0.55 + extra_radius
+    hull_perim = _OffsetContour(hull, 1.0).hull_perimeter
+    needed_perim = sum(est_widths.values()) * 1.08
+    radius = max(base_radius, (needed_perim - hull_perim) / math.tau)
+    contour = _OffsetContour(hull, radius)
+
+    projected = []
+    for key in keys:
+        s_val, _pt, _nrm = contour.project_anchor(anchors[key], ideal_dist=radius)
+        projected.append((s_val, key))
+    projected.sort(key=lambda item: (item[0], item[1]))
+    ordered_keys = [key for _s, key in projected]
+    target_s = [s for s, _key in projected]
+    slot_widths = [est_widths[k] for k in ordered_keys]
+    relaxed_s = _relax_circular_arc_positions(target_s, slot_widths, contour.perimeter)
+    slots = [contour.point_and_normal(s) for s in relaxed_s]
+    return ordered_keys, slots, anchors
+
+
+def _receptor_slot_cache(keys, slots, grouped, ligand, fragments, anchors, *, compact_receptors=False):
     cache = {}
+    box_w = 152.0 if compact_receptors else 174.0
+    box_h = 128.0 if compact_receptors else 142.0
     for key in keys:
         ids = list(dict.fromkeys(i for row in grouped[key] for i in row["receptor_ids"]))
-        for slot, point in enumerate(slots):
-            cache[key, slot] = _new_fragment(key, fragments[key], point,
-                (point[0]-94, point[1]-75, 188., 150.),
-                (center[0]-point[0], center[1]-point[1]), ids,
-                "receptor:"+key, "receptor", max_scale=24.)
+        anc = anchors[key]
+        c_targets = []
+        for row in grouped[key]:
+            lpt = _mean(row["ligand_ids"], ligand["positions"])
+            for rid in row["receptor_ids"]:
+                c_targets.append((rid, lpt))
+        for slot, (point, normal) in enumerate(slots):
+            # Aim receptor toward its actual ligand anchor (blended gently with inward normal).
+            dx, dy = anc[0] - point[0], anc[1] - point[1]
+            dlen = math.hypot(dx, dy)
+            if dlen > 1e-6:
+                direction = (dx / dlen - 0.35 * normal[0], dy / dlen - 0.35 * normal[1])
+            else:
+                direction = (-normal[0], -normal[1])
+            cache[key, slot] = _new_fragment(
+                key, fragments[key], point,
+                (point[0] - box_w * 0.5, point[1] - box_h * 0.5, box_w, box_h),
+                direction, ids, "receptor:" + key, "receptor",
+                max_scale=23.0, compact_backbone=compact_receptors,
+                contact_targets=c_targets,
+            )
     return cache
 
 
-def _receptor_slots(keys, slots, grouped, ligand, fragments, center, order_override=None, cache=None):
-    """Match perimeter structures to their actual chemical attachment ports.
-
-    Angular order is a good starting point, but averaging several different
-    atoms can hide a crossing. Evaluate the real ports for cyclic matches and
-    adjacent exchanges. Only complete residue drawings move between fixed
-    slots; molecular geometry and all source contacts remain intact.
-    """
-    if not keys:
-        return {}
-    cache = cache or _receptor_slot_cache(keys, slots, grouped, ligand, fragments, center)
-    if order_override is not None:
-        return {key: cache[key, slot] for slot, key in enumerate(order_override)}
-    def score(order):
-        paths = [_endpoints(row, ligand, cache[key, slot])
-                 for slot, key in enumerate(order) for row in grouped[key]]
-        return port_objective(paths)
-    orders = [keys[shift:]+keys[:shift] for shift in range(len(keys))]
-    order = min(orders, key=score)
-    best = score(order)
-    for _pass in range(2):
-        changed = False
-        for i in range(len(order)-1):
-            trial = list(order)
-            trial[i], trial[i+1] = trial[i+1], trial[i]
-            value = score(trial)
-            if value < best:
-                order, best, changed = trial, value, True
-        if not changed:
-            break
-    return {key: cache[key, slot] for slot, key in enumerate(order)}
+def _contour_neighbours(order):
+    """Yield 2-swaps, adjacent 3-cycles, and cyclic shifts for contour slot search."""
+    order = tuple(order)
+    seen = set()
+    for trial in swapped_orders(order):
+        if trial not in seen:
+            seen.add(trial)
+            yield trial
+    n = len(order)
+    if n >= 3:
+        for i in range(n):
+            j, k = (i + 1) % n, (i + 2) % n
+            for perm in ((order[j], order[k], order[i]), (order[k], order[i], order[j])):
+                lst = list(order)
+                lst[i], lst[j], lst[k] = perm
+                trial = tuple(lst)
+                if trial not in seen:
+                    seen.add(trial)
+                    yield trial
 
 
-def _small_assignments(model, width, height):
-    ligand = _central_fragment(model, width, height)
+def _work_canvas(width, height):
+    """Shared virtual canvas so slot assignment and overview use identical contour slots."""
+    return max(width + 320.0, 1400.0), max(height + 320.0, 1400.0)
+
+
+def _small_assignments(model, width, height, *, compact_receptors=False, extra_radius=0.0):
+    work_w, work_h = _work_canvas(width, height)
+    ligand = _central_fragment(model, work_w, work_h)
     grouped = defaultdict(list)
     for row in model["rows"]:
         grouped[row["receptorFragment"]].append(row)
-    keys = sorted(grouped)
-    center = (width/2, height/2)
-    anchors = {key: _mean([i for row in grouped[key] for i in row["ligand_ids"]], ligand["positions"])
-               for key in keys}
-    keys.sort(key=lambda key: (math.atan2(anchors[key][0]-center[0], center[1]-anchors[key][1]) % math.tau, key))
-    slots = _ring_slots(len(keys), center, width/2-110., height/2-100.)
-    cache = _receptor_slot_cache(keys, slots, grouped, ligand, model["fragments"], center)
-    initial = tuple(_receptor_slots(keys, slots, grouped, ligand, model["fragments"], center, cache=cache))
+    keys, slots, anchors = _contour_slots_and_order(
+        ligand, grouped, model["fragments"],
+        compact_receptors=compact_receptors, extra_radius=extra_radius,
+    )
+    if len(keys) <= 1:
+        return [tuple(keys)]
+    cache = _receptor_slot_cache(keys, slots, grouped, ligand, model["fragments"], anchors,
+                                 compact_receptors=compact_receptors)
+
     def score(order):
         paths = [_endpoints(row, ligand, cache[key, slot])
                  for slot, key in enumerate(order) for row in grouped[key]]
-        return port_objective(paths)
-    return search_assignments(initial, swapped_orders, score, limit=80, rounds=2, keep=5)
+        cross, length = port_objective(paths)
+        # Mild normal alignment penalty prefers placing each receptor facing its own anchor normal.
+        ang_pen = 0.0
+        for slot, key in enumerate(order):
+            pt, nrm = slots[slot]
+            anc = anchors[key]
+            vx, vy = pt[0] - anc[0], pt[1] - anc[1]
+            vl = math.hypot(vx, vy) or 1.0
+            dot = (vx * nrm[0] + vy * nrm[1]) / vl
+            ang_pen += 14.0 * max(0.0, 1.0 - dot)
+        return cross, round(length + ang_pen, 6)
+
+    shifts = [tuple(keys[shift:] + keys[:shift]) for shift in range(len(keys))]
+    initial = min(shifts, key=lambda order: (score(order), repr(order)))
+    return search_assignments(initial, _contour_neighbours, score, limit=120, rounds=3, keep=5)
 
 
-def _overview(model, width, height, placement=None):
+def _overview(model, width, height, placement=None, *,
+              compact_receptors=False, show_index=True, extra_radius=0.0):
     rows = model["rows"]
     fragments = model["fragments"]
-    ligand = _central_fragment(model, width, height)
+    # Work in a spacious virtual canvas so contour anchoring & compaction are never wall-crushed,
+    # then crop tightly around the finished content.
+    work_w, work_h = _work_canvas(width, height)
+    ligand = _central_fragment(model, work_w, work_h)
     core = _union([ligand["bounds"], ligand["title"]["bounds"]])
+    lig_center = (ligand["bounds"][0] + ligand["bounds"][2] * 0.5,
+                  ligand["bounds"][1] + ligand["bounds"][3] * 0.5)
     by_receptor = defaultdict(list)
     for row in rows:
         by_receptor[row["receptorFragment"]].append(row)
-    receptor_keys = sorted(by_receptor)
-    center = (width/2, height/2)
-    slots = _ring_slots(len(receptor_keys), center, width/2-110., height/2-100.)
-    # Sort by the actual attachment direction, then find the best cyclic match.
-    anchors = {key: _mean([i for r in by_receptor[key] for i in r["ligand_ids"]], ligand["positions"])
-               for key in receptor_keys}
-    receptor_keys.sort(key=lambda k: (math.atan2(anchors[k][0]-center[0], center[1]-anchors[k][1]) % math.tau, k))
-    receptors = _receptor_slots(receptor_keys, slots, by_receptor, ligand, fragments, center, placement)
-    outer = list(receptors.values())
-    _resolve_nodes(outer, core, width, height)
-    _place_titles(outer, core, width, height, soft_paths=[
-        _endpoints(row, ligand, receptors[row["receptorFragment"]]) for row in rows])
-    nodes = [ligand]+outer
-    reserves = [b for n in nodes for b in (n["bounds"], n["title"]["bounds"])]
-    radius = max(16., 6+len(str(max((r["number"] for r in rows), default=1)))*4.5)
-    label_box = lambda p: (p[0]-radius, p[1]-radius, radius*2, radius*2)
-    def clear(box):
-        return _inside(box, width, height, 4) and not any(_overlap(box, b, 5) for b in reserves)
-    work = []
-    for row in rows:
-        receptor = receptors[row["receptorFragment"]]
-        start, end = _endpoints(row, ligand, receptor)
-        dx, dy = end[0]-start[0], end[1]-start[1]
-        length = math.hypot(dx, dy) or 1.
-        nx, ny = -dy/length, dx/length
-        avoid = [n["title"]["bounds"] for n in nodes] + [n["bounds"] for n in outer if n is not receptor]
-        candidates = []
-        for fraction in (.5, .65, .8, .35, .2):
-            for offset in (0, 20, -20, 40, -40, 65, -65, 90, -90, 120, -120, 160, -160):
-                p = (start[0]+dx*fraction+nx*offset, start[1]+dy*fraction+ny*offset)
-                box = label_box(p)
-                if clear(box):
-                    blocked = sum(_segment_box(start, p, b) or _segment_box(p, end, b) for b in avoid)
-                    candidates.append((blocked*10000+abs(offset)+abs(fraction-.5)*60, p, box))
-        work.append((len(candidates), row, start, end, avoid, candidates))
-    contacts, placed = [], []
-    for _count, row, start, end, avoid, candidates in sorted(work, key=lambda e: (e[0], e[1]["index"])):
-        options = [c for c in candidates if not any(_overlap(c[2], b, 5) for b in placed)]
-        midpoint = ((start[0]+end[0])/2, (start[1]+end[1])/2)
-        if not options:
-            step = int(radius*2+10)
-            for y in range(30, int(height)-30, step):
-                for x in range(30, int(width)-30, step):
-                    p, box = (float(x), float(y)), label_box((x, y))
-                    if clear(box) and not any(_overlap(box, b, 5) for b in placed):
-                        blocked = sum(_segment_box(start, p, b) or _segment_box(p, end, b) for b in avoid)
-                        options.append((blocked*10000+math.dist(p, midpoint)+150, p, box))
-        if not options:
-            raise _NoSpace("全部接触编号需要更大的画布。")
-        # Preserve short local labels while choosing the least crossed of
-        # similarly close anchors. Scarce label space is still allocated first.
-        best_local = min(c[0] for c in options)
-        local = [c for c in options if c[0] <= best_local+100.]
-        def label_score(candidate):
-            path = [start, candidate[1], end]
-            crossings = sum(pair_metrics(path, c["points"])[0] for c in contacts)
-            return (int(candidate[0]//10000), crossings, candidate[0])
-        _score, point, box = min(local, key=label_score)
-        placed.append(box)
-        contacts.append(dict(index=row["index"], number=_number(row), row=row,
-                             points=[start, point, end], label=point, label_bounds=box,
-                             radius=radius-2, water_bridge=row.get("type") == "water_bridge"))
-    route_obstacles = 0
-    route_avoid = []
-    for contact in contacts:
-        row = contact["row"]
-        own = receptors[row["receptorFragment"]]
-        avoid = [n["title"]["bounds"] for n in nodes]+[n["bounds"] for n in outer if n is not own]
-        avoid += [c["label_bounds"] for c in contacts if c is not contact]
-        start, point, end = contact["points"]
-        route = _route(start, point, avoid, width, height)+_route(point, end, avoid, width, height)[1:]
-        route_obstacles += sum(_segment_box(a, b, obstacle) for a, b in zip(route, route[1:]) for obstacle in avoid)
-        contact["points"] = route
-        route_avoid.append(avoid)
-    routing = optimize_contact_routes(contacts, route_avoid, width, height, _route, _segment_box)
-    routing.update(refine_contact_labels(contacts, route_avoid, [b for n in nodes for b in (n["bounds"], n["title"]["bounds"])],
-                                           width, height, _segment_box, route=_route))
+    ordered_keys, slots, anchors = _contour_slots_and_order(
+        ligand, by_receptor, fragments,
+        compact_receptors=compact_receptors, extra_radius=extra_radius,
+    )
+    if placement is not None and len(placement) == len(ordered_keys):
+        assigned = tuple(placement)
+    else:
+        assigned = tuple(ordered_keys)
+    cache = _receptor_slot_cache(ordered_keys, slots, by_receptor, ligand, fragments, anchors,
+                                 compact_receptors=compact_receptors)
+    receptors = {key: cache[key, slot] for slot, key in enumerate(assigned)}
+    outer = [receptors[key] for key in assigned]
+
+    _resolve_nodes(outer, core, work_w, work_h)
+    pairs = [(row, ligand, receptors[row["receptorFragment"]]) for row in rows]
+    # Pick the clearest adjacent ligand-title slot (top-center preferred) to avoid crossing contact rays.
+    if pairs:
+        lb = ligand["bounds"]
+        tw = ligand["title"]["bounds"][2]
+        raw_rays = [_endpoints(*pair) for pair in pairs]
+        outer_boxes = [n["bounds"] for n in outer]
+        cand_titles = [
+            (0, (lb[0] + lb[2] * 0.5, lb[1] - 11.0)),
+            (1, (lb[0] + lb[2] * 0.5, lb[1] + lb[3] + 22.0)),
+            (2, (lb[0] - tw * 0.5 - 10.0, lb[1] + lb[3] * 0.5 + 5.0)),
+            (3, (lb[0] + lb[2] + tw * 0.5 + 10.0, lb[1] + lb[3] * 0.5 + 5.0)),
+        ]
+        best_t = None
+        for rank, pt in cand_titles:
+            tbox = (pt[0] - tw * 0.5, pt[1] - 15.0, tw, 20.0)
+            if any(_overlap(tbox, ob, 6.0) for ob in outer_boxes):
+                continue
+            hits = sum(_segment_box(a, b, tbox) for a, b in raw_rays)
+            cand_score = (hits, rank)
+            if best_t is None or cand_score < best_t[0]:
+                best_t = (cand_score, pt, tbox)
+        if best_t is not None:
+            ligand["title"].update(point=best_t[1], bounds=best_t[2])
+            core = _union([ligand["bounds"], ligand["title"]["bounds"]])
+    # Pre-title radial compaction pulls resolved receptors snugly toward their ligand contact anchors,
+    # while keeping a clean ~30 px corridor around the ligand so inline distance labels sit directly on lines.
+    _radial_compact_nodes(
+        outer, lambda n: anchors[n["key"]], [ligand] + outer, core, work_w, work_h, pairs,
+        with_titles=False, pad=14.0, core_pad=30.0, min_contact_dist=72.0,
+    )
+    _place_titles(outer, core, work_w, work_h, center=lig_center, soft_paths=[
+        _endpoints(*pair) for pair in pairs])
+    # Post-title tight radial compaction (respecting title outwardness, adjacency, and clearance).
+    _radial_compact_nodes(
+        outer, lambda n: anchors[n["key"]], [ligand] + outer, core, work_w, work_h, pairs,
+        with_titles=True, pad=12.0, core_pad=28.0, min_contact_dist=70.0,
+    )
+
+    nodes = [ligand] + outer
+    contacts, routing = _route_and_label_contacts(
+        rows, lambda row: (ligand, receptors[row["receptorFragment"]]),
+        nodes, work_w, work_h, core=None,
+    )
+
+    # Adaptive tight canvas cropping and recentering.
+    min_x, min_y, max_x, max_y = _content_bbox(nodes, contacts)
+    margin = 32.0
+    content_w = max_x - min_x
+    content_h = max_y - min_y
+    final_width = max(740.0, math.ceil(content_w + 2.0 * margin))
+    body_height = max(240.0, math.ceil(content_h + 2.0 * margin))
+    shift_x = (final_width - content_w) * 0.5 - min_x
+    shift_y = margin - min_y
+    _translate_plan_elements(shift_x, shift_y, nodes, contacts)
+    for c in contacts:
+        row = c["row"]
+        start, end = _endpoints(row, ligand, receptors[row["receptorFragment"]])
+        c["points"] = [start] + list(c["points"][1:-1]) + [end]
+
+    entries = []
+    notes = []
+    if show_index:
+        columns = max(1, min(4, int((final_width - 48.0) // 220.0)))
+        index_rows = max(1, math.ceil(len(rows) / columns))
+        col_width = (final_width - 48.0) / columns
+        index_top = body_height + 44.0
+        for i, row in enumerate(sorted(rows, key=lambda r: r["number"])):
+            slot, col = divmod(i, columns)
+            entries.append(dict(index=row["index"], number=_number(row), row=row,
+                                position=(24.0 + col * col_width, index_top + slot * 24.0),
+                                width=col_width - 10.0, height=23.0))
+        notes = [dict(text="配体结构与受体残基 · 接触索引 / Å",
+                      point=(final_width / 2.0, body_height + 26.0), anchor="middle")]
+        if not rows:
+            notes = [dict(text="当前筛选中没有该配体的接触；完整配体结构仍保留。",
+                          point=(final_width / 2.0, body_height + 26.0), anchor="middle")]
+        final_height = body_height + index_rows * 24.0 + 64.0
+    else:
+        if not rows:
+            notes = [dict(text="当前筛选中没有该配体的接触；完整配体结构仍保留。",
+                          point=(final_width / 2.0, body_height + 16.0), anchor="middle")]
+            final_height = body_height + 36.0
+        else:
+            final_height = body_height
+
     placed = [c["label_bounds"] for c in contacts]
     route_obstacles = routing["route_obstacles"]
-    entries = []
-    columns = max(1, min(4, int((width-48)//220)))
-    index_rows = max(1, math.ceil(len(rows)/columns))
-    col_width = (width-48)/columns
-    index_top = height+48
-    for i, row in enumerate(sorted(rows, key=lambda r: r["number"])):
-        slot, col = divmod(i, columns)
-        entries.append(dict(index=row["index"], number=_number(row), row=row,
-                            position=(24+col*col_width, index_top+slot*24),
-                            width=col_width-10, height=23))
-    notes = [dict(text="配体结构与受体残基 · 接触索引 / Å", point=(width/2, height+30), anchor="middle")]
-    if not rows:
-        notes = [dict(text="当前筛选中没有该配体的接触；完整配体结构仍保留。", point=(width/2, height+30), anchor="middle")]
-    return dict(width=width, height=height+index_rows*24+70, view="overview", detail_index=None,
-                fragments=nodes, trace=[], trace_labels=[], contacts=sorted(contacts, key=lambda c: int(c["number"])),
+    return dict(width=final_width, height=final_height, view="overview", detail_index=None,
+                fragments=nodes, trace=[], trace_labels=[],
+                contacts=sorted(contacts, key=lambda c: int(c["number"])),
                 index_entries=entries, notes=notes,
                 diagnostics=dict(contact_count=len(contacts), structure_count=len(nodes),
                                  **obstacle_counts(nodes, placed), route_obstacles=route_obstacles,
@@ -352,7 +827,8 @@ def _overview(model, width, height, placement=None):
                                      k: v for k, v in routing.items() if k != "route_obstacles"}))
 
 
-def layout_small_molecule(model, width=1000, detail_index=None):
+def layout_small_molecule(model, width=1000, detail_index=None, *,
+                          compact_receptors=False, show_index=True):
     """Lay out every visible contact, or exactly one source-indexed detail.
 
     The intrinsic canvas grows rather than hiding receptor structures or rows.
@@ -369,18 +845,29 @@ def layout_small_molecule(model, width=1000, detail_index=None):
             raise ValueError("所选接触不在当前小分子结果中。")
         return _detail(model, width, row)
     count = len({r["receptorFragment"] for r in rows})
-    height = max(680., 430.+count*37., 470.+len(rows)*14.)
+    height = max(620., 400. + count * 30., 420. + len(rows) * 12.)
     if not rows:
-        height = 520.
+        height = 420.
     for attempt in range(7):
-        if height+attempt*150 > 24000:
+        _layout_checkpoint()
+        if height + attempt * 180. > 24000:
             raise ValueError("完整接触图超过画布上限；请缩小目标范围，未省略任何接触。")
         try:
-            actual_height = height+attempt*150
-            assignments = _small_assignments(model, width, actual_height)
-            return choose_routed_assignment(assignments[0], assignments,
-                lambda state: _overview(model, width, actual_height, state),
-                max_extra=1 if len(rows) > 26 else 3)
+            actual_height = height + attempt * 180.
+            extra_r = attempt * 34.0
+            assignments = _small_assignments(
+                model, width, actual_height,
+                compact_receptors=compact_receptors, extra_radius=extra_r,
+            )
+            return choose_routed_assignment(
+                assignments[0], assignments,
+                lambda state: _overview(
+                    model, width, actual_height, state,
+                    compact_receptors=compact_receptors, show_index=show_index,
+                    extra_radius=extra_r,
+                ),
+                max_extra=1 if len(rows) > 26 else 3,
+            )
         except _NoSpace:
             if attempt == 6:
                 raise ValueError("无法在完整画布中清晰放置全部结构，请缩小目标范围。")

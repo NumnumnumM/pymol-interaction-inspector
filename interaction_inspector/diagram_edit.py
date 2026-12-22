@@ -110,7 +110,10 @@ def _envelope(shapes):
 def _node_ink(node):
     """Small circles/capsules and the actual reserved title, not a body box."""
     atoms={str(a['id']):a for a in node['fragment'].get('atoms',())}
-    positions={str(k):p for k,p in node['positions'].items()}
+    hidden={str(i) for i in node.get('hidden_atom_ids',())}
+    positions={str(k):p for k,p in node['positions'].items() if str(k) not in hidden}
+    if not positions:
+        positions={str(k):p for k,p in node['positions'].items()}
     shapes=[]
     degree={str(a):0 for a in positions}
     for a,b,order in node['fragment'].get('bonds',()):

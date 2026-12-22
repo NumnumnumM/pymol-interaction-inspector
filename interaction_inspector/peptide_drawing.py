@@ -335,9 +335,10 @@ class _ResidueTitleItem(_LabelItem):
 
 class _AtomItem(QtWidgets.QGraphicsItem):
     def __init__(self, owner, atom, degree, *, detail=False, selected=False, isolated=False,
-                 analysis_role=None, is_ligand=True, is_active=True, contact_kind=None):
+                 analysis_role=None, is_ligand=True, is_active=True, contact_kind=None, hidden=False):
         super().__init__()
         self.owner, self.atom = owner, atom
+        self._hidden = bool(hidden)
         self.is_ligand, self.is_active = bool(is_ligand), bool(is_active)
         self.contact_kind = contact_kind
         self.size = 16 if detail else (14.5 if is_ligand else (12.5 if is_active else 11.5))
@@ -358,6 +359,9 @@ class _AtomItem(QtWidgets.QGraphicsItem):
             self.bounds = self.bounds.united(QtCore.QRectF(-halo_r, -halo_r, halo_r*2, halo_r*2))
         if not self.label and not selected and not isolated and not contact_kind:
             self.bounds = QtCore.QRectF(-5, -5, 10, 10)
+        if self._hidden:
+            self.bounds = QtCore.QRectF()
+            self.setVisible(False)
         self.setZValue(4)
         self.setAcceptedMouseButtons(_QT.NoButton)
         lines = [str(atom.get("resn", "")) + " " + str(atom.get("resi", "")),
@@ -366,14 +370,16 @@ class _AtomItem(QtWidgets.QGraphicsItem):
                  "未提供残基内连接；未补造化学键。" if isolated else "", atom.get("id", "")]
         if analysis_role:
             lines.insert(0, analysis_role)
-        self.setToolTip(_tooltip(lines))
+        self.setToolTip("" if self._hidden else _tooltip(lines))
         self.setData(0, "peptide_atom")
         self.setData(1, str(atom.get("id", "")))
 
     def boundingRect(self):
-        return self.bounds.adjusted(-1, -1, 1, 1)
+        return QtCore.QRectF() if self._hidden else self.bounds.adjusted(-1, -1, 1, 1)
 
     def paint(self, painter, option, widget=None):
+        if self._hidden:
+            return
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         if self.contact_kind and not self.selected and not self.isolated:
             hcol = QtGui.QColor(self.owner.kind_color(self.contact_kind))
@@ -597,20 +603,26 @@ def _smooth_contact_geometry(points, trim_start=11.0, trim_end=11.0):
         d1 = math.hypot(m.x() - s.x(), m.y() - s.y())
         d2 = math.hypot(e.x() - m.x(), e.y() - m.y())
         total = d1 + d2
-        if total < 1e-4:
+        chord = math.hypot(e.x() - s.x(), e.y() - s.y())
+        if total < 1e-4 or chord < 1e-4:
             path = QtGui.QPainterPath(s)
             path.lineTo(e)
             return path, s, e, e, s
-        # Compute quadratic Bezier control point so curve passes smoothly through m!
-        t = max(0.28, min(0.72, d1 / total))
+        # Collapse near-collinear 3-point polylines into exact zero-bend straight segments.
+        perp = abs((m.x() - s.x()) * (e.y() - s.y()) - (m.y() - s.y()) * (e.x() - s.x())) / chord
+        if perp < 1.5:
+            path = QtGui.QPainterPath(s)
+            path.lineTo(e)
+            return path, s, e, e, s
+        # Restrained quadratic Bezier: avoid 2x inverse-interpolation overshoot bowing.
+        t = max(0.32, min(0.68, d1 / total))
         denom = 2.0 * (1.0 - t) * t
         cx = (m.x() - ((1.0 - t) ** 2) * s.x() - (t ** 2) * e.x()) / denom
         cy = (m.y() - ((1.0 - t) ** 2) * s.y() - (t ** 2) * e.y()) / denom
-        # Clamp extreme detour overshoot
         ox, oy = cx - m.x(), cy - m.y()
         olen = math.hypot(ox, oy)
-        limit = max(12.0, min(d1, d2) * 0.85)
-        if olen > limit:
+        limit = min(max(6.0, perp * 1.05), 16.0, min(d1, d2) * 0.50)
+        if olen > limit and olen > 1e-6:
             cx, cy = m.x() + ox * (limit / olen), m.y() + oy * (limit / olen)
         ctrl = QtCore.QPointF(cx, cy)
         path = QtGui.QPainterPath(s)
@@ -979,6 +991,8 @@ class _FragmentGroup(QtWidgets.QGraphicsItemGroup):
         outline=QtGui.QPainterPath()
         outline.setFillRule(_QT.WindingFill)
         for item in self.childItems():
+            if not item.isVisible():
+                continue
             part=QtGui.QPainterPath()
             if isinstance(item,_BondItem):
                 line=QtGui.QPainterPath(item.start);line.lineTo(item.end)
@@ -1239,16 +1253,21 @@ def render_peptide_scene(owner, plan):
         atoms = {str(a["id"]): a for a in fragment.get("atoms", []) if str(a.get("elem", "")).upper() not in {"H", "D", "T"}}
         if set(atoms)-set(positions):
             raise ValueError("多肽图缺少残基原子的二维位置。")
+        hidden_ids = set() if detail else {str(i) for i in entry.get("hidden_atom_ids", ()) if str(i) in atoms}
+        visible_atoms = {aid: atom for aid, atom in atoms.items() if aid not in hidden_ids}
+        if not visible_atoms:
+            hidden_ids = set()
+            visible_atoms = dict(atoms)
         degree = defaultdict(int)
         valid_bonds = []
         for a, b, order in fragment.get("bonds", []):
             a, b = str(a), str(b)
-            if a in atoms and b in atoms:
+            if a in visible_atoms and b in visible_atoms:
                 degree[a] += 1
                 degree[b] += 1
                 valid_bonds.append((a, b, order))
         ring_centers = _ring_bond_centers(fragment, positions)
-        active_atoms = _active_fragment_atoms(entry, fragment, atoms, all_contact_atoms, detail)
+        active_atoms = _active_fragment_atoms(entry, fragment, visible_atoms, all_contact_atoms, detail)
         for a, b, order in valid_bonds:
             bkey = (a, b) if a < b else (b, a)
             bond_active = is_ligand or (a in active_atoms and b in active_atoms)
@@ -1257,21 +1276,21 @@ def render_peptide_scene(owner, plan):
                 ring_center=ring_centers.get(bkey),
                 is_ligand=is_ligand,
                 is_active=bond_active,
-                trim_start=_atom_trim(atoms[a], degree[a], is_ligand),
-                trim_end=_atom_trim(atoms[b], degree[b], is_ligand),
+                trim_start=_atom_trim(visible_atoms[a], degree[a], is_ligand),
+                trim_end=_atom_trim(visible_atoms[b], degree[b], is_ligand),
             )
             scene.addItem(bond_item)
             fragment_items.append(bond_item)
         for port in entry.get("ports", []):
             inside = str(port["inside"])
-            if inside not in positions:
+            if inside not in visible_atoms or inside not in positions:
                 continue
             disulfide = bool(port.get("disulfide"))
             outside = port.get("outside", {})
             port_bond = _BondItem(
                 owner, positions[inside], port["end"], port.get("order", 1),
                 port=True, disulfide=disulfide, is_ligand=False, is_active=disulfide,
-                trim_start=_atom_trim(atoms[inside], degree[inside], is_ligand),
+                trim_start=_atom_trim(visible_atoms[inside], degree[inside], is_ligand),
                 trim_end=9.0 if disulfide else 0.0,
             )
             port_bond.setToolTip(_tooltip(["源二硫键连接" if disulfide else "同链肽键截断 (~)",
@@ -1291,7 +1310,11 @@ def render_peptide_scene(owner, plan):
                 scene.addItem(ds_label)
                 fragment_items.append(ds_label)
         isolated = {str(i) for i in fragment.get("isolated", [])}
-        for atom_id, atom in atoms.items():
+        # Insert visible atoms first so hit-testing and first-atom lookup always land on visible ink,
+        # while retaining hidden non-contact backbone atoms in atom_items for source completeness.
+        ordered_atoms = list(visible_atoms.items()) + [(aid, atoms[aid]) for aid in atoms if aid in hidden_ids]
+        for atom_id, atom in ordered_atoms:
+            is_hidden = atom_id in hidden_ids
             item = _AtomItem(
                 owner, atom, degree[atom_id],
                 detail=detail,
@@ -1300,7 +1323,8 @@ def render_peptide_scene(owner, plan):
                 analysis_role=analysis_role,
                 is_ligand=is_ligand,
                 is_active=(atom_id in active_atoms),
-                contact_kind=(None if detail else contact_atom_kinds.get(atom_id)),
+                contact_kind=(None if detail or is_hidden else contact_atom_kinds.get(atom_id)),
+                hidden=is_hidden,
             )
             if analysis_side in ("A", "B"):
                 item.setData(2, analysis_side)

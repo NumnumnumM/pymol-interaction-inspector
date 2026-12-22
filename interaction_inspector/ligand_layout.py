@@ -234,7 +234,158 @@ def _component_layout(nodes, graph):
             score += .003*(1-math.cos(theta-preferred))
             proposals.append((score, point))
         positions[b] = min(proposals, key=lambda entry: entry[0])[1]
+    _relax_acyclic_bonds(positions, local, rings)
     return positions, rings
+
+
+def _acyclic_bridges(local, rings):
+    """Return sorted non-ring cut edges ``(u, v, moving_set)`` for rigid relaxation."""
+    ring_edges = {
+        (a, b) if a < b else (b, a)
+        for cycle in rings
+        for a, b in zip(cycle, cycle[1:] + cycle[:1])
+    }
+    all_nodes = set(local)
+    edges = sorted(
+        (a, b) for a in local for b in local[a]
+        if a < b and (a, b) not in ring_edges
+    )
+    bridges = []
+    for u, v in edges:
+        visited = {v}
+        stack = [v]
+        while stack:
+            cur = stack.pop()
+            for nxt in local[cur]:
+                if (cur == v and nxt == u) or (cur == u and nxt == v):
+                    continue
+                if nxt not in visited:
+                    visited.add(nxt)
+                    stack.append(nxt)
+        if u in visited:
+            continue
+        other = all_nodes - visited
+        if len(visited) < len(other) or (len(visited) == len(other) and min(visited) < min(other)):
+            bridges.append((u, v, visited))
+        else:
+            bridges.append((v, u, other))
+    return bridges
+
+
+def _relax_acyclic_bonds(positions, local, rings):
+    """Deterministic, bond-length-preserving repulsion relaxation on cut edges.
+
+    Only non-ring bridge subtrees rotate rigidly around their hinge atom or
+    reflect across the bridge axis (2D 180° dihedral flip). All ring geometries
+    and supplied bond lengths stay strictly invariant.
+    """
+    if len(positions) < 4:
+        return
+    bridges = _acyclic_bridges(local, rings)
+    if not bridges:
+        return
+    ordered_nodes = sorted(positions)
+
+    def nonbonded_metrics(pos, moving, fixed):
+        energy = 0.0
+        min_d2 = float("inf")
+        for a in moving:
+            pa = pos[a]
+            nbrs = local[a]
+            for b in fixed:
+                if b in nbrs:
+                    continue
+                dx = pa[0] - pos[b][0]
+                dy = pa[1] - pos[b][1]
+                d2 = dx * dx + dy * dy
+                if d2 < min_d2:
+                    min_d2 = d2
+                if d2 < 2.56:
+                    d = math.sqrt(d2)
+                    gap = max(0.0, 1.45 - d)
+                    energy += 12.0 * gap * gap
+                energy += 0.035 / (d2 + 0.05)
+        return min_d2, energy
+
+    def hinge_penalty(pos, pivot, child, fixed):
+        px, py = pos[pivot]
+        cx, cy = pos[child]
+        ux, uy = cx - px, cy - py
+        ulen = math.hypot(ux, uy) or 1.0
+        ux /= ulen
+        uy /= ulen
+        pen = 0.0
+        for nbr in local[pivot]:
+            if nbr not in fixed:
+                continue
+            vx, vy = pos[nbr][0] - px, pos[nbr][1] - py
+            vlen = math.hypot(vx, vy) or 1.0
+            cos_a = (ux * vx + uy * vy) / vlen
+            pen += 1.2 * (cos_a + 0.5) ** 2
+        return pen
+
+    all_nodes = set(ordered_nodes)
+    angle_steps = tuple(math.radians(deg) for deg in (
+        -10, 10, -20, 20, -30, 30, -45, 45, -60, 60, -90, 90, -120, 120, 180
+    ))
+
+    for _sweep in range(2):
+        improved = False
+        for pivot, child, moving in bridges:
+            fixed = all_nodes - moving
+            if len(moving) == 1:
+                min_d2, _ = nonbonded_metrics(positions, moving, fixed)
+                if min_d2 >= 1.1:
+                    continue
+            base_min_d2, base_nb = nonbonded_metrics(positions, moving, fixed)
+            base_pen = hinge_penalty(positions, pivot, child, fixed)
+            base_score = base_nb + base_pen
+            best_score = base_score
+            best_min_d2 = base_min_d2
+            best_sub = None
+            px, py = positions[pivot]
+
+            # 1. Exact 2D 180-degree planar reflection of branch across pivot->child axis
+            # (preserves ALL bond lengths and ALL hinge angles identically).
+            if len(moving) >= 2:
+                cx, cy = positions[child]
+                ax, ay = cx - px, cy - py
+                alen2 = ax * ax + ay * ay
+                if alen2 > 1e-12:
+                    sub = {}
+                    for k in moving:
+                        dx, dy = positions[k][0] - px, positions[k][1] - py
+                        proj = 2.0 * (dx * ax + dy * ay) / alen2
+                        sub[k] = (px + proj * ax - dx, py + proj * ay - dy)
+                    trial = dict(positions)
+                    trial.update(sub)
+                    t_min_d2, t_nb = nonbonded_metrics(trial, moving, fixed)
+                    t_score = t_nb + base_pen
+                    if (t_score < best_score - 1e-5
+                            and (t_min_d2 >= 0.72 or t_min_d2 >= base_min_d2 - 1e-9)):
+                        best_score, best_min_d2, best_sub = t_score, t_min_d2, sub
+
+            # 2. Bounded rigid rotation of moving subtree around pivot atom.
+            for delta in angle_steps:
+                co, si = math.cos(delta), math.sin(delta)
+                sub = {
+                    k: (px + co * (positions[k][0] - px) - si * (positions[k][1] - py),
+                        py + si * (positions[k][0] - px) + co * (positions[k][1] - py))
+                    for k in moving
+                }
+                trial = dict(positions)
+                trial.update(sub)
+                t_min_d2, t_nb = nonbonded_metrics(trial, moving, fixed)
+                t_score = t_nb + hinge_penalty(trial, pivot, child, fixed)
+                if (t_score < best_score - 1e-5
+                        and (t_min_d2 >= 0.72 or t_min_d2 >= base_min_d2 - 1e-9)):
+                    best_score, best_min_d2, best_sub = t_score, t_min_d2, sub
+
+            if best_sub is not None:
+                positions.update(best_sub)
+                improved = True
+        if not improved:
+            break
 
 
 def layout_molecule(atoms, bonds):
