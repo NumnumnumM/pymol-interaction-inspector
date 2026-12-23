@@ -562,6 +562,17 @@ def line_icon(name, color, size=16):
             path.lineTo(13.2, 7.8)
             path.moveTo(13.2, 2.8)
             path.lineTo(7.8, 8.2)
+        elif name == "tools":
+            path.addRoundedRect(QtCore.QRectF(2.5, 2.5, 4.5, 4.5), 1.0, 1.0)
+            path.addRoundedRect(QtCore.QRectF(9.0, 2.5, 4.5, 4.5), 1.0, 1.0)
+            path.addRoundedRect(QtCore.QRectF(2.5, 9.0, 4.5, 4.5), 1.0, 1.0)
+            path.addRoundedRect(QtCore.QRectF(9.0, 9.0, 4.5, 4.5), 1.0, 1.0)
+        elif name == "stage":
+            path.addRoundedRect(QtCore.QRectF(2.4, 3.2, 11.2, 8.2), 1.4, 1.4)
+            path.moveTo(5.6, 13.4)
+            path.lineTo(10.4, 13.4)
+            path.moveTo(8.0, 11.4)
+            path.lineTo(8.0, 13.4)
         else:
             painter.end()
             raise ValueError("不支持的线形图标：" + str(name))
@@ -579,7 +590,7 @@ class DiagramBackButton(ActionButton):
         super().__init__("返回全部接触", parent)
         self.setObjectName("iiDiagramBack")
         self.setProperty("monochromeIcon", True)
-        self.setIconSize(QtCore.QSize(16, 16))
+        self.setIconSize(QtCore.QSize(15, 15))
         self.setAutoDefault(False)
         self.setDefault(False)
         self.setAccessibleName("返回全部接触总览")
@@ -590,8 +601,8 @@ class DiagramBackButton(ActionButton):
         self.setIcon(line_icon("back", theme.values["select_ink"]))
         self.setStyleSheet("""
           QPushButton#iiDiagramBack {background:%(selected)s;color:%(select_ink)s;
-            border:1px solid %(accent)s;border-radius:6px;padding:4px 12px;
-            min-height:26px;font-size:12px;font-weight:600;}
+            border:1px solid %(accent)s;border-radius:6px;padding:0 10px;
+            min-height:24px;max-height:24px;font-size:12px;font-weight:600;}
           QPushButton#iiDiagramBack:hover {background:%(hover)s;}
           QPushButton#iiDiagramBack:pressed {background:%(surface)s;}
           QPushButton#iiDiagramBack:focus {border-color:%(focus)s;}

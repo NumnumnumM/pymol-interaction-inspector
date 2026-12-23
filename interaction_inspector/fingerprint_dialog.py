@@ -138,7 +138,6 @@ class FingerprintDialog(QtWidgets.QDialog):
             selection.addWidget(badge)
             box.setMinimumWidth(0)
             box.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-            box.setMinimumHeight(34)
             selection.addWidget(box, 1)
             box.currentIndexChanged.connect(self._primary_changed)
         layout.addLayout(selection)
@@ -268,9 +267,9 @@ class FingerprintDialog(QtWidgets.QDialog):
         bottom.addWidget(close)
         layout.addLayout(bottom)
         self.result_views.currentChanged.connect(self._view_changed)
-        install_control_style(self)
-        install_fluent(self)
         self.set_theme(self.theme)
+        self._control_style = install_control_style(self)
+        self._fluent = install_fluent(self)
         self.set_records(records)
         self._sync_splitter()
         from .i18n import install_live_i18n
@@ -428,24 +427,26 @@ class FingerprintDialog(QtWidgets.QDialog):
             'QSplitter::handle {background:%(border)s;width:1px;height:1px;}'
             'QTabWidget::pane {border:0;}'
             'QPushButton#iiComparisonQuiet {background:transparent;border:1px solid transparent;'
-            'border-radius:6px;color:%(muted)s;font-size:12px;font-weight:500;padding:4px 8px;}'
+            'border-radius:6px;color:%(muted)s;font-size:12px;font-weight:500;min-height:24px;max-height:24px;padding:0 8px;}'
             'QPushButton#iiComparisonQuiet:hover {background:%(hover)s;border-color:%(border)s;color:%(text)s;}'
             'QPushButton#iiComparisonQuiet:disabled {background:transparent;border-color:transparent;color:%(disabled_ink)s;}'
             'QPushButton#iiComparisonQuiet:checked {background:%(selected)s;border-color:%(accent)s;color:%(select_ink)s;}'
             'QPushButton#iiCmpTypeChip {background:%(base)s;color:%(muted)s;border:1px solid %(divider)s;'
-            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
+            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
             'QPushButton#iiCmpTypeChip:hover {border-color:%(border_strong)s;color:%(text)s;}'
+            'QPushButton#iiCmpTypeChip:disabled {background:%(base)s;color:%(disabled_ink)s;border:1px solid %(divider)s;'
+            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
             'QPushButton#iiCmpKpi_ok {background:%(surface)s;color:%(ok)s;border:1px solid %(divider)s;'
-            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
+            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
             'QPushButton#iiCmpKpi_side_a {background:%(side_a_bg)s;color:%(side_a)s;border:1px solid %(side_a_border)s;'
-            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
+            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
             'QPushButton#iiCmpKpi_side_b {background:%(side_b_bg)s;color:%(side_b)s;border:1px solid %(side_b_border)s;'
-            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
+            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
             'QPushButton#iiCmpKpi_warn {background:%(warn_bg)s;color:%(warn)s;border:1px solid %(warn_border)s;'
-            'border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;}'
+            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
             'QStackedWidget#iiComparisonViewTools {background:transparent;}'
-            'QStackedWidget#iiComparisonViewTools QLineEdit {font-size:12px;padding:4px 8px;border-radius:6px;}'
-            'QStackedWidget#iiComparisonViewTools QComboBox {font-size:12px;min-height:28px;border-radius:6px;}'
+            'QStackedWidget#iiComparisonViewTools QLineEdit {font-size:12px;min-height:24px;max-height:24px;padding:0 8px;border-radius:6px;}'
+            'QStackedWidget#iiComparisonViewTools QComboBox {font-size:12px;min-height:24px;max-height:24px;padding:0 26px 0 8px;border-radius:6px;}'
             % theme.values) + ''.join(chip_css)
         self.setPalette(theme.palette(self.palette()))
         self.setStyleSheet(style)

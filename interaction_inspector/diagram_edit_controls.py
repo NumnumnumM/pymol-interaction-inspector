@@ -106,8 +106,8 @@ class DiagramEditControls(QtWidgets.QWidget):
             switch_style = '''
                 QFrame#iiModeSwitch {background:%(canvas)s; border:1px solid %(border)s; border-radius:6px;}
                 QPushButton#iiModeLeft, QPushButton#iiModeRight {
-                    padding:2px 8px; min-height:20px; border:0; border-radius:4px;
-                    background:transparent; color:%(muted)s; font-size:11.5px; font-weight:500;
+                    padding:0 8px; min-height:22px; max-height:22px; border:0; border-radius:4px;
+                    background:transparent; color:%(muted)s; font-size:12px; font-weight:500;
                 }
                 QPushButton#iiModeLeft:checked, QPushButton#iiModeRight:checked {
                     background:%(primary)s; color:%(button_ink)s; font-weight:600;
@@ -125,14 +125,14 @@ class DiagramEditControls(QtWidgets.QWidget):
                     background:%(accent_bg)s; border:1px solid %(accent_border)s; border-radius:7px;
                 }
                 QPushButton#iiEditAction {
-                    padding:2px 7px; min-height:22px; border:1px solid %(border)s;
-                    border-radius:5px; background:%(surface)s; color:%(text)s; font-size:11.5px;
+                    padding:0 8px; min-height:24px; max-height:24px; border:1px solid %(border)s;
+                    border-radius:5px; background:%(surface)s; color:%(text)s; font-size:12px;
                 }
                 QPushButton#iiEditAction:hover {background:%(hover)s; border-color:%(accent)s;}
                 QPushButton#iiEditAction:disabled {color:%(disabled_ink)s; background:%(base)s; border-color:%(divider)s;}
                 QPushButton#iiEditPrimary {
-                    padding:2px 8px; min-height:22px; border:1px solid %(accent_border)s;
-                    border-radius:5px; background:%(selected)s; color:%(select_ink)s; font-size:11.5px; font-weight:600;
+                    padding:0 9px; min-height:24px; max-height:24px; border:1px solid %(accent_border)s;
+                    border-radius:5px; background:%(selected)s; color:%(select_ink)s; font-size:12px; font-weight:600;
                 }
                 QPushButton#iiEditPrimary:hover {background:%(hover)s; border-color:%(accent)s;}
                 QPushButton#iiEditPrimary:disabled {color:%(disabled_ink)s; background:%(base)s; border-color:%(divider)s;}

@@ -45,6 +45,8 @@ class AnalysisToolsMixin:
         self.ensemble_action.setEnabled(idle and self.result is not None)
         if hasattr(self, "project_button"):
             self.project_button.setEnabled(idle)
+        if hasattr(self, "tools_tool_button"):
+            self.tools_tool_button.setEnabled(idle)
         if hasattr(self, "compare_tool_button"):
             self.compare_tool_button.setEnabled(self.comparison_action.isEnabled())
             self.ensemble_tool_button.setEnabled(self.ensemble_action.isEnabled())

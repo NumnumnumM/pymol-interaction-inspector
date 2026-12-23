@@ -31,6 +31,12 @@ class WorkspaceMixin:
             count = len(self._workspaces)
             self.workspace_count_badge.setText(tr("{} 体系".format(count)))
             self.workspace_count_badge.setVisible(count > 0)
+        if hasattr(self, "workspace_bar"):
+            # Progressive disclosure: hide workspace switcher on fresh/single-system sessions.
+            count = len(self._workspaces)
+            self.workspace_bar.setVisible(count > 1 or (count >= 1 and self.result is None))
+        if hasattr(self, "new_workspace_action"):
+            self.new_workspace_action.setEnabled(not self._busy)
         self.clear_workspaces_action.setEnabled(bool(self._workspaces) and not self._busy)
         self._sync_extended_actions()
 
@@ -131,8 +137,10 @@ class WorkspaceMixin:
         self.tabs.blockSignals(True); self.tabs.setCurrentWidget(ui.get("page", self.summary)); self.tabs.blockSignals(False)
         page = self.tabs.currentWidget()
         self.view_actions[page].setChecked(True)
-        self.view_navigation.set_current({self.summary:"pair", self.contacts:"contact", self.ligand_diagram:"ligand",
-                                          self.interaction_map:"map", self.warnings:"warnings"}[page])
+        self.view_navigation.set_current({self.summary:"pair", self.contacts:"contact", self.ligand_diagram:"diagram",
+                                          self.interaction_map:"diagram", self.warnings:"warnings"}[page])
+        if hasattr(self, "_sync_diagram_mode_bar"):
+            self._sync_diagram_mode_bar()
         self._evidence_collapsed = ui.get("collapsed", True)
         self._evidence_height = ui.get("evidence_height", self._evidence_height)
         self.current_index = ui.get("current")

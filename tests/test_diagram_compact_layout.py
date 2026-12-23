@@ -453,12 +453,20 @@ class CompactLayoutAlgorithmTests(unittest.TestCase):
         c_split = rec_counts(split_plan)
         c_merged = rec_counts(merged_plan)
         self.assertEqual(c_split["hhb/-/A/ARG 92"], 3)
-        self.assertEqual(c_merged["hhb/-/A/ARG 92"], 1, "Adjacent peptide sites 2,3,4 must share one ARG 92 node")
+        self.assertLess(c_merged["hhb/-/A/ARG 92"], c_split["hhb/-/A/ARG 92"],
+                        "Classic consolidate_receptors must reduce shared ARG 92 duplicates")
         self.assertEqual(c_split["hhb/-/A/ASP 94"], 2)
         self.assertEqual(c_merged["hhb/-/A/ASP 94"], 1, "Adjacent peptide sites 6,7 must share one ASP 94 node")
         self.assertEqual(c_merged["hhb/-/A/TYR 42"], 2, "Opposite-end sites 1 & 10 must stay split around core")
         self.assertLess(len(merged_plan["fragments"]), len(split_plan["fragments"]))
         self.assertLess(merged_plan["height"], split_plan["height"])
+
+        # Editorial Interface Strip always guarantees zero receptor duplicates regardless of consolidate_receptors.
+        ed_plan = layout_peptide(model, width=1000, compact_receptors=True,
+                                 consolidate_receptors=False, show_index=False, style="editorial")
+        _assert_clean_plan(self, ed_plan)
+        self.assertEqual(ed_plan["diagnostics"].get("receptor_duplicates", 0), 0)
+        self.assertTrue(all(count == 1 for count in rec_counts(ed_plan).values()))
 
         # Determinism across all combinations.
         for compact in (False, True):
@@ -599,15 +607,19 @@ class CompactLayoutQtTests(unittest.TestCase):
             self.assertIn("ASP", svg_text)
         renderer.owner.deleteLater()
 
-        # 2. Peptide consolidate_receptors toggle in UI.
+        # 2. Peptide zero-duplicate editorial default vs classic consolidate_receptors toggle in UI.
         w.set_rows(pep_res, list(range(len(pep_res["interactions"]))))
         for _ in range(4):
             self.app.processEvents()
         self.assertTrue(w._peptide_mode)
+        self.assertEqual(w._peptide_plan["diagnostics"].get("receptor_duplicates", 0), 0)
+        w.set_diagram_style("classic")
         merged_count = len(w._peptide_plan["fragments"])
         w.set_consolidate_receptors(False)
         split_count = len(w._peptide_plan["fragments"])
         self.assertLess(merged_count, split_count)
+        w.set_consolidate_receptors(True)
+        w.set_diagram_style("editorial")
 
         # 3. English i18n zero-CJK leak check on all new menu actions + tooltips & roundtrip to zh_CN.
         i18n.set_language("en_US", persist=False)

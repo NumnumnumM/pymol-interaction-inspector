@@ -121,14 +121,9 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
         outer.setSpacing(10)
 
         # Header row: title + inline controls
+        from .theme import build_dialog_header
         tools = QtWidgets.QHBoxLayout()
         tools.setSpacing(8)
-        title_col = QtWidgets.QVBoxLayout()
-        title_col.setContentsMargins(0, 0, 0, 0)
-        title_col.setSpacing(2)
-        heading = QtWidgets.QLabel('界面埋藏面积（SASA）')
-        heading.setObjectName('iiHeading')
-        title_col.addWidget(heading)
         target_desc = ''
         if isinstance(result, dict):
             labels = result.get('target_labels')
@@ -136,11 +131,11 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
                 target_desc = '{}  ↔  {}'.format(labels[0], labels[1])
             elif result.get('selection_a') and result.get('selection_b'):
                 target_desc = '{}  ↔  {}'.format(result['selection_a'], result['selection_b'])
-        self.context_note = QtWidgets.QLabel(target_desc or '按当前 A/B 选区计算重原子溶剂可及面积；只描述几何埋藏，不是结合能。')
-        self.context_note.setObjectName('iiMuted')
-        self.context_note.setWordWrap(True)
-        title_col.addWidget(self.context_note)
-        tools.addLayout(title_col, 1)
+        head_box, _heading, self.context_note = build_dialog_header(
+            '界面埋藏面积（SASA）',
+            target_desc or '按当前 A/B 选区计算重原子几何埋藏面积（非结合能）。',
+        )
+        tools.addLayout(head_box, 1)
 
         tools.addWidget(QtWidgets.QLabel('探针'))
         self.probe = ChevronDoubleSpinBox()
@@ -229,6 +224,8 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
         header_style.setParent(header)
         header.setStyle(header_style)
         header.setStretchLastSection(True)
+        for col, width in enumerate((56, 130, 120, 120, 118, 136)):
+            self.table.setColumnWidth(col, width)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setMinimumSectionSize(24)
         self.table.verticalHeader().setDefaultSectionSize(30)
@@ -241,9 +238,10 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
         footer = QtWidgets.QHBoxLayout()
         footer.setSpacing(8)
         self.map_button = QtWidgets.QPushButton('三维显示埋藏面积')
-        self.map_button.setObjectName('iiReturnView')
+        self.map_button.setObjectName('iiSecondaryBtn')
         self.map_button.clicked.connect(self.map_surface)
         self.clear_button = QtWidgets.QPushButton('清除面积表面')
+        self.clear_button.setObjectName('iiSecondaryBtn')
         self.clear_button.clicked.connect(self.clear_surface)
         self.export_button = QtWidgets.QPushButton('导出 CSV / JSON')
         self.export_button.setObjectName('iiExport')
@@ -263,17 +261,11 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
         install_live_i18n(self)
 
     def set_theme(self, theme):
+        from .theme import apply_dialog_theme
         self.theme = theme
-        self.setPalette(theme.palette(self.palette()))
-        self.setStyleSheet(PANEL_STYLE.substitute(theme.values) + (
+        apply_dialog_theme(self, theme, (
             'QHeaderView {background:%(surface)s;} QTableWidget {gridline-color:%(divider)s;} '
-            'QFrame#iiKpiCard {background:%(surface)s; border:1px solid %(divider)s; border-radius:8px;} '
-            'QLabel#iiKpiLabel {color:%(muted)s; font-size:11.5px; font-weight:500;} '
-            'QLabel#iiKpiValue_side_a {color:%(side_a)s; font-size:17px; font-weight:700;} '
-            'QLabel#iiKpiValue_side_b {color:%(side_b)s; font-size:17px; font-weight:700;} '
-            'QLabel#iiKpiValue_text {color:%(text)s; font-size:17px; font-weight:700;} '
-            'QLabel#iiKpiValue_ok {color:%(ok)s; font-size:17px; font-weight:700;} '
-            'QLabel#iiAreaBadge {color:%(ok)s; font-size:11.5px; font-weight:600;} '
+            'QLabel#iiAreaBadge {color:%(ok)s; font-size:12px; font-weight:600;} '
             'QLabel#iiAreaSummary {background:%(surface)s; color:%(text)s; border:1px solid %(border)s; '
             'border-radius:8px; padding:8px 12px; font-weight:500;}'
         ) % theme.values)

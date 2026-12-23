@@ -457,29 +457,23 @@ class SceneExportDialog(QtWidgets.QDialog):
         super().__init__(parent)
         from .controls import TargetComboBox, ChevronSpinBox, install_control_style
         from .fluent import install_fluent
+        from .theme import build_dialog_header, uniform_form_fields
         self.setObjectName("iiSettings")
         self.theme = None
         self.result, self.visible_indices = result, visible_indices
         self.setWindowTitle("导出三维图片与脚本")
-        self.setMinimumWidth(450)
+        self.setMinimumWidth(460)
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
-        head = QtWidgets.QHBoxLayout()
-        dot = QtWidgets.QLabel()
-        dot.setObjectName("iiBrandDot")
-        head.addWidget(dot)
-        heading = QtWidgets.QLabel("导出三维视图（Ray PNG / .pml 脚本）")
-        heading.setObjectName("iiHeading")
-        head.addWidget(heading)
-        head.addStretch(1)
+        head, _heading, _intro = build_dialog_header(
+            "导出三维视图（Ray PNG / .pml）",
+            "保留当前视角与画面比例，不改动原 PyMOL 场景。",
+        )
         layout.addLayout(head)
-        intro = QtWidgets.QLabel("保留当前三维视角与画面比例，生成光追 PNG 图片或可复现 .pml 脚本；不会改动当前 PyMOL 场景。")
-        intro.setObjectName("iiMuted")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
         form = QtWidgets.QFormLayout()
-        form.setSpacing(9)
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
         self.size = TargetComboBox()
         for text, value in (("2048 px（常规汇报）", 2048), ("4096 px（论文高清）", 4096), ("自定义最长边", 0)):
             self.size.addItem(text, value)
@@ -514,11 +508,13 @@ class SceneExportDialog(QtWidgets.QDialog):
         )
         self.publication_preset.setChecked(False)
         form.addRow("", self.publication_preset)
+        uniform_form_fields(form, size_row, self.background, self.title_edit)
         layout.addLayout(form)
-        self.status = QtWidgets.QLabel("大尺寸图片需要更多渲染时间；也可导出 .pml 脚本至集群或离线批处理渲染。")
+        self.status = QtWidgets.QLabel("准备就绪 · 支持离线 .pml 脚本批处理渲染。")
         self.status.setObjectName("iiMuted")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        layout.addStretch(1)
         footer = QtWidgets.QHBoxLayout()
         footer.setSpacing(8)
         self.pml_button = QtWidgets.QPushButton("导出 .pml…")
@@ -550,15 +546,9 @@ class SceneExportDialog(QtWidgets.QDialog):
         install_live_i18n(self)
 
     def set_theme(self, theme):
-        from .theme import PANEL_STYLE
+        from .theme import apply_dialog_theme
         self.theme = theme
-        self.setPalette(theme.palette(self.palette()))
-        self.setStyleSheet(PANEL_STYLE.substitute(theme.values) + """
-QSpinBox {background:%(surface)s; color:%(text)s; border:1px solid %(border)s;
-    border-radius:6px; padding:5px 8px; selection-background-color:%(selected)s;
-    selection-color:%(select_ink)s;}
-QSpinBox:focus {border-color:%(focus)s;}
-""" % theme.values)
+        apply_dialog_theme(self, theme)
 
     def _long_edge(self):
         return self.size.currentData() or self.custom_size.value()

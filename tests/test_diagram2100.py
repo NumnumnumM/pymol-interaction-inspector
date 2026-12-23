@@ -27,6 +27,19 @@ def overlap(a, b):
     return a[0] < b[0]+b[2] and a[0]+a[2] > b[0] and a[1] < b[1]+b[3] and a[1]+a[3] > b[1]
 
 
+def _on_pill_border(point, node, tol=1e-3):
+    bx, by, bw, bh = node.get("pill_rect") or node["bounds"]
+    px, py = point
+    return (bx - tol <= px <= bx + bw + tol and by - tol <= py <= by + bh + tol
+            and min(abs(px - bx), abs(px - (bx + bw)), abs(py - by), abs(py - (by + bh))) <= tol)
+
+
+def _endpoint_matches(point, expected, node):
+    if node.get("display_mode") in ("pill", "spine_chip"):
+        return _on_pill_border(point, node)
+    return all(abs(a - b) < 1e-5 for a, b in zip(point, expected))
+
+
 @unittest.skipIf(QtWidgets is None, "Native PyMOL/Qt runtime required")
 class Diagram2100Tests(unittest.TestCase):
     @classmethod
@@ -119,10 +132,12 @@ class Diagram2100Tests(unittest.TestCase):
             pairs = [(left, right) for left in plan["fragments"] for right in plan["fragments"]
                      if left["role"] == "ligand" and right["role"] == "receptor"
                      and left["key"] == row["ligandFragment"] and right["key"] == row["receptorFragment"]]
-            self.assertTrue(any(all(abs(a-b) < 1e-5
-                            for p, q in zip(_endpoints(row, left, right),
-                                            (contact["points"][0], contact["points"][-1]))
-                            for a, b in zip(p, q)) for left, right in pairs))
+            self.assertTrue(any(
+                _endpoint_matches(contact["points"][0], exp_s, left)
+                and _endpoint_matches(contact["points"][-1], exp_e, right)
+                for left, right in pairs
+                for exp_s, exp_e in (_endpoints(row, left, right),)
+            ))
         return plan
 
     def test_cross_chain_protein_and_small_molecule_share_clear_a_b_identity(self):
@@ -152,6 +167,13 @@ class Diagram2100Tests(unittest.TestCase):
             body, caption = node["bounds"], title["bounds"]
             self.assertFalse(overlap(body, caption))
             center = title["layout_center"]
+            if node.get("display_mode") in ("pill", "spine_chip"):
+                pbox = node.get("pill_rect") or node["bounds"]
+                self.assertGreaterEqual(pbox[0], 0)
+                self.assertGreaterEqual(pbox[1], 0)
+                self.assertLessEqual(pbox[0]+pbox[2], plan["width"])
+                self.assertLessEqual(pbox[1]+pbox[3], plan["height"])
+                continue
             predicate = title_is_inward if inward else title_is_outward
             self.assertTrue(predicate(body, caption, center), node["title"])
             self.assertTrue(title_is_adjacent(body, caption,

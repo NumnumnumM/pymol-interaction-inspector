@@ -120,30 +120,22 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         self._receptor_snapshot = None
 
         outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(18, 14, 18, 14)
+        outer.setContentsMargins(16, 14, 16, 14)
         outer.setSpacing(10)
 
         # Header
-        head = QtWidgets.QHBoxLayout()
-        head.setSpacing(8)
-        dot = QtWidgets.QLabel()
-        dot.setObjectName("iiBrandDot")
-        head.addWidget(dot)
-        title = QtWidgets.QLabel("批量配体分析（多配体 / 多对接构象）")
-        title.setObjectName("iiHeading")
-        head.addWidget(title)
-        head.addStretch(1)
+        from .theme import build_dialog_header
+        top_row = QtWidgets.QHBoxLayout()
+        top_row.setSpacing(10)
+        head, _title, _intro = build_dialog_header(
+            "批量配体分析（多配体 / 多对接构象）",
+            "选定受体 A 与多个配体/Pose，后台依次分析并自动汇入「配体接触对比」。",
+        )
+        top_row.addLayout(head, 1)
         self.refresh_button = ActionButton("刷新对象")
         self.refresh_button.clicked.connect(self.refresh_candidates)
-        head.addWidget(self.refresh_button)
-        outer.addLayout(head)
-
-        intro = QtWidgets.QLabel(
-            "选定 1 个受体 A 后勾选多个配体或对接 Pose，后台依次完成分析并保留体系；全部完成后自动打开「配体接触对比」矩阵。"
-        )
-        intro.setObjectName("iiMuted")
-        intro.setWordWrap(True)
-        outer.addWidget(intro)
+        top_row.addWidget(self.refresh_button, 0, QtCore.Qt.AlignTop)
+        outer.addLayout(top_row)
 
         # Receptor A selector
         rec_row = QtWidgets.QHBoxLayout()
@@ -152,7 +144,6 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         rec_badge.setObjectName("iiA")
         rec_row.addWidget(rec_badge)
         self.receptor_combo = TargetComboBox()
-        self.receptor_combo.setMinimumHeight(32)
         self.receptor_combo.currentIndexChanged.connect(self._sync_selection_summary)
         rec_row.addWidget(self.receptor_combo, 1)
         outer.addLayout(rec_row)

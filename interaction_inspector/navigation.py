@@ -3,8 +3,9 @@
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 
-_VIEWS = (("pair", "残基对"), ("contact", "接触"), ("ligand", "配体图"), ("map", "残基图"))
+_VIEWS = (("pair", "残基对"), ("contact", "接触"), ("diagram", "二维图"))
 _TITLES = dict(_VIEWS, warnings="结构提示")
+_ALIASES = {"ligand": "diagram", "map": "diagram"}
 
 
 class ViewNavigation(QtWidgets.QWidget):
@@ -56,7 +57,7 @@ class ViewNavigation(QtWidgets.QWidget):
         self.compact_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
         self.compact_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.compact_button.setAccessibleName("选择结果视图")
-        self.compact_button.setToolTip("切换残基对、接触、配体结构图、残基关系图或结构提示")
+        self.compact_button.setToolTip("切换残基对、接触、二维图或结构提示")
         self.menu = QtWidgets.QMenu(self.compact_button)
         self.menu.setAttribute(QtCore.Qt.WA_TranslucentBackground, False)
         self.menu.setAutoFillBackground(True)
@@ -85,10 +86,11 @@ class ViewNavigation(QtWidgets.QWidget):
         return QtCore.QSize(64, self._height())
 
     def _height(self):
-        return max([30] + [button.sizeHint().height() + 4 for button in self.buttons.values()])
+        return max([28] + [button.sizeHint().height() + 4 for button in self.buttons.values()])
 
     def set_current(self, key):
         """Synchronise from an existing page without emitting a navigation request."""
+        key = _ALIASES.get(key, key)
         if key not in _TITLES:
             raise ValueError("未知的结果视图：" + str(key))
         self.current_key = key
@@ -171,20 +173,20 @@ class ViewNavigation(QtWidgets.QWidget):
             QWidget#iiViewNavigation {background:transparent;}
             QFrame#iiSegTrack {background:%(canvas)s; border:1px solid %(divider)s; border-radius:7px;}
             QPushButton#iiViewChoice {background:transparent; color:%(muted)s;
-                font:12.5px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-                border:0; border-radius:5px; padding:4px 6px;}
+                font:12px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+                border:0; border-radius:5px; min-height:22px; max-height:22px; padding:0 8px;}
             QPushButton#iiViewChoice:hover:!checked {color:%(text)s; background:%(hover)s;}
             QPushButton#iiViewChoice:checked {background:%(raised)s; color:%(text)s; font-weight:600;
                 border:1px solid %(border)s;}
             QPushButton#iiViewChoice:disabled {color:%(disabled_ink)s; background:transparent; border:0;}
             QToolButton#iiViewButton {background:%(surface)s; color:%(text)s;
-                font:12.5px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-                border:1px solid %(border)s; border-radius:6px; padding:4px 20px 4px 8px;}
+                font:12px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+                border:1px solid %(border)s; border-radius:6px; min-height:24px; max-height:24px; padding:0 20px 0 8px;}
             QToolButton#iiViewButton:hover {color:%(text)s; background:%(hover)s; border-color:%(border_strong)s;}
             QToolButton#iiViewButton:disabled {color:%(disabled_ink)s; background:%(base)s; border-color:%(divider)s;}
             QMenu {background:%(surface)s; color:%(text)s; border:1px solid %(border)s;
-                border-radius:0; padding:6px;}
-            QMenu::item {padding:7px 14px; border-radius:4px; border-left:3px solid transparent;}
+                border-radius:0; padding:5px;}
+            QMenu::item {padding:6px 14px; border-radius:4px; border-left:3px solid transparent;}
             QMenu::item:selected {background:%(selected)s; color:%(select_ink)s;}
         """ % values)
         self.ensurePolished()

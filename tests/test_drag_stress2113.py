@@ -162,6 +162,7 @@ class InspectorDragStressTests(unittest.TestCase):
 
     def test_low_zoom_offset_atom_and_bond_pick_cannot_open_contact_detail(self):
         if self.native_child():return
+        self.graph.set_diagram_style('classic');self.wait()
         for expanded in (False,True):
             for scale in (.2,.35,.5):
                 view=self.view(expanded,scale)

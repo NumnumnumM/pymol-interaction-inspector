@@ -273,7 +273,7 @@ class EvidenceSummary(QtWidgets.QWidget):
         self._result, self._indices, self.current_index, self._text = None, [], None, ""
         body_font = QtGui.QFont()
         body_font.setFamilies(["Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI"])
-        body_font.setPixelSize(14)
+        body_font.setPixelSize(13)
         self.setFont(body_font)
         box = QtWidgets.QVBoxLayout(self)
         box.setContentsMargins(0, 2, 0, 2)
@@ -330,8 +330,8 @@ class EvidenceSummary(QtWidgets.QWidget):
           QWidget#evidenceSummary {background:transparent; border:0;}
           QLabel {background:transparent; border:0;
             font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:14px; font-weight:400;}
-          QLabel#summaryValue {font-size:21px; font-weight:600;}
+            font-size:13px; font-weight:400;}
+          QLabel#summaryValue {font-size:18px; font-weight:600;}
           QLabel#summaryCaption {font-size:12px; font-weight:400;}
           QLabel#summaryEndpoint {font-size:13px; font-weight:500;}
         """)
@@ -705,7 +705,7 @@ class EvidencePanel(QtWidgets.QWidget):
         self.setObjectName("evidencePanel")
         body_font = QtGui.QFont()
         body_font.setFamilies(["Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI"])
-        body_font.setPixelSize(14)
+        body_font.setPixelSize(13)
         self.setFont(body_font)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
@@ -810,26 +810,26 @@ class EvidencePanel(QtWidgets.QWidget):
           QWidget#evidenceViewport {background:transparent;}
           QLabel {background:transparent; color:%(text)s;
             font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:14px; font-weight:400;}
-          QLabel#evidenceTitle {font-size:20px; font-weight:600;}
-          QLabel#evidenceValue {font-size:22px; font-weight:600;}
+            font-size:13px; font-weight:400;}
+          QLabel#evidenceTitle {font-size:15px; font-weight:600;}
+          QLabel#evidenceValue {font-size:18px; font-weight:600;}
           QLabel#evidenceKind, QLabel#evidenceCaption {color:%(muted)s; font-size:12px; font-weight:400;}
           QToolButton {background:transparent; color:%(text)s; border:1px solid transparent; border-radius:6px;
-            padding:4px 10px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:13px; font-weight:500;}
+            min-height:24px; max-height:24px; padding:0 9px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+            font-size:12px; font-weight:500;}
           QToolButton:hover {background:%(hover)s; border-color:%(border)s; color:%(text)s;}
           QComboBox {background:%(surface)s; color:%(text)s; border:1px solid %(border)s; border-radius:6px;
-            padding:5px 10px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:14px; font-weight:400;}
+            min-height:28px; max-height:28px; padding:0 28px 0 10px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+            font-size:13px; font-weight:400;}
         """ % theme.values
         if self.compact:
             style += """
-              QLabel#evidenceValue {font-size:16px; font-weight:600;}
-              QLabel#evidenceValue[primaryMetric="true"] {font-size:21px; font-weight:600;}
-              QLabel#evidenceValue[missingMetric="true"] {color:%(muted)s; font-size:14px; font-weight:400;}
-              QLabel#evidenceEndpoint {font-size:14px; font-weight:600;}
+              QLabel#evidenceValue {font-size:15px; font-weight:600;}
+              QLabel#evidenceValue[primaryMetric="true"] {font-size:18px; font-weight:600;}
+              QLabel#evidenceValue[missingMetric="true"] {color:%(muted)s; font-size:13px; font-weight:400;}
+              QLabel#evidenceEndpoint {font-size:13px; font-weight:600;}
               QLabel#evidenceAtoms {color:%(muted)s; font-size:12px; font-weight:400;}
-              QToolButton {color:%(muted)s; padding:4px 8px; font-size:12px;}
+              QToolButton {color:%(muted)s; min-height:24px; max-height:24px; padding:0 8px; font-size:12px;}
               QToolButton:hover {color:%(text)s;}
             """ % theme.values
         self.setStyleSheet(style)

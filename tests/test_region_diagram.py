@@ -23,6 +23,19 @@ except ImportError:
     QtWidgets = None
 
 
+def _on_pill_border(point, node, tol=1e-3):
+    bx, by, bw, bh = node.get("pill_rect") or node["bounds"]
+    px, py = point
+    return (bx - tol <= px <= bx + bw + tol and by - tol <= py <= by + bh + tol
+            and min(abs(px - bx), abs(px - (bx + bw)), abs(py - by), abs(py - (by + bh))) <= tol)
+
+
+def _endpoint_matches(point, expected, node):
+    if node.get("display_mode") in ("pill", "spine_chip"):
+        return _on_pill_border(point, node)
+    return all(abs(a - b) < 1e-6 for a, b in zip(point, expected))
+
+
 @unittest.skipIf(QtWidgets is None, "Native PyMOL/Qt runtime required")
 class RegionDiagramTests(unittest.TestCase):
     @classmethod
@@ -101,9 +114,12 @@ class RegionDiagramTests(unittest.TestCase):
                           if left["role"] == "ligand" and right["role"] == "receptor"
                           and left["key"] == contact["row"]["ligandFragment"]
                           and right["key"] == contact["row"]["receptorFragment"]]
-            self.assertTrue(any(all(abs(a-b) < 1e-6 for p, q in zip(_endpoints(contact["row"], left, right),
-                                (contact["points"][0], contact["points"][-1])) for a, b in zip(p, q))
-                                for left, right in candidates))
+            self.assertTrue(any(
+                _endpoint_matches(contact["points"][0], exp_s, left)
+                and _endpoint_matches(contact["points"][-1], exp_e, right)
+                for left, right in candidates
+                for exp_s, exp_e in (_endpoints(contact["row"], left, right),)
+            ))
         if expected_indices is not None:
             self.assertEqual({c["index"] for c in plan["contacts"]}, set(expected_indices))
         self.assertIn("受体区域 A", graph.legend.text())
@@ -127,9 +143,15 @@ class RegionDiagramTests(unittest.TestCase):
         self.pump()
         plan = self.assert_roles(graph, result, range(len(result["interactions"])))
         self.assertEqual(plan["trace_side"], "A")
-        contours = [item for item in graph.scene.items() if item.data(0) == "peptide_contour"]
+        contours = [item for item in graph.scene.items()
+                    if item.data(0) in ("peptide_spine", "peptide_contour")]
         self.assertTrue(contours)
-        self.assertTrue(all(item.pen().color().name() == graph.theme.values["side_a"] for item in contours))
+        for item in contours:
+            if item.data(0) == "peptide_spine":
+                self.assertIsNotNone(item._color)
+                self.assertEqual(item._color.name(), graph.theme.values["side_a"])
+            else:
+                self.assertEqual(item.pen().color().name(), graph.theme.values["side_a"])
 
     def test_detail_and_png_svg_exports_include_both_regions(self):
         # Windows Qt's offscreen font engine can cull otherwise valid scene

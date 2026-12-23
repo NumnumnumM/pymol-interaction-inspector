@@ -18,9 +18,9 @@ _SHORT_NAMES = {
 _STYLE = Template("""
 QPushButton#iiKind, QPushButton#iiKindAll, QToolButton#iiKindMore {
     border:1px solid $divider; border-radius:11px; background:$surface;
-    color:$text; padding:2px 8px; min-height:20px;
+    color:$text; padding:0 8px; min-height:22px; max-height:22px;
     font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-    font-size:11.5px; font-weight:500;
+    font-size:12px; font-weight:500;
 }
 QPushButton#iiMenuKind, QPushButton#iiEvidenceFilter, QToolButton#iiScope {
     border:0; border-radius:4px; background:transparent;
@@ -155,7 +155,7 @@ class CompactCards(QtWidgets.QWidget):
             mirror.setChecked(True)
             mirror.setIcon(icon)
             mirror.setIconSize(QtCore.QSize(7, 7))
-            mirror.setMinimumHeight(36)
+            mirror.setMinimumHeight(30)
             mirror.toggled.connect(button.setChecked)
             row.addWidget(mirror, 1)
             self.menu_filters[kind] = mirror
@@ -186,7 +186,7 @@ class CompactCards(QtWidgets.QWidget):
         rules = [
             "QPushButton#iiKind {border-radius:11px; padding:2px 8px; min-height:20px; "
             "font-family:\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",sans-serif; "
-            "font-size:11.5px; font-weight:500;}"
+            "font-size:12px; font-weight:500;}"
         ]
         for kind in self._order:
             ink, bg, border = self._theme.category_tint(self.kinds[kind][1])

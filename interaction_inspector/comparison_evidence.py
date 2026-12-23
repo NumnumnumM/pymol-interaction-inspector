@@ -152,14 +152,14 @@ class ComparisonEvidencePane(QtWidgets.QWidget):
         self.setAutoFillBackground(True)
         self.setStyleSheet(PANEL_STYLE.substitute(values) + '''
 QWidget#iiComparisonEvidence {background:%(base)s; border:0;}
-QLabel#iiEvidenceHeading {font-size:14px; font-weight:600; color:%(text)s;}
+QLabel#iiEvidenceHeading {font-size:13px; font-weight:600; color:%(text)s;}
 QLabel#iiEvidenceCaption, QLabel#iiEvidenceMeasure {font-size:12px; color:%(muted)s;}
 QLabel#iiEvidenceKind {font-size:12px; font-weight:600;}
-QLabel#iiEvidenceMetric {font-size:22px; font-weight:600; color:%(text)s;}
+QLabel#iiEvidenceMetric {font-size:18px; font-weight:600; color:%(text)s;}
 QLabel#iiEvidencePair {font-size:13px; color:%(text)s;}
 QTableWidget#iiComparisonEvidenceTable {font-size:13px; background:%(surface)s; border:1px solid %(border)s; border-radius:6px;}
 QTableWidget#iiComparisonEvidenceTable::item {padding:4px 6px; border:0;}
-QPushButton#iiComparisonLocate {font-size:12px; font-weight:500; padding:6px 12px; background:%(raised)s;
+QPushButton#iiComparisonLocate {font-size:13px; font-weight:500; min-height:28px; max-height:28px; padding:0 12px; background:%(raised)s;
     color:%(text)s; border:1px solid %(border)s; border-radius:6px;}
 QPushButton#iiComparisonLocate:hover {background:%(hover)s; border-color:%(accent)s;}
 QPushButton#iiComparisonLocate:disabled {color:%(disabled_ink)s; background:%(base)s;}

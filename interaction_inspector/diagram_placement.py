@@ -85,7 +85,8 @@ def routed_objective(plan):
 def _plan_quality(plan):
     blocked, crossings, shared, length = routed_objective(plan)
     bends = sum(path_bends(c["points"]) for c in plan.get("contacts", []))
-    return blocked, length+18.*bends+CROSSING_COST*crossings+2.*shared, crossings, shared, length
+    rec_nodes = sum(1 for n in plan.get("fragments", ()) if n.get("role") == "receptor")
+    return blocked, length+18.*bends+CROSSING_COST*crossings+2.*shared+240.*rec_nodes, crossings, shared, length
 
 
 def _linear_free_fractions(start, end, boxes, padding=(0., 0.)):
@@ -444,3 +445,184 @@ def choose_routed_assignment(initial, candidates, build, max_extra=3):
         placement_length_before=round(baseline_score[-1], 6) if baseline_score is not None else None,
         placement_length_after=round(best_score[-1], 6))
     return best
+
+
+def optimize_cyclic_order_2opt(keys, anchors_by_key, slot_points, *, max_passes=6):
+    """Fast incremental O(N) cyclic 2-opt crossing & length minimizer on anchor->slot rays.
+
+    Decoupled completely from fragment geometry rebuilds: evaluates all N cyclic
+    rotations of *keys*, then performs full 2-opt swaps and adjacent 3-cycles
+    using incremental per-slot crossing deltas (O(N) per swap instead of O(N^2)),
+    avoiding the limit=80 budget starvation of blind search_assignments.
+    """
+    n = len(keys)
+    if n <= 1:
+        return tuple(keys)
+    eps = _EPS
+
+    def make_slot_rays(key, slot_idx):
+        sp = slot_points[slot_idx]
+        rays = []
+        aabbs = []
+        tot = 0.0
+        for ap in anchors_by_key[key]:
+            rays.append((ap, sp))
+            ax, ay = ap
+            bx, by = sp
+            aabbs.append((ax if ax < bx else bx, ay if ay < by else by,
+                          bx if bx > ax else ax, by if by > ay else ay))
+            tot += math.dist(ap, sp)
+        return tuple(rays), tuple(aabbs), tot
+
+    ray_cache = {}
+
+    def get_rays(key, slot_idx):
+        ck = (key, slot_idx)
+        entry = ray_cache.get(ck)
+        if entry is None:
+            entry = make_slot_rays(key, slot_idx)
+            ray_cache[ck] = entry
+        return entry
+
+    def pair_slot_cross(k1, s1, k2, s2):
+        r1, ab1, _ = get_rays(k1, s1)
+        r2, ab2, _ = get_rays(k2, s2)
+        c = 0
+        for p1, (ax0, ay0, ax1, ay1) in zip(r1, ab1):
+            for p2, (bx0, by0, bx1, by1) in zip(r2, ab2):
+                if ax1 + eps < bx0 or bx1 + eps < ax0 or ay1 + eps < by0 or by1 + eps < ay0:
+                    continue
+                c += pair_metrics(p1, p2)[0]
+        return c
+
+    def full_eval(order):
+        cross = 0
+        length = 0.0
+        for i in range(n):
+            _, _, l_i = get_rays(order[i], i)
+            length += l_i
+            for j in range(i + 1, n):
+                cross += pair_slot_cross(order[i], i, order[j], j)
+        return cross, length
+
+    # 1. Pick optimal cyclic rotation of initial boundary-projected order.
+    best_order = list(keys)
+    best_cross, best_len = full_eval(best_order)
+    for shift in range(1, n):
+        _layout_checkpoint()
+        rot = list(keys[shift:]) + list(keys[:shift])
+        rc, rl = full_eval(rot)
+        if (rc, round(rl, 6)) < (best_cross, round(best_len, 6)):
+            best_order, best_cross, best_len = rot, rc, rl
+
+    # 2. Build N x N pairwise crossing matrix for O(N) incremental swap deltas!
+    order = best_order
+    mat = [[0] * n for _ in range(n)]
+    lens = [get_rays(order[i], i)[2] for i in range(n)]
+    cur_cross = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            c = pair_slot_cross(order[i], i, order[j], j)
+            mat[i][j] = mat[j][i] = c
+            cur_cross += c
+    cur_len = sum(lens)
+
+    for _pass in range(max_passes):
+        _layout_checkpoint()
+        improved = False
+        for i in range(n):
+            for j in range(i + 1, n):
+                ki, kj = order[i], order[j]
+                # Old contribution of slots i and j.
+                old_c = -mat[i][j]
+                for m in range(n):
+                    if m != i:
+                        old_c += mat[i][m]
+                    if m != j:
+                        old_c += mat[j][m]
+                # New contribution with ki at slot j and kj at slot i.
+                new_ij = pair_slot_cross(kj, i, ki, j)
+                new_c = new_ij
+                for m in range(n):
+                    if m == i or m == j:
+                        continue
+                    km = order[m]
+                    new_c += pair_slot_cross(kj, i, km, m)
+                    new_c += pair_slot_cross(ki, j, km, m)
+                new_li = get_rays(kj, i)[2]
+                new_lj = get_rays(ki, j)[2]
+                cand_cross = cur_cross - old_c + new_c
+                cand_len = cur_len - lens[i] - lens[j] + new_li + new_lj
+                if (cand_cross, round(cand_len, 6)) < (cur_cross, round(cur_len, 6) - 1e-5):
+                    order[i], order[j] = kj, ki
+                    lens[i], lens[j] = new_li, new_lj
+                    mat[i][j] = mat[j][i] = new_ij
+                    for m in range(n):
+                        if m == i or m == j:
+                            continue
+                        km = order[m]
+                        ci = pair_slot_cross(order[i], i, km, m)
+                        cj = pair_slot_cross(order[j], j, km, m)
+                        mat[i][m] = mat[m][i] = ci
+                        mat[j][m] = mat[m][j] = cj
+                    cur_cross, cur_len = cand_cross, cand_len
+                    improved = True
+        if not improved:
+            break
+
+    # 3. Final adjacent 3-cycle pass for tiny cyclic tangles.
+    if n >= 3 and cur_cross > 0:
+        for i in range(n):
+            j, k = (i + 1) % n, (i + 2) % n
+            a, b, c = order[i], order[j], order[k]
+            for perm in ((b, c, a), (c, a, b)):
+                trial = list(order)
+                trial[i], trial[j], trial[k] = perm
+                tc, tl = full_eval(trial)
+                if (tc, round(tl, 6)) < (cur_cross, round(cur_len, 6) - 1e-5):
+                    order, cur_cross, cur_len = trial, tc, tl
+                    break
+
+    return tuple(order)
+
+
+def procrustes_align_2d(local_points, target_points):
+    """Closed-form 2D Orthogonal Procrustes alignment across both planar reflections.
+
+    Given matched lists of 2D ``local_points`` (raw fragment coordinates, Y-up)
+    and ``target_points`` (screen-space targets converted to Y-up relative to
+    centroid), returns ``[(flip, angle), ...]`` sorted by residual sum-of-squares.
+    Runs in O(k) without discrete angle grids.
+    """
+    k = min(len(local_points), len(target_points))
+    if k < 2:
+        return [(1.0, 0.0), (-1.0, 0.0)]
+    lx = sum(p[0] for p in local_points[:k]) / k
+    ly = sum(p[1] for p in local_points[:k]) / k
+    tx = sum(p[0] for p in target_points[:k]) / k
+    ty = sum(p[1] for p in target_points[:k]) / k
+    out = []
+    for flip in (1.0, -1.0):
+        dot = cross = 0.0
+        for i in range(k):
+            x = local_points[i][0] - lx
+            y = flip * (local_points[i][1] - ly)
+            u = target_points[i][0] - tx
+            v = target_points[i][1] - ty
+            dot += x * u + y * v
+            cross += x * v - y * u
+        angle = math.atan2(cross, dot) if (abs(dot) > 1e-12 or abs(cross) > 1e-12) else 0.0
+        co, si = math.cos(angle), math.sin(angle)
+        err = 0.0
+        for i in range(k):
+            x = local_points[i][0] - lx
+            y = flip * (local_points[i][1] - ly)
+            rx = co * x - si * y
+            ry = si * x + co * y
+            du = rx - (target_points[i][0] - tx)
+            dv = ry - (target_points[i][1] - ty)
+            err += du * du + dv * dv
+        out.append((err, flip, angle))
+    out.sort(key=lambda item: (round(item[0], 6), 0 if item[1] > 0 else 1))
+    return [(flip, angle) for _err, flip, angle in out]
+

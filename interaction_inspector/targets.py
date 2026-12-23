@@ -732,40 +732,28 @@ class LigandTargetDialog(QtWidgets.QDialog):
             palette = parent.palette() if parent is not None else self.palette()
             theme = PluginTheme(palette.color(QtGui.QPalette.Window).name())
         self.apply_theme(theme)
+        from .controls import install_control_style
+        from .fluent import install_fluent
+        self._control_style = install_control_style(self)
+        self._fluent = install_fluent(self)
         self._validate()
         from .i18n import install_live_i18n
         install_live_i18n(self)
 
     def apply_theme(self, theme):
-        self.setPalette(theme.palette(self.palette()))
+        from .theme import apply_dialog_theme
         self.ligands.setPalette(theme.palette(self.ligands.palette()))
         self.scroll.viewport().setPalette(theme.palette(self.scroll.viewport().palette()))
         self.scroll.widget().setPalette(theme.palette(self.scroll.widget().palette()))
         self.scroll.widget().setAutoFillBackground(True)
-        self.setStyleSheet('''
-          QDialog#iiSettings, QWidget#iiTargetContents, QScrollArea#iiTargetScroll {
-            background:%(base)s;color:%(text)s;border:0;}
-          QLabel {background:transparent;color:%(text)s;}
-          QLabel#iiMuted {color:%(muted)s;}
-          QLabel#iiStepTitle {font-weight:600;}
-          QListWidget#iiTargetLigands {background:%(surface)s;color:%(text)s;
-            border:1px solid %(border)s;border-radius:6px;padding:2px;
-            selection-background-color:%(selected)s;selection-color:%(select_ink)s;}
-          QListWidget#iiTargetLigands::item {padding:6px 8px;border-radius:4px;}
-          QListWidget#iiTargetLigands::item:selected {background:%(selected)s;color:%(select_ink)s;}
-          QComboBox,QLineEdit {background:%(surface)s;color:%(text)s;
-            border:1px solid %(border)s;border-radius:6px;padding:6px 10px;}
-          QComboBox:hover,QLineEdit:hover {border-color:%(border_strong)s;}
-          QComboBox:focus,QLineEdit:focus {border-color:%(focus)s;}
-          QComboBox[selectorChrome="true"] {padding:6px 30px 6px 10px;}
-          QComboBox[selectorChrome="true"]::drop-down {width:28px;border:0;background:transparent;}
-          QComboBox[selectorChrome="true"]::down-arrow {image:none;width:0;height:0;}
-          QPushButton {background:%(raised)s;color:%(text)s;border:1px solid %(border)s;
-            border-radius:6px;padding:6px 14px;font-weight:500;}
-          QPushButton:hover {background:%(hover)s;border-color:%(accent)s;}
-          QPushButton#iiRun {background:%(primary)s;color:%(button_ink)s;border:1px solid %(primary)s;font-weight:600;}
-          QPushButton#iiRun:hover {background:%(primary_hover)s;border-color:%(primary_hover)s;}
-          QPushButton#iiRun:disabled {background:%(surface)s;color:%(disabled_ink)s;border-color:%(border)s;}
+        apply_dialog_theme(self, theme, '''
+          QWidget#iiTargetContents, QScrollArea#iiTargetScroll {
+            background:%(base)s; color:%(text)s; border:0;}
+          QListWidget#iiTargetLigands {background:%(surface)s; color:%(text)s;
+            border:1px solid %(border)s; border-radius:6px; padding:2px;
+            selection-background-color:%(selected)s; selection-color:%(select_ink)s;}
+          QListWidget#iiTargetLigands::item {padding:6px 8px; border-radius:4px;}
+          QListWidget#iiTargetLigands::item:selected {background:%(selected)s; color:%(select_ink)s;}
         ''' % theme.values)
         # A native QListWidget nested inside a scroll-area viewport can keep
         # its platform Base brush despite the dialog's descendant selector.

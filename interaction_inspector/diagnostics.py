@@ -17,29 +17,36 @@ _ROWS = (
 
 
 class AtomFilterDialog(QtWidgets.QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, theme=None):
         super().__init__(parent)
+        from .controls import install_control_style
+        from .fluent import install_fluent
+        from .theme import PluginTheme, build_dialog_header, host_background
         self.setObjectName("iiSettings")
         self.setWindowTitle("原子过滤明细")
-        self.resize(470, 420)
+        self.resize(500, 450)
         layout = QtWidgets.QVBoxLayout(self)
-        self.context = QtWidgets.QLabel()
-        self.context.setObjectName("iiHeading")
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+        header, self.context, _sub = build_dialog_header("尚无分析结果", "")
         self.context.setTextFormat(QtCore.Qt.PlainText)
-        layout.addWidget(self.context)
+        layout.addLayout(header)
 
         self.table = QtWidgets.QTableWidget(len(_ROWS), 3)
         self.table.setAccessibleName("目标 A、B 的原子筛选计数")
         self.table.setHorizontalHeaderLabels(("原子统计", "目标 A", "目标 B"))
         self.table.verticalHeader().hide()
+        self.table.verticalHeader().setMinimumSectionSize(24)
+        self.table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
+        self.table.verticalHeader().setDefaultSectionSize(28)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        header_view = self.table.horizontalHeader()
+        header_view.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
         for column in (1, 2):
-            header.setSectionResizeMode(column, QtWidgets.QHeaderView.Stretch)
+            header_view.setSectionResizeMode(column, QtWidgets.QHeaderView.Stretch)
         for row, (key, label, tip) in enumerate(_ROWS):
             for column in range(3):
                 item = QtWidgets.QTableWidgetItem(label if column == 0 else "")
@@ -51,7 +58,6 @@ class AtomFilterDialog(QtWidgets.QDialog):
                     font.setBold(True)
                     item.setFont(font)
                 self.table.setItem(row, column, item)
-        self.table.resizeRowsToContents()
         layout.addWidget(self.table, 1)
         self.note = QtWidgets.QLabel()
         self.note.setObjectName("iiMuted")
@@ -59,11 +65,21 @@ class AtomFilterDialog(QtWidgets.QDialog):
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
         close = QtWidgets.QPushButton("关闭")
+        close.setObjectName("iiSecondaryBtn")
         close.clicked.connect(self.close)
         layout.addWidget(close, 0, QtCore.Qt.AlignRight)
+        resolved = theme or getattr(parent, "theme", None) or PluginTheme(host_background())
+        self.set_theme(resolved)
+        self._control_style = install_control_style(self)
+        self._fluent = install_fluent(self)
         self.set_result(None)
         from .i18n import install_live_i18n
         install_live_i18n(self)
+
+    def set_theme(self, theme):
+        from .theme import apply_dialog_theme
+        self.theme = theme
+        apply_dialog_theme(self, theme)
 
     def set_result(self, result):
         result = result or {}

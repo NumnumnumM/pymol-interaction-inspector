@@ -3,11 +3,13 @@
 import os
 
 from . import bridge
-from .controls import ChevronDoubleSpinBox, TargetComboBox
+from .controls import ChevronDoubleSpinBox, TargetComboBox, install_control_style
 from .engine import DEFAULTS
+from .fluent import install_fluent
 from .i18n import (available_languages, get_language, install_live_i18n,
                    is_default_language, is_live_retranslating, language_bus, set_language)
 from .qt_compat import QtCore, QtWidgets
+from .theme import apply_dialog_theme, build_dialog_header, uniform_form_fields
 
 
 CRITERION_PRESETS = {
@@ -472,32 +474,20 @@ class SettingsMixin:
         dlg.setWindowTitle("分析与显示设置")
         dlg.setMinimumWidth(520)
         settings_layout = QtWidgets.QVBoxLayout(dlg)
-        settings_layout.setContentsMargins(18, 16, 18, 16)
-        settings_layout.setSpacing(12)
+        settings_layout.setContentsMargins(16, 14, 16, 14)
+        settings_layout.setSpacing(10)
 
-        # Crisp Workbench dialog header
-        head = QtWidgets.QHBoxLayout()
-        head.setSpacing(8)
-        dot = QtWidgets.QLabel()
-        dot.setObjectName("iiBrandDot")
-        head.addWidget(dot, 0, QtCore.Qt.AlignVCenter)
-        title_box = QtWidgets.QVBoxLayout()
-        title_box.setSpacing(2)
-        title_lbl = QtWidgets.QLabel("分析与显示设置")
-        title_lbl.setObjectName("iiHeading")
-        title_box.addWidget(title_lbl)
-        sub_lbl = QtWidgets.QLabel("几何判据修改将在下次分析生效；三维显示选项即时生效，所有偏好自动保存。")
-        sub_lbl.setObjectName("iiMuted")
-        sub_lbl.setWordWrap(True)
-        title_box.addWidget(sub_lbl)
-        head.addLayout(title_box, 1)
+        head, _title_lbl, _sub_lbl = build_dialog_header(
+            "分析与显示设置",
+            "判据修改下次分析生效；显示选项即时生效并自动保存。",
+        )
         settings_layout.addLayout(head)
 
         # Top preset strip
         preset_bar = QtWidgets.QHBoxLayout()
         preset_bar.setSpacing(8)
         preset_lbl = QtWidgets.QLabel("判据预设")
-        preset_lbl.setObjectName("iiStepTitle")
+        preset_lbl.setObjectName("iiSectionTitle")
         preset_bar.addWidget(preset_lbl)
         self._settings_preset = TargetComboBox()
         for key, (label, _vals) in CRITERION_PRESETS.items():
@@ -525,9 +515,9 @@ class SettingsMixin:
         for title, fields in tab_settings.items():
             page = QtWidgets.QWidget()
             grid = QtWidgets.QGridLayout(page)
-            grid.setContentsMargins(16, 16, 16, 14)
-            grid.setHorizontalSpacing(14)
-            grid.setVerticalSpacing(12)
+            grid.setContentsMargins(14, 14, 14, 12)
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(10)
             grid.setColumnStretch(1, 1)
             grid.setColumnStretch(3, 1)
             grids[title] = grid
@@ -555,13 +545,6 @@ class SettingsMixin:
                 grid.addWidget(spin, row, 2 * col + 1)
             grid.setRowStretch(len(fields) + 3, 1)
 
-        special_note = QtWidgets.QLabel(
-            "卤键识别 C–X···O/N/S（X = Cl/Br/I）；金属配位识别选区内的常见生物/药化金属离子（Zn/Mg/Fe/Ca/Mn/Cu 等）与 N/O/S/Se 配位原子。"
-        )
-        special_note.setObjectName("iiMuted")
-        special_note.setWordWrap(True)
-        grids["卤键 / 金属"].addWidget(special_note, 2, 0, 1, 4)
-
         self._occupancy_policy = TargetComboBox()
         self._occupancy_policy.addItem("自动（Auto，默认）", "auto")
         self._occupancy_policy.addItem("严格（Strict）", "strict")
@@ -581,10 +564,6 @@ class SettingsMixin:
         occupancy_label.setToolTip(occupancy_help)
         grids["基本"].addWidget(occupancy_label, 2, 0)
         grids["基本"].addWidget(self._occupancy_policy, 2, 1, 1, 3)
-        occ_note = QtWidgets.QLabel("自动模式兼容全零占有率对接/模型结构；严格模式按晶体学惯例始终排除占有率为 0 的原子。")
-        occ_note.setObjectName("iiMuted")
-        occ_note.setWordWrap(True)
-        grids["基本"].addWidget(occ_note, 3, 0, 1, 4)
         self._water_selection = QtWidgets.QLineEdit()
         self._water_selection.setPlaceholderText("留空时使用目标对象内的水")
         self._water_selection.setText(str(cache.get("water_selection") or ""))
@@ -595,8 +574,8 @@ class SettingsMixin:
 
         display = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(display)
-        form.setContentsMargins(14, 14, 14, 14)
-        form.setHorizontalSpacing(14)
+        form.setContentsMargins(14, 14, 14, 12)
+        form.setHorizontalSpacing(12)
         form.setVerticalSpacing(10)
 
         self._language_combo = TargetComboBox()
@@ -670,11 +649,11 @@ class SettingsMixin:
         self._lock_camera.setChecked(bool(cache.get("lock_camera", False)))
         self._lock_camera.setToolTip("保留当前朝向、位置与缩放，只更新高亮和标注。")
         form.addRow("相机", self._lock_camera)
+        uniform_form_fields(
+            form, self._language_combo, self._line_width,
+            self._label_mode, self._focus_mode, self._atom_label_mode,
+        )
 
-        focus_help = QtWidgets.QLabel("详情仅显示当前接触两端的完整残基，不显示周围灰色 sticks。原子名贴近原子，距离标在接触线上；N、O、S 等保留元素色。")
-        focus_help.setObjectName("iiMuted")
-        focus_help.setWordWrap(True)
-        form.addRow(focus_help)
         for signal in (self._focus_mode.currentIndexChanged, self._focus_radius.valueChanged,
                        self._lock_camera.toggled, self._atom_label_mode.currentIndexChanged):
             signal.connect(self._focus_display_changed)
@@ -698,12 +677,17 @@ class SettingsMixin:
         settings_layout.addLayout(footer)
         done.setFocus()
 
-        theme = getattr(self, "theme", None)
+        theme = getattr(self, "theme", None) or getattr(self, "_initial_theme", None)
         if theme is not None:
-            dlg.setPalette(theme.palette(dlg.palette()))
-            self._lock_camera.setPalette(theme.palette(self._lock_camera.palette()))
-            self._lock_camera.setStyleSheet("QCheckBox {color:" + theme.values["text"] + "; spacing:6px;}")
+            apply_dialog_theme(dlg, theme)
+        self._settings_control_style = install_control_style(dlg)
+        self._settings_fluent = install_fluent(dlg)
         install_live_i18n(dlg)
+
+    def _apply_settings_theme(self, theme):
+        if not getattr(self, "_settings_built", False) or self._settings_dialog is None:
+            return
+        apply_dialog_theme(self._settings_dialog, theme)
 
     def _language_combo_changed(self, index):
         code = self._language_combo.itemData(index)

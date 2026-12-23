@@ -851,7 +851,7 @@ class _ResultCaption(QtWidgets.QLabel):
         for word, (_, role), width, font in zip(words, self.parts, widths, fonts):
             text = escape(font.elidedText(word, QtCore.Qt.ElideMiddle, width))
             if role == "text":
-                style = ";font-size:13.5px;font-weight:600"
+                style = ";font-size:13px;font-weight:600"
             elif role in ("side_a", "side_b"):
                 style = ";font-weight:600"
             else:

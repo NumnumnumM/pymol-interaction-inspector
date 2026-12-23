@@ -16,9 +16,15 @@ from .i18n import install_live_i18n, tr
 from .controls import TargetComboBox, ChevronSpinBox, ChevronDoubleSpinBox, install_control_style
 from .fluent import install_fluent
 from .peptide_drawing import (render_peptide_scene, _AtomItem, _BondItem, _LabelItem,
-                              _FragmentGroup, PeptideContactItem, PeptideContactLabel,
-                              _NAMES, _dash_pattern, _draw_arrowhead)
-from .theme import PluginTheme, PANEL_STYLE, _legible
+                              _RibbonItem, _StemItem, _GapBridgeItem, _FragmentGroup,
+                              PeptideContactItem, PeptideContactLabel, _NAMES,
+                              _PillNodeItem, _HydrophobicBadgeItem, EXPORT_PAINT_TYPES,
+                              hydrophobic_ink, ribbon_colors, _is_dark,
+                              _dash_pattern, _draw_arrowhead)
+from .theme import (
+    PANEL_STYLE, PluginTheme, _legible, apply_dialog_theme,
+    build_dialog_header, make_divider, make_section_title, uniform_form_fields,
+)
 
 QT = QtCore.Qt
 
@@ -149,7 +155,7 @@ class _FigureItem(QtWidgets.QGraphicsItem):
         transform = source.sceneTransform()
         self.setTransform(QtGui.QTransform(transform.m11(), transform.m12(), transform.m21(), transform.m22(), 0, 0))
         self.setPos(source.scenePos())
-        if isinstance(source, (_AtomItem, _LabelItem, PeptideContactLabel)):
+        if isinstance(source, (_AtomItem, _LabelItem, PeptideContactLabel, _PillNodeItem, _HydrophobicBadgeItem)):
             self.setScale(options.font_scale)
         self.setOpacity(source.effectiveOpacity())
         self.mask = None
@@ -164,7 +170,7 @@ class _FigureItem(QtWidgets.QGraphicsItem):
         if self.mask is not None:
             painter.setClipPath(self.mask, QT.IntersectClip)
         proxy = _PenProxy(painter, self.options, self.owner.theme.values['base'])
-        if isinstance(source, (_AtomItem, _LabelItem, _BondItem, PeptideContactItem, PeptideContactLabel)):
+        if isinstance(source, EXPORT_PAINT_TYPES):
             source.paint(proxy, option, None)
         elif isinstance(source, QtWidgets.QGraphicsPathItem):
             proxy.setPen(source.pen()); proxy.setBrush(source.brush()); painter.drawPath(source.path())
@@ -217,11 +223,13 @@ class DiagramRenderer:
                     local.addRoundedRect(getattr(source, 'label_rect', source.bounds), 4.5, 4.5)
                 elif source.mode == 'detail':
                     local.addRoundedRect(source.bounds, 8, 8)
+            elif isinstance(source, (_PillNodeItem, _HydrophobicBadgeItem)):
+                local.addRoundedRect(source._rect, source._rect.height() / 2.0, source._rect.height() / 2.0)
             masks.addPath(item.mapToScene(local))
         visible = QtGui.QPainterPath(); visible.addRect(self.bounds.adjusted(-100, -100, 100, 100))
         visible = visible.subtracted(masks)
         for item in self.items:
-            if isinstance(item.source, (_BondItem, QtWidgets.QGraphicsPathItem, QtWidgets.QGraphicsLineItem)):
+            if isinstance(item.source, (_BondItem, _StemItem, QtWidgets.QGraphicsPathItem, QtWidgets.QGraphicsLineItem)):
                 item.mask = item.mapFromScene(visible)
 
     def _font(self, size):
@@ -231,13 +239,11 @@ class DiagramRenderer:
     def _composition(self):
         width = max(420., self.bounds.width())
         self.figure_width = width
-        self.header_lines = [tr('配体相互作用图' + (' · 旧快照' if self.snapshot.stale else '')),
-                             tr(self.snapshot.source), tr(self.snapshot.caption)]
+        stale_mark = tr(' · 旧快照') if self.snapshot.stale else ''
+        scope = ' · '.join(part for part in (tr(self.snapshot.source), tr(self.snapshot.caption)) if part)
+        self.header_lines = [tr('配体相互作用图') + stale_mark, scope]
         if self.snapshot.warning:
             self.header_lines.append(tr(self.snapshot.warning))
-        if self.snapshot.disclaimer:
-            self.header_lines.append(tr(self.snapshot.disclaimer))
-        self.header_lines.append(tr('长虚线：符合判据\u3000点线：候选；二维排版不代表三维距离。'))
         self.header_rects = []
         y = 14.
         for index, text in enumerate(self.header_lines):
@@ -257,7 +263,15 @@ class DiagramRenderer:
         x, y = 16., self.diagram_top+self.bounds.height()+16
         self.legend_rule_y = self.diagram_top + self.bounds.height() + 8
         metric = QtGui.QFontMetricsF(self._font(12))
-        contacts = self.snapshot.plan.get('contacts', ())
+        plan_ = self.snapshot.plan
+        contacts = plan_.get('contacts', ())
+        self._dark = _is_dark(self.owner)
+        self._has_hydrophobic_arc = any(c.get('hydrophobic_arc') for c in contacts)
+        self._has_hydrophobic_conn = any(c.get('hydrophobic_connected') for c in contacts)
+        self._has_ribbon_3d = plan_.get('ribbon_style') == 'gradient_3d' and bool(plan_.get('trace'))
+        self._has_spine = bool(plan_.get('spine'))
+        self._has_topology = bool(plan_.get('topology_arcs'))
+        self._has_trace_gaps = bool(plan_.get('trace_gaps')) or bool((plan_.get('spine') or {}).get('gaps'))
         for kind in COLORS:
             count = sum(1 for c in contacts if c['row']['type'] == kind)
             if not count:
@@ -267,7 +281,41 @@ class DiagramRenderer:
             if x+needed > width-16 and x > 16.:
                 x=16.; y+=metric.height()+10
             self.legend_entries.append((kind, name, x, y)); x+=needed
+        if self._has_spine:
+            sname = tr('多肽序列主脊 (N→C)')
+            needed = metric.horizontalAdvance(sname) + 56
+            if x + needed > width - 16 and x > 16.:
+                x = 16.; y += metric.height() + 10
+            self.legend_entries.append(('__spine__', sname, x, y)); x += needed
+        elif self._has_ribbon_3d:
+            rname = tr('多肽真实三维投影主链 (N→C)')
+            needed = metric.horizontalAdvance(rname) + 56
+            if x + needed > width - 16 and x > 16.:
+                x = 16.; y += metric.height() + 10
+            self.legend_entries.append(('__ribbon_3d__', rname, x, y)); x += needed
+        if self._has_topology:
+            tname = tr('链内二硫键 / 拓扑连接')
+            needed = metric.horizontalAdvance(tname) + 56
+            if x + needed > width - 16 and x > 16.:
+                x = 16.; y += metric.height() + 10
+            self.legend_entries.append(('__topology__', tname, x, y)); x += needed
+        if self._has_trace_gaps:
+            gname = tr('省略的无接触骨架段')
+            needed = metric.horizontalAdvance(gname) + 52
+            if x + needed > width - 16 and x > 16.:
+                x = 16.; y += metric.height() + 10
+            self.legend_entries.append(('__trace_gap__', gname, x, y)); x += needed
         self.figure_height = y+metric.height()+20
+        # One quiet footer line replaces the former triple-repeated dash legend prose.
+        foot = [tr('长虚线：符合判据\u3000点线：候选\u3000箭头：供体 → 受体')]
+        if self.snapshot.disclaimer:
+            foot.append(tr(self.snapshot.disclaimer))
+        foot_font = self._font(10)
+        foot_text = ' · '.join(foot)
+        foot_h = QtGui.QFontMetricsF(foot_font).boundingRect(
+            QtCore.QRectF(0, 0, width - 32, 10000), QT.TextWordWrap, foot_text).height() + 4
+        self.footer = (foot_text, QtCore.QRectF(16, y + metric.height() + 12, width - 32, foot_h), foot_font)
+        self.figure_height = y + metric.height() + 12 + foot_h + 14
         pixel_height = self.options.height or round(self.options.width*self.figure_height/width)
         self.pixel_size = QtCore.QSize(self.options.width, max(1, pixel_height))
         if self.pixel_size.width()*self.pixel_size.height()>32000000 or self.pixel_size.height()>16000:
@@ -297,6 +345,66 @@ class DiagramRenderer:
             painter.drawLine(QtCore.QPointF(16., self.legend_rule_y),
                              QtCore.QPointF(self.figure_width - 16., self.legend_rule_y))
         for kind, name, x, y in self.legend_entries:
+            if kind == '__spine__':
+                # Match _SpineItem exact flat slate stroke + background chevron.
+                scol = QtGui.QColor('#94a3b8' if self._dark else '#64748b')
+                scol.setAlpha(235)
+                spen = QtGui.QPen(scol, 3.4 * self.options.line_scale, QT.SolidLine, QT.RoundCap)
+                painter.setPen(spen)
+                painter.drawLine(QtCore.QPointF(x + 1, y + 8), QtCore.QPointF(x + 23, y + 8))
+                _draw_arrowhead(painter, QtCore.QPointF(x + 15, y + 8), QtCore.QPointF(x + 9, y + 8),
+                                QtGui.QColor(values['base']), size=5.2 * self.options.line_scale,
+                                wing=2.8 * self.options.line_scale)
+                painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
+                painter.drawText(QtCore.QPointF(x + 31, y + 13), name)
+                continue
+            if kind == '__ribbon_3d__':
+                c0, c1, c2 = ribbon_colors(self._dark)
+                grad = QtGui.QLinearGradient(QtCore.QPointF(x, y + 8), QtCore.QPointF(x + 24, y + 8))
+                grad.setColorAt(0.0, QtGui.QColor(c0))
+                grad.setColorAt(1.0, QtGui.QColor(c2))
+                rpen = QtGui.QPen(QtGui.QBrush(grad), 3.4 * self.options.line_scale, QT.SolidLine, QT.RoundCap)
+                painter.setPen(rpen)
+                painter.drawLine(QtCore.QPointF(x + 1, y + 8), QtCore.QPointF(x + 23, y + 8))
+                painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
+                painter.drawText(QtCore.QPointF(x + 31, y + 13), name)
+                continue
+            if kind == '__topology__':
+                tpen = QtGui.QPen(QtGui.QColor('#ebd58b' if self._dark else '#b45309'), 1.9 * self.options.line_scale, QT.SolidLine, QT.RoundCap)
+                painter.setPen(tpen)
+                painter.drawLine(QtCore.QPointF(x + 1, y + 8), QtCore.QPointF(x + 23, y + 8))
+                painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
+                painter.drawText(QtCore.QPointF(x + 31, y + 13), name)
+                continue
+            if kind == '__trace_gap__':
+                gpen = QtGui.QPen(QtGui.QColor('#94a3b8'), 1.8 * self.options.line_scale, QT.DashLine, QT.RoundCap)
+                gpen.setDashPattern([4.0, 4.5])
+                painter.setPen(gpen)
+                painter.drawLine(QtCore.QPointF(x + 1, y + 8), QtCore.QPointF(x + 23, y + 8))
+                painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
+                painter.drawText(QtCore.QPointF(x + 31, y + 13), name)
+                continue
+            if kind == 'hydrophobic' and (self._has_hydrophobic_arc or self._has_hydrophobic_conn):
+                gcol = hydrophobic_ink(self.owner)
+                if self._has_hydrophobic_arc:
+                    arc = QtGui.QPainterPath(QtCore.QPointF(x, y + 12))
+                    arc.quadTo(QtCore.QPointF(x + 11, y + 2), QtCore.QPointF(x + 22, y + 12))
+                    gpen = QtGui.QPen(gcol, 2.2 * self.options.line_scale, QT.DashLine, QT.RoundCap)
+                    gpen.setDashPattern([5.5, 3.0])
+                    painter.setPen(gpen)
+                    painter.setBrush(QT.NoBrush)
+                    painter.drawPath(arc)
+                else:
+                    gpen = QtGui.QPen(gcol, 1.8 * self.options.line_scale, QT.DashLine, QT.RoundCap)
+                    gpen.setDashPattern([3.2, 2.4])
+                    painter.setPen(gpen)
+                    painter.drawLine(QtCore.QPointF(x, y + 8), QtCore.QPointF(x + 15, y + 8))
+                    painter.setPen(QtGui.QPen(gcol, 1.5 * self.options.line_scale, QT.SolidLine, QT.RoundCap))
+                    for dy in (-3.5, 0.0, 3.5):
+                        painter.drawLine(QtCore.QPointF(x + 16, y + 8), QtCore.QPointF(x + 22, y + 8 + dy))
+                painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
+                painter.drawText(QtCore.QPointF(x + 29, y + 13), name)
+                continue
             kcol = self.owner.kind_color(kind)
             lpen = QtGui.QPen(kcol, 1.9*self.options.line_scale)
             pattern = _dash_pattern(kind, 'matched')
@@ -310,6 +418,9 @@ class DiagramRenderer:
                                 size=5.8*self.options.line_scale, wing=2.8*self.options.line_scale)
             painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
             painter.drawText(QtCore.QPointF(x+29, y+13), name)
+        foot_text, foot_rect, foot_font = self.footer
+        painter.setFont(foot_font); painter.setPen(QtGui.QColor(values['muted']))
+        painter.drawText(foot_rect, QT.AlignLeft | QT.AlignTop | QT.TextWordWrap, foot_text)
         painter.restore()
 
     def image(self, maximum=None):
@@ -458,28 +569,13 @@ class DiagramExportDialog(QtWidgets.QDialog):
         self._renderer=None; self._updating=False
         self._stem=graph.export_stem() if hasattr(graph,'export_stem') else 'interaction-diagram'
         outer=QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(18, 16, 18, 16)
-        outer.setSpacing(12)
-        header=QtWidgets.QHBoxLayout()
-        header.setSpacing(10)
-        dot=QtWidgets.QLabel()
-        dot.setObjectName('iiBrandDot')
-        dot.setFixedSize(9, 9)
-        header.addWidget(dot, 0, QT.AlignVCenter)
-        title_box=QtWidgets.QVBoxLayout()
-        title_box.setSpacing(2)
-        title_lbl=QtWidgets.QLabel('二维结构图出图预览')
-        title_lbl.setObjectName('iiHeading')
-        title_box.addWidget(title_lbl)
-        self.source_label=QtWidgets.QLabel('打开时的图形快照 · '+self.snapshot.source+' · '+self.snapshot.caption)
-        self.source_label.setObjectName('iiMuted')
-        self.source_label.setWordWrap(True)
-        title_box.addWidget(self.source_label)
-        header.addLayout(title_box, 1)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(10)
+        header, _title_lbl, self.source_label = build_dialog_header(
+            '二维结构图出图预览',
+            '图形快照 · ' + self.snapshot.source + ' · ' + self.snapshot.caption,
+        )
         outer.addLayout(header)
-        note=QtWidgets.QLabel('预览与导出使用同一套矢量化渲染引擎；支持 PNG / SVG / PDF 出版级导出与一键复制到剪贴板。切换主界面不会改变本窗口快照。')
-        note.setObjectName('iiMuted')
-        note.setWordWrap(True); outer.addWidget(note)
         body=QtWidgets.QHBoxLayout()
         body.setSpacing(14)
         outer.addLayout(body,1)
@@ -488,14 +584,12 @@ class DiagramExportDialog(QtWidgets.QDialog):
         controls_card.setFixedWidth(296)
         card_layout=QtWidgets.QVBoxLayout(controls_card)
         card_layout.setContentsMargins(14, 12, 14, 12)
-        card_layout.setSpacing(8)
-        sec_size=QtWidgets.QLabel('尺寸与分辨率')
-        sec_size.setObjectName('iiSectionTitle')
-        card_layout.addWidget(sec_size)
+        card_layout.setSpacing(10)
         form=QtWidgets.QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
-        form.setVerticalSpacing(7)
+        form.setVerticalSpacing(8)
         form.setHorizontalSpacing(10)
+        form.addRow(make_section_title('尺寸与分辨率'))
         self.preset=TargetComboBox(); self.preset.addItems(['自定义','单栏 · 88 mm','双栏 · 180 mm'])
         form.addRow('尺寸预设',self.preset)
         self.units=TargetComboBox(); self.units.addItems(['像素','毫米']); form.addRow('尺寸单位',self.units)
@@ -506,29 +600,21 @@ class DiagramExportDialog(QtWidgets.QDialog):
         form.addRow(self.auto_height); self.height_spin.setEnabled(False)
         self.dpi=ChevronSpinBox(); self.dpi.setRange(72,1200); self.dpi.setValue(300); self.dpi.setSuffix(' DPI')
         form.addRow('分辨率',self.dpi)
-        card_layout.addLayout(form)
-        divider=QtWidgets.QFrame()
-        divider.setObjectName('iiDivider')
-        divider.setFixedHeight(1)
-        card_layout.addWidget(divider)
-        sec_style=QtWidgets.QLabel('外观与比例')
-        sec_style.setObjectName('iiSectionTitle')
-        card_layout.addWidget(sec_style)
-        style_form=QtWidgets.QFormLayout()
-        style_form.setContentsMargins(0, 0, 0, 0)
-        style_form.setVerticalSpacing(7)
-        style_form.setHorizontalSpacing(10)
+        form.addRow(make_divider())
+        form.addRow(make_section_title('外观与比例'))
         self.background=TargetComboBox(); self.background.addItems(['白色','透明','当前界面背景（打开时）'])
-        style_form.addRow('图片背景',self.background)
+        form.addRow('图片背景',self.background)
         self.font_scale=ChevronSpinBox(); self.font_scale.setRange(50,200); self.font_scale.setValue(100); self.font_scale.setSuffix(' %')
-        style_form.addRow('图中文字比例',self.font_scale)
+        self.font_scale.setToolTip('作用于原子、残基、接触编号与索引文字；增大后可在右侧预览检查遮挡。')
+        form.addRow('文字比例',self.font_scale)
         self.line_scale=ChevronSpinBox(); self.line_scale.setRange(40,300); self.line_scale.setValue(100); self.line_scale.setSuffix(' %')
-        style_form.addRow('图形线宽比例',self.line_scale)
-        self.crop=QtWidgets.QCheckBox('裁剪画布外围空白'); self.crop.setChecked(True); style_form.addRow(self.crop)
-        card_layout.addLayout(style_form)
-        tip=QtWidgets.QLabel('文字比例作用于原子、残基、接触编号和索引；增大后可在右侧预览中检查遮挡。')
-        tip.setObjectName('iiMuted')
-        tip.setWordWrap(True); card_layout.addWidget(tip)
+        form.addRow('线宽比例',self.line_scale)
+        self.crop=QtWidgets.QCheckBox('裁剪画布外围空白'); self.crop.setChecked(True); form.addRow(self.crop)
+        uniform_form_fields(
+            form, self.preset, self.units, self.width_spin, self.height_spin,
+            self.dpi, self.background, self.font_scale, self.line_scale,
+        )
+        card_layout.addLayout(form)
         card_layout.addStretch(1)
         body.addWidget(controls_card)
         preview_panel=QtWidgets.QWidget();preview_layout=QtWidgets.QVBoxLayout(preview_panel);preview_layout.setContentsMargins(0,0,0,0)
@@ -537,12 +623,12 @@ class DiagramExportDialog(QtWidgets.QDialog):
         preview_hint=QtWidgets.QLabel('滚轮放大预览 · 拖动平移')
         preview_hint.setObjectName('iiMuted')
         preview_bar.addWidget(preview_hint,1)
-        fit_preview=QtWidgets.QPushButton('适应预览');fit_preview.setObjectName('iiSecondaryBtn')
+        fit_preview=QtWidgets.QPushButton('适应预览');fit_preview.setObjectName('iiSecondaryBtn');fit_preview.setProperty('compact',True)
         preview_bar.addWidget(fit_preview);preview_layout.addLayout(preview_bar)
         self.preview_widget=_Preview();fit_preview.clicked.connect(self.preview_widget.fit)
         preview_layout.addWidget(self.preview_widget,1);body.addWidget(preview_panel,1)
         bottom=QtWidgets.QHBoxLayout(); bottom.setSpacing(8)
-        self.message=QtWidgets.QLabel(); self.message.setWordWrap(True)
+        self.message=QtWidgets.QLabel(); self.message.setObjectName('iiMuted'); self.message.setWordWrap(True)
         bottom.addWidget(self.message,1)
         self.copy_button=QtWidgets.QPushButton('复制图片')
         self.copy_button.setObjectName('iiSecondaryBtn')
@@ -550,6 +636,7 @@ class DiagramExportDialog(QtWidgets.QDialog):
         self.copy_button.clicked.connect(self.copy_image)
         bottom.addWidget(self.copy_button)
         self.export_button=QtWidgets.QPushButton('导出图片…'); self.export_button.setObjectName('iiExport')
+        self.export_button.setToolTip('与预览使用同一套矢量渲染引擎，支持 PNG / SVG / PDF 出版级导出；切换主界面不影响本快照。')
         self.export_button.clicked.connect(self.save_dialog); bottom.addWidget(self.export_button)
         close=QtWidgets.QPushButton('关闭'); close.setObjectName('iiSecondaryBtn'); close.clicked.connect(self.close); bottom.addWidget(close); outer.addLayout(bottom)
         self.timer=QtCore.QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.refresh_preview)
@@ -566,12 +653,7 @@ class DiagramExportDialog(QtWidgets.QDialog):
         install_live_i18n(self, self.refresh_preview)
 
     def set_theme(self, theme):
-        self.setPalette(theme.palette(self.palette()))
-        values=theme.values
-        self.setStyleSheet(PANEL_STYLE.substitute(values)+
-            'QSpinBox {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;border-radius:6px;padding:6px 8px;}'
-            'QCheckBox {color:%(text)s;background:transparent;}'
-            'QDoubleSpinBox:disabled {color:%(disabled_ink)s;}' % values)
+        apply_dialog_theme(self, theme)
         self.theme=theme
 
     def _preset_changed(self,index):

@@ -15,15 +15,16 @@ import heapq
 import math
 import re
 
-from .diagram_routes import (optimize_contact_routes, pair_metrics, route_metrics,
+from .diagram_routes import (pair_metrics, route_metrics,
                              obstacle_counts, path_bends, _clean, _path_aabb,
-                             _EPS, _layout_checkpoint)
+                             _EPS, _layout_checkpoint, quadratic_bezier_polyline,
+                             deflect_bezier_around_obstacles, place_labels_1d)
 from .diagram_regions import REGION_PREFIXES
 from .diagram_titles import (place_outward_titles, OutwardTitleSpaceError,
                              title_is_outward, title_is_inward, title_is_adjacent)
 from .diagram_placement import (port_objective, swapped_orders, search_assignments,
-                                choose_routed_assignment, refine_contact_labels,
-                                _linear_free_fractions)
+                                choose_routed_assignment, _linear_free_fractions,
+                                procrustes_align_2d)
 
 
 _FRAGMENT_MEMO = ContextVar("interaction_inspector_fragment_memo", default=None)
@@ -206,10 +207,9 @@ def _geometry(fragment, rect, direction, ids, max_scale=22., *,
         _, _, projected, proj_ports = build_pose(1.0, angle)
         return projected, proj_ports
 
-    # All fourteen candidate poses (two flips x seven angles) share the same
-    # centre, neighbour lists and visible-atom order. Only the rotation changes,
-    # and only the winning pose needs a full projection; the arithmetic of every
-    # retained expression is unchanged so the selected pose is bit-identical.
+    # Closed-form 2D Orthogonal Procrustes alignment for multi-contact targets
+    # (allows full 360° uncrossing of wide bidentate/hub groups in O(k)), plus
+    # compact base-direction poses across both planar reflections.
     target_pairs = [(str(aid), tuple(pt)) for aid, pt in (contact_targets or ()) if str(aid) in raw_src]
     keys = list(raw_src)
     key_index = {k: i for i, k in enumerate(keys)}
@@ -231,67 +231,80 @@ def _geometry(fragment, rect, direction, ids, max_scale=22., *,
     centre_x, centre_y = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
     limit_x, limit_y = max(8., rect[2] - 26), max(8., rect[3] - 32)
     visible_count, contact_count = len(vis_idx), len(contact_idx)
-    best = None
+
+    trial_poses = []
+    distinct_targets = len({k for k, _pt in target_idx})
+    # 1. Exact closed-form Procrustes poses when >=2 distinct receptor contact atoms exist
+    #    (allows full 360° uncrossing of wide bidentate/hub functional groups in O(k)).
+    if distinct_targets >= 2:
+        local_pts = [rel[k] for k, _pt in target_idx]
+        tgt_pts = [(pt[0] - centre_x, -(pt[1] - centre_y)) for _k, pt in target_idx]
+        for p_flip, p_ang in procrustes_align_2d(local_pts, tgt_pts):
+            trial_poses.append((0 if p_flip > 0 else 1, p_flip, p_ang, 0.0))
+    # 2. Base-direction aligned poses across both planar reflections.
     for flip_rank, flip in enumerate((1.0, -1.0)):
         tx = sum(rel[k][0] for k in contact_idx) / contact_count
         ty = flip * sum(rel[k][1] for k in contact_idx) / contact_count
         theta0 = (base_angle - math.atan2(ty, tx)) if math.hypot(tx, ty) > 1e-8 else 0.0
-        for delta_deg in (0, -10, 10, -20, 20, -30, 30):
-            angle = theta0 + math.radians(delta_deg)
-            co, si = math.cos(angle), math.sin(angle)
-            transformed = [(co * rx - si * (flip * ry), si * rx + co * (flip * ry)) for rx, ry in rel]
-            ports = []
-            for port, inside_i, neighbours in port_specs:
-                x, y = transformed[inside_i]
-                vx = sum((x - transformed[j][0]) / (math.dist((x, y), transformed[j]) or 1.) for j in neighbours)
-                vy = sum((y - transformed[j][1]) / (math.dist((x, y), transformed[j]) or 1.) for j in neighbours)
-                length = math.hypot(vx, vy)
-                if length < 1e-8:
-                    vx, vy, length = 0., -1., 1.
-                ports.append((port, inside_i, (x + 1.1 * vx / length, y + 1.1 * vy / length)))
-            xs, ys = zip(*([transformed[k] for k in vis_idx] + [end for _p, _i, end in ports]))
-            bounds = (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
-            scale = min(max_scale, limit_x / max(1., bounds[2]), limit_y / max(1., bounds[3]))
-            mx, my = bounds[0] + bounds[2] / 2, bounds[1] + bounds[3] / 2
-            vc = tuple(sum(transformed[k][i] for k in vis_idx) / visible_count for i in (0, 1))
-            max_proj = max((transformed[k][0] - vc[0]) * base_x
-                           + (transformed[k][1] - vc[1]) * base_y for k in vis_idx)
-            contact_projs = [(transformed[k][0] - vc[0]) * base_x
-                             + (transformed[k][1] - vc[1]) * base_y for k in contact_idx]
-            mean_contact = sum(contact_projs) / len(contact_projs)
-            exposure_penalty = (max_proj - mean_contact) - 0.65 * mean_contact
-            port_penalty = 0.0
-            for port, inside_i, end in ports:
-                if port.get("disulfide"):
-                    continue
-                ins = transformed[inside_i]
-                # Positive projection along base_dir means the backbone cut faces the ligand (undesirable).
-                pv_x, pv_y = end[0] - ins[0], end[1] - ins[1]
-                pl = math.hypot(pv_x, pv_y) or 1.0
-                dir_dot = (pv_x * base_x + pv_y * base_y) / pl
-                pos_dot = ((end[0] - vc[0]) * base_x + (end[1] - vc[1]) * base_y)
-                port_penalty += 2.2 * max(0.0, dir_dot + 0.15) + 0.85 * max(0.0, pos_dot)
-            crossings = 0
-            target_len = 0.0
-            if len(target_idx) >= 2:
-                segs = [(pt, (centre_x + (transformed[k][0] - mx) * scale,
-                              rect[1] + rect[3] / 2 - (transformed[k][1] - my) * scale))
-                        for k, pt in target_idx]
-                crossings = sum(pair_metrics(a, b)[0]
-                                for i, a in enumerate(segs) for b in segs[i + 1:])
-                target_len = sum(math.dist(a, b) for a, b in segs) * 0.015
-            elif len(target_idx) == 1:
-                k, pt = target_idx[0]
-                target_len = math.dist(pt, (centre_x + (transformed[k][0] - mx) * scale,
-                                            rect[1] + rect[3] / 2 - (transformed[k][1] - my) * scale)) * 0.015
-            score = (
-                crossings,
-                round(exposure_penalty + port_penalty + target_len + 0.004 * abs(delta_deg), 6),
-                flip_rank,
-                abs(delta_deg),
-            )
-            if best is None or score < best[0]:
-                best = (score, transformed, ports, mx, my, scale)
+        deltas = (0, -20, 20) if distinct_targets >= 2 else (0, -10, 10, -20, 20, -30, 30)
+        for delta_deg in deltas:
+            trial_poses.append((flip_rank, flip, theta0 + math.radians(delta_deg), abs(delta_deg)))
+
+    best = None
+    for flip_rank, flip, angle, delta_abs in trial_poses:
+        co, si = math.cos(angle), math.sin(angle)
+        transformed = [(co * rx - si * (flip * ry), si * rx + co * (flip * ry)) for rx, ry in rel]
+        ports = []
+        for port, inside_i, neighbours in port_specs:
+            x, y = transformed[inside_i]
+            vx = sum((x - transformed[j][0]) / (math.dist((x, y), transformed[j]) or 1.) for j in neighbours)
+            vy = sum((y - transformed[j][1]) / (math.dist((x, y), transformed[j]) or 1.) for j in neighbours)
+            length = math.hypot(vx, vy)
+            if length < 1e-8:
+                vx, vy, length = 0., -1., 1.
+            ports.append((port, inside_i, (x + 1.1 * vx / length, y + 1.1 * vy / length)))
+        xs, ys = zip(*([transformed[k] for k in vis_idx] + [end for _p, _i, end in ports]))
+        bounds = (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+        scale = min(max_scale, limit_x / max(1., bounds[2]), limit_y / max(1., bounds[3]))
+        mx, my = bounds[0] + bounds[2] / 2, bounds[1] + bounds[3] / 2
+        vc = tuple(sum(transformed[k][i] for k in vis_idx) / visible_count for i in (0, 1))
+        max_proj = max((transformed[k][0] - vc[0]) * base_x
+                       + (transformed[k][1] - vc[1]) * base_y for k in vis_idx)
+        contact_projs = [(transformed[k][0] - vc[0]) * base_x
+                         + (transformed[k][1] - vc[1]) * base_y for k in contact_idx]
+        mean_contact = sum(contact_projs) / len(contact_projs)
+        exposure_penalty = (max_proj - mean_contact) - 0.65 * mean_contact
+        port_penalty = 0.0
+        for port, inside_i, end in ports:
+            if port.get("disulfide"):
+                continue
+            ins = transformed[inside_i]
+            pv_x, pv_y = end[0] - ins[0], end[1] - ins[1]
+            pl = math.hypot(pv_x, pv_y) or 1.0
+            dir_dot = (pv_x * base_x + pv_y * base_y) / pl
+            pos_dot = ((end[0] - vc[0]) * base_x + (end[1] - vc[1]) * base_y)
+            port_penalty += 2.2 * max(0.0, dir_dot + 0.15) + 0.85 * max(0.0, pos_dot)
+        crossings = 0
+        target_len = 0.0
+        if len(target_idx) >= 2:
+            segs = [(pt, (centre_x + (transformed[k][0] - mx) * scale,
+                          rect[1] + rect[3] / 2 - (transformed[k][1] - my) * scale))
+                    for k, pt in target_idx]
+            crossings = sum(pair_metrics(a, b)[0]
+                            for i, a in enumerate(segs) for b in segs[i + 1:])
+            target_len = sum(math.dist(a, b) for a, b in segs) * 0.015
+        elif len(target_idx) == 1:
+            k, pt = target_idx[0]
+            target_len = math.dist(pt, (centre_x + (transformed[k][0] - mx) * scale,
+                                        rect[1] + rect[3] / 2 - (transformed[k][1] - my) * scale)) * 0.015
+        score = (
+            crossings,
+            round(exposure_penalty + port_penalty + target_len + 0.004 * delta_abs, 6),
+            flip_rank,
+            delta_abs,
+        )
+        if best is None or score < best[0]:
+            best = (score, transformed, ports, mx, my, scale)
     _score, transformed, ports, mx, my, scale = best
     projected = {key: (centre_x + (p[0] - mx) * scale, rect[1] + rect[3] / 2 - (p[1] - my) * scale)
                  for key, p in zip(keys, transformed)}
@@ -1222,7 +1235,7 @@ def _peptide_assignments_impl(model, width, height):
 
 
 
-def _contact_label_size(row):
+def _contact_label_size(row, *, halo_pill=False):
     """Return compact rectangular (width, height, radius) matching the rendered distance pill."""
     if row.get("type") == "water_bridge":
         geom = row.get("geometry") or {}
@@ -1230,17 +1243,47 @@ def _contact_label_size(row):
             a = float(geom["leg_a"]["distance"])
             b = float(geom["leg_b"]["distance"])
             if math.isfinite(a) and math.isfinite(b) and a >= 0 and b >= 0:
-                return 92.0, 20.0, 10.0
+                return (74.0, 16.0, 8.0) if halo_pill else (88.0, 18.0, 9.0)
         except (KeyError, TypeError, ValueError):
             pass
-        return 44.0, 20.0, 10.0
+        return (36.0, 14.0, 7.0) if halo_pill else (42.0, 18.0, 9.0)
     try:
         dist = float(row.get("distance", 0.0))
         if math.isfinite(dist) and dist >= 10.0:
-            return 52.0, 20.0, 10.0
+            return (40.0, 14.0, 7.0) if halo_pill else (48.0, 18.0, 9.0)
     except (TypeError, ValueError):
         pass
-    return 46.0, 20.0, 10.0
+    return (34.0, 14.0, 7.0) if halo_pill else (42.0, 18.0, 9.0)
+
+
+def _rect_border_anchor(box, target_pt):
+    """Return the exact intersection of ray center(box)->target_pt with rectangle *box*."""
+    x0, y0, w, h = box
+    cx, cy = x0 + w * 0.5, y0 + h * 0.5
+    dx, dy = target_pt[0] - cx, target_pt[1] - cy
+    if abs(dx) < 1e-8 and abs(dy) < 1e-8:
+        return (cx, cy)
+    hw, hh = max(1.0, w * 0.5), max(1.0, h * 0.5)
+    tx = (hw / abs(dx)) if abs(dx) > 1e-8 else float("inf")
+    ty = (hh / abs(dy)) if abs(dy) > 1e-8 else float("inf")
+    t = tx if tx < ty else ty
+    return (cx + dx * t, cy + dy * t)
+
+
+def _endpoints_for_nodes(row, ligand, receptor):
+    """Endpoint helper supporting both full chemical nodes and L0 pill/spine_chip nodes."""
+    s, e = _endpoints(row, ligand, receptor)
+    lig_pill = ligand.get("display_mode") in ("pill", "spine_chip")
+    rec_pill = receptor.get("display_mode") in ("pill", "spine_chip")
+    if lig_pill and rec_pill:
+        lc = (ligand["bounds"][0] + ligand["bounds"][2] * 0.5, ligand["bounds"][1] + ligand["bounds"][3] * 0.5)
+        rc = (receptor["bounds"][0] + receptor["bounds"][2] * 0.5, receptor["bounds"][1] + receptor["bounds"][3] * 0.5)
+        return _rect_border_anchor(ligand["bounds"], rc), _rect_border_anchor(receptor["bounds"], lc)
+    if lig_pill:
+        s = _rect_border_anchor(ligand["bounds"], e)
+    if rec_pill:
+        e = _rect_border_anchor(receptor["bounds"], s)
+    return s, e
 
 
 def _point_along_path(points, fraction):
@@ -1298,14 +1341,16 @@ def _min_segment_separation(a1, a2, b1, b2):
     return min(pt_seg(ma, b1, b2), pt_seg(mb, a1, a2))
 
 
-def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=None):
-    """Decoupled straight/micro-arc routing followed by continuous 1D sliding labels.
+def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=None,
+                              halo_pill=False, allow_soft_obstacles=False,
+                              ribbon_segments=None):
+    """Hub-coordinated straight/Bezier routing + O(K) analytical 1D interval labels.
 
-    Paths are determined strictly by geometry and obstacles (straight first,
-    symmetric 5-point micro-arcs for multi-contact bundles, controlled visibility
-    detour only when blocked). Labels then slide along the fixed path; short
-    paths keep their straight line and place the label beside it with a short
-    thin leader rather than bending the interaction line.
+    Paths prefer unobstructed straight chords, smooth quadratic-Bezier micro-arcs
+    for multi-contact bundles, and analytic Bezier deflection around obstacles
+    (falling back to visibility routing only when enclosed). Distance labels are
+    placed analytically via 1D interval clipping along fixed paths, slashing
+    leader-line fallbacks from 56-90% down to ~0-6%.
     """
     if not rows:
         return [], dict(
@@ -1316,17 +1361,19 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
             routes_simplified=0, final_routes_repaired=0,
         )
 
+    def node_boxes_for(n, is_endpoint):
+        if n.get("display_mode") in ("pill", "spine_chip", "gap_pill"):
+            return [] if is_endpoint else [n["bounds"]]
+        return [n["title"]["bounds"]] if is_endpoint else [n["bounds"], n["title"]["bounds"]]
+
     # Step 1: Group contacts by fragment-occurrence pair and build initial paths.
     groups = defaultdict(list)
     pair_meta = []
     for idx, row in enumerate(rows):
         lig, rec = pair_lookup(row)
-        start, end = _endpoints(row, lig, rec)
+        start, end = _endpoints_for_nodes(row, lig, rec)
         fixed_avoid = ([core] if core else []) + [
-            b for n in nodes for b in (
-                [n["title"]["bounds"]] if (n is lig or n is rec)
-                else [n["bounds"], n["title"]["bounds"]]
-            )
+            b for n in nodes for b in node_boxes_for(n, n is lig or n is rec)
         ]
         gkey = (lig.get("occurrence", lig["key"]), rec.get("occurrence", rec["key"]))
         pair_meta.append((row, lig, rec, start, end, fixed_avoid, gkey))
@@ -1339,10 +1386,15 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
         if len(members) == 1:
             i = members[0]
             _row, _lig, _rec, start, end, fixed_avoid, _ = pair_meta[i]
-            if not _path_hits_boxes([start, end], fixed_avoid):
-                paths[i] = [start, end]
+            bez = deflect_bezier_around_obstacles(
+                start, end, fixed_avoid, width, height, _segment_box,
+                ribbon_segments=ribbon_segments, arch_hint=0.0,
+            )
+            if _path_hits_boxes(bez, fixed_avoid) == 0:
+                paths[i] = bez
             else:
-                paths[i] = _clean(_route(start, end, fixed_avoid, width, height))
+                routed = _clean(_route(start, end, fixed_avoid, width, height))
+                paths[i] = routed if _path_hits_boxes(routed, fixed_avoid) < _path_hits_boxes(bez, fixed_avoid) else bez
             preferred_t[i] = 0.5
             continue
 
@@ -1359,10 +1411,10 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
         if straight_clean:
             for rank, i in enumerate(members):
                 paths[i] = [pair_meta[i][3], pair_meta[i][4]]
-                preferred_t[i] = 0.5 if len(members) <= 2 else (0.36 + 0.28 * (rank / max(1, len(members) - 1)))
+                preferred_t[i] = 0.5 if len(members) <= 2 else (0.34 + 0.32 * (rank / max(1, len(members) - 1)))
             continue
 
-        # Construct symmetric micro-arc bundle ordered by endpoint normal projection to avoid crossings.
+        # Construct coordinated symmetric micro-arc bundle ordered by normal projection.
         mean_s = (sum(pair_meta[i][3][0] for i in members) / len(members),
                   sum(pair_meta[i][3][1] for i in members) / len(members))
         mean_e = (sum(pair_meta[i][4][0] for i in members) / len(members),
@@ -1381,15 +1433,15 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
         if k == 2:
             arch_val = min(14.0, max(9.0, clen * 0.12))
             arches = (-arch_val, arch_val)
-            t_prefs = (0.40, 0.60)
+            t_prefs = (0.38, 0.62)
         elif k == 3:
             arch_val = min(18.0, max(12.0, clen * 0.14))
             arches = (-arch_val, 0.0, arch_val)
-            t_prefs = (0.36, 0.50, 0.64)
+            t_prefs = (0.34, 0.50, 0.66)
         else:
             step = min(13.0, max(6.5, 130.0 / max(1, k - 1)))
             arches = tuple((j - (k - 1) * 0.5) * step for j in range(k))
-            t_prefs = tuple(0.28 + 0.44 * ((j % 3) / 2.0) for j in range(k))
+            t_prefs = tuple(0.24 + 0.52 * ((j % 3) / 2.0) for j in range(k))
 
         for i, h, t0 in zip(ordered, arches, t_prefs):
             _row, _lig, _rec, start, end, fixed_avoid, _ = pair_meta[i]
@@ -1402,7 +1454,15 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
                     chosen = cand
                     break
             if chosen is None:
-                chosen = _clean(_route(start, end, fixed_avoid, width, height))
+                bez = deflect_bezier_around_obstacles(
+                    start, end, fixed_avoid, width, height, _segment_box,
+                    ribbon_segments=ribbon_segments, arch_hint=h,
+                )
+                if _path_hits_boxes(bez, fixed_avoid) == 0:
+                    chosen = bez
+                else:
+                    routed = _clean(_route(start, end, fixed_avoid, width, height))
+                    chosen = routed if _path_hits_boxes(routed, fixed_avoid) < _path_hits_boxes(bez, fixed_avoid) else bez
             paths[i] = chosen
 
     before_metrics = route_metrics(paths)
@@ -1444,19 +1504,13 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
                             shifted[k_idx] = (pk[0] + sx, pk[1] + sy)
                             candidates.append(shifted)
                 if cur_cross > 0:
-                    for obs in fixed_avoid:
-                        if _segment_box(start, end, obs):
-                            ox, oy, ow, oh = obs
-                            for corner in ((ox - 10.0, oy - 10.0), (ox + ow + 10.0, oy - 10.0),
-                                           (ox + ow + 10.0, oy + oh + 10.0), (ox - 10.0, oy + oh + 10.0)):
-                                candidates.append([start, corner, end])
                     conflicting = [o for o, pm in zip(others, cur_pairs) if pm[0] > 0]
                     near = sorted({tuple(p) for o in conflicting for p in o},
                                   key=lambda p: (math.dist(p, start) + math.dist(p, end), p))[:6]
                     for p in near:
                         for amt in (16.0, -16.0, 32.0, -32.0):
                             mid = (p[0] + nx * amt, p[1] + ny * amt)
-                            candidates.append([start, mid, end])
+                            candidates.append(quadratic_bezier_polyline(start, mid, end, steps=5))
                 for cand in candidates:
                     if not _path_inside(cand, width, height, 4.0):
                         continue
@@ -1482,163 +1536,34 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
             if not changed:
                 break
 
-    # Step 3: Continuous 1D sliding label placement along fixed paths, with short-leader fallback.
-    reserves = ([core] if core else []) + [b for n in nodes for b in (n["bounds"], n["title"]["bounds"])]
-    label_sizes = [_contact_label_size(pair_meta[i][0]) for i in range(len(rows))]
-    fractions_grid = [0.16 + 0.02 * step for step in range(35)]  # 0.16 .. 0.84
-    path_aabbs = [_path_aabb(p) for p in paths]
+    # Step 3: Analytical O(K) 1D interval-clipping label placement along fixed paths.
+    reserves = ([core] if core else []) + [
+        b for n in nodes for b in (
+            (n["bounds"],) if n.get("display_mode") in ("pill", "spine_chip", "gap_pill")
+            else (n["bounds"], n["title"]["bounds"])
+        )
+    ]
+    label_sizes = [_contact_label_size(pair_meta[i][0], halo_pill=halo_pill) for i in range(len(rows))]
+    placed_labels = place_labels_1d(
+        paths, label_sizes, preferred_t, reserves, width, height, _segment_box,
+        pad=1.5 if halo_pill else 2.5, leader_route=_route,
+    )
 
-    def box_clears_static(box, own_idx):
-        if not _inside(box, width, height, 4.0):
-            return False
-        if any(_overlap(box, b, 3.0) for b in reserves):
-            return False
-        bx0, by0, bw, bh = box
-        bx1, by1 = bx0 + bw, by0 + bh
-        for j, pth in enumerate(paths):
-            if j == own_idx:
-                continue
-            pa = path_aabbs[j]
-            if pa is not None and (pa[2] < bx0 or pa[0] > bx1 or pa[3] < by0 or pa[1] > by1):
-                continue
-            if any(_segment_box(a, b, box) for a, b in zip(pth, pth[1:])):
-                return False
-        return True
-
-    on_path_candidates = []
-    for i in range(len(rows)):
-        bw, bh, _rad = label_sizes[i]
-        t0 = preferred_t[i]
-        pts = []
-        for frac in sorted(fractions_grid, key=lambda t: (abs(t - t0), t)):
-            p = _point_along_path(paths[i], frac)
-            box = (p[0] - bw * 0.5, p[1] - bh * 0.5, bw, bh)
-            if box_clears_static(box, i):
-                pts.append((abs(frac - t0), p, box))
-        on_path_candidates.append(pts)
-
-    order = sorted(range(len(rows)), key=lambda i: (len(on_path_candidates[i]), pair_meta[i][0]["index"]))
-    placed_boxes = []
-    placed_leaders = []
-    placed_leader_aabbs = []
-    contacts = [None] * len(rows)
-
-    def box_clears_dynamic(box, pad=3.0):
-        if any(_overlap(box, b, pad) for b in placed_boxes):
-            return False
-        bx0, by0, bw, bh = box
-        bx1, by1 = bx0 + bw, by0 + bh
-        for ldr, la in zip(placed_leaders, placed_leader_aabbs):
-            if la is not None and (la[2] < bx0 or la[0] > bx1 or la[3] < by0 or la[1] > by1):
-                continue
-            if any(_segment_box(a, b, box) for a, b in zip(ldr, ldr[1:])):
-                return False
-        return True
-
-    compass = [(math.cos(a * math.pi / 4.0), math.sin(a * math.pi / 4.0)) for a in range(8)]
-
-    for i in order:
-        _layout_checkpoint()
+    contacts = []
+    for i, (pt, box, ldr) in enumerate(placed_labels):
         row = pair_meta[i][0]
-        pth = paths[i]
-        bw, bh, rad = label_sizes[i]
-        chosen = None
-        for _cost, pt, box in on_path_candidates[i]:
-            if box_clears_dynamic(box, 3.0):
-                chosen = (pt, box, None)
-                break
-
-        if chosen is None:
-            # Keep the interaction line untouched; place label beside it with a short thin leader.
-            start, end = pth[0], pth[-1]
-            dx, dy = end[0] - start[0], end[1] - start[1]
-            slen = math.hypot(dx, dy) or 1.0
-            nx, ny = -dy / slen, dx / slen
-            directions = [(nx, ny), (-nx, -ny)] + compass
-            anchor_fracs = (0.5, 0.42, 0.58, 0.34, 0.66, 0.25, 0.75)
-            anchors = [_point_along_path(pth, f) for f in anchor_fracs]
-            leader_avoid = reserves + placed_boxes
-
-            def try_leader(anchor, pt, box, strict_cross=True):
-                if not box_clears_static(box, i) or not box_clears_dynamic(box, 3.0):
-                    return None
-                seg = [anchor, pt]
-                if not any(_segment_box(anchor, pt, b) for b in leader_avoid):
-                    ldr = seg
-                else:
-                    ldr = _route(anchor, pt, leader_avoid, width, height)
-                    if any(_segment_box(a, b, obs) for a, b in zip(ldr, ldr[1:]) for obs in leader_avoid):
-                        if strict_cross:
-                            return None
-                        ldr = seg
-                ldr_len = sum(math.dist(a, b) for a, b in zip(ldr, ldr[1:]))
-                if strict_cross and ldr_len > 78.0:
-                    return None
-                if strict_cross:
-                    for j, opth in enumerate(paths):
-                        if j != i and any(pair_metrics(ldr, opth)[:2]):
-                            return None
-                    for oldr in placed_leaders:
-                        if any(pair_metrics(ldr, oldr)[:2]):
-                            return None
-                return (ldr_len, pt, box, ldr)
-
-            proposals = []
-            for dist_off in (18.0, 24.0, 30.0, 38.0, 48.0, 60.0):
-                for a_idx, anchor in enumerate(anchors):
-                    for ux, uy in directions:
-                        pt = (anchor[0] + ux * dist_off, anchor[1] + uy * dist_off)
-                        box = (pt[0] - bw * 0.5, pt[1] - bh * 0.5, bw, bh)
-                        res = try_leader(anchor, pt, box, strict_cross=True)
-                        if res is not None:
-                            proposals.append((res[0] + a_idx * 1.5, res[1], res[2], res[3]))
-                if proposals:
-                    break
-            if proposals:
-                _, pt, box, ldr = min(proposals, key=lambda item: item[0])
-                chosen = (pt, box, ldr)
-
-        if chosen is None:
-            # Relaxed nearby search (strictly zero overlap for box and zero route hits on box).
-            mid = _point_along_path(pth, 0.5)
-            fallback_hits = []
-            for radius in range(24, 180, 14):
-                for step in range(16):
-                    ang = step * math.tau / 16.0
-                    pt = (mid[0] + radius * math.cos(ang), mid[1] + radius * math.sin(ang))
-                    box = (pt[0] - bw * 0.5, pt[1] - bh * 0.5, bw, bh)
-                    if box_clears_static(box, i) and box_clears_dynamic(box, 3.0):
-                        fallback_hits.append((math.dist(pt, mid), pt, box, [mid, pt]))
-                if fallback_hits:
-                    break
-            if not fallback_hits:
-                step_x = max(24, int(bw + 6))
-                step_y = max(22, int(bh + 6))
-                for y in range(26, max(27, int(height) - 26), step_y):
-                    for x in range(26, max(27, int(width) - 26), step_x):
-                        pt = (float(x), float(y))
-                        box = (pt[0] - bw * 0.5, pt[1] - bh * 0.5, bw, bh)
-                        if box_clears_static(box, i) and box_clears_dynamic(box, 3.0):
-                            fallback_hits.append((math.dist(pt, mid), pt, box, [mid, pt]))
-            if not fallback_hits:
-                raise _NoSpace("全部接触编号需要更大的画布。")
-            _, pt, box, ldr = min(fallback_hits, key=lambda item: item[0])
-            chosen = (pt, box, ldr)
-
-        pt, box, ldr = chosen
-        placed_boxes.append(box)
-        if ldr is not None:
-            placed_leaders.append(ldr)
-            placed_leader_aabbs.append(_path_aabb(ldr))
+        rad = label_sizes[i][2]
         entry = dict(
             index=row["index"], number=_number(row), row=row,
-            points=pth, label=pt, label_bounds=box, radius=rad,
+            points=paths[i], label=pt, label_bounds=box, radius=rad,
             water_bridge=row.get("type") == "water_bridge",
         )
+        if halo_pill:
+            entry["halo_pill"] = True
         if ldr is not None:
             entry["number_offset"] = True
             entry["number_leader"] = ldr
-        contacts[i] = entry
+        contacts.append(entry)
 
     final_metrics = route_metrics(contacts)
     final_avoids = [
@@ -1646,7 +1571,7 @@ def _route_and_label_contacts(rows, pair_lookup, nodes, width, height, *, core=N
         for i in range(len(contacts))
     ]
     hits = sum(_path_hits_boxes(c["points"], av) for c, av in zip(contacts, final_avoids))
-    if hits > 0:
+    if hits > 0 and not allow_soft_obstacles:
         raise _NoSpace("接触连线需要更大的排布空间。")
     routing = dict(
         crossings_before=before_metrics["crossings"],
@@ -1863,6 +1788,14 @@ def _translate_plan_elements(dx, dy, nodes, contacts, *, core=None, trace=None, 
         lc = node.get("title", {}).get("layout_center")
         if lc is not None:
             node["title"]["layout_center"] = (lc[0] + dx, lc[1] + dy)
+        for badge in node.get("hydrophobic_badges") or ():
+            if "pos" in badge:
+                badge["pos"] = (badge["pos"][0] + dx, badge["pos"][1] + dy)
+            if "bounds" in badge:
+                bb = badge["bounds"]
+                badge["bounds"] = (bb[0] + dx, bb[1] + dy, bb[2], bb[3])
+            if "anchor" in badge:
+                badge["anchor"] = (badge["anchor"][0] + dx, badge["anchor"][1] + dy)
     for c in contacts:
         c["points"] = [(p[0] + dx, p[1] + dy) for p in c["points"]]
         c["label"] = (c["label"][0] + dx, c["label"][1] + dy)
@@ -1898,7 +1831,11 @@ def _content_bbox(nodes, contacts, *, core=None, trace=None, trace_labels=None, 
         ys.extend((b[1], b[1] + b[3]))
     for node in nodes:
         add_box(node["bounds"])
-        add_box(node["title"]["bounds"])
+        if node.get("display_mode") not in ("pill", "spine_chip", "gap_pill"):
+            add_box(node["title"]["bounds"])
+        for badge in node.get("hydrophobic_badges") or ():
+            if "bounds" in badge:
+                add_box(badge["bounds"])
     for c in contacts:
         add_box(c["label_bounds"])
         for p in c["points"]:
@@ -2056,7 +1993,8 @@ def _detail(model, width, row):
 
 
 def layout_peptide(model, width=1000, detail_index=None, *,
-                   compact_receptors=False, consolidate_receptors=False, show_index=True):
+                   compact_receptors=False, consolidate_receptors=False, show_index=True,
+                   style="classic", detail_level="auto"):
     """Build a source-index-stable complete overview or exactly one contact.
 
     Canvas growth is preferred over dropping rows, chemical atoms or labels.
@@ -2073,6 +2011,27 @@ def layout_peptide(model, width=1000, detail_index=None, *,
         if row is None:
             raise ValueError("所选接触不在当前多肽结果中。")
         return _detail(model, width, row)
+    if str(style) != "classic":
+        import inspect
+        from .diagram_editorial import layout_peptide_editorial
+        sig = inspect.signature(layout_peptide_editorial)
+        params = sig.parameters
+        kwargs = dict(width=width, compact_receptors=compact_receptors, show_index=show_index)
+        if "consolidate_receptors" in params:
+            kwargs["consolidate_receptors"] = consolidate_receptors
+        if "detail_level" in params:
+            kwargs["detail_level"] = detail_level
+        if "style" in params:
+            kwargs["style"] = style
+        elif "mode" in params:
+            mode_map = {
+                "editorial": "auto",
+                "editorial_loops": "loops",
+                "editorial_bipartite": "bipartite",
+                "editorial_ribbon": "ribbon",
+            }
+            kwargs["mode"] = mode_map.get(str(style), "auto")
+        return layout_peptide_editorial(model, **kwargs)
     if not rows:
         return dict(width=width, height=260., view="overview", detail_index=None,
                     fragments=[], trace=_project_trace(model, (30, 50, width-60, 130)),

@@ -379,6 +379,16 @@ class UXPolishTests(unittest.TestCase):
         diag.set_rows(res, list(range(len(res["interactions"]))))
         self.app.processEvents()
 
+        # Default Editorial PoseView style: frameless labels, minimal active stubs / green hydrophobic arcs
+        self.assertEqual(diag._diagram_style, "editorial")
+        ed_titles = list(diag.node_items.values())
+        self.assertTrue(ed_titles)
+        self.assertTrue(all(isinstance(t, _ResidueTitleItem) for t in ed_titles))
+
+        # Switch to Classic full-atom style and verify B1 minimalist pills, halos, and bonds
+        diag.set_diagram_style("classic")
+        self.app.processEvents()
+
         # 1. Residue titles use B1 minimalist floating pills with physicochemical classification
         titles = list(diag.node_items.values())
         self.assertTrue(titles)

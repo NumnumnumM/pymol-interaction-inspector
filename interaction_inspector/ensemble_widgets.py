@@ -391,7 +391,7 @@ class DistanceEvolutionPanel(QtWidgets.QFrame):
         fg, bg, border = self._theme.category_tint(kind_color(kind, self._theme.dark))
         self.type_pill.setStyleSheet(
             'QLabel#iiDistTypePill {{color:{}; background:{}; border:1px solid {}; '
-            'border-radius:4px; padding:1px 6px; font-size:10.5px; font-weight:600;}}'.format(fg, bg, border)
+            'border-radius:4px; padding:1px 6px; font-size:11px; font-weight:600;}}'.format(fg, bg, border)
         )
 
     def set_contact(self, row, states=(), settings=None):

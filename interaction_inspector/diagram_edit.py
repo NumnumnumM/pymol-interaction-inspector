@@ -339,10 +339,41 @@ def _envelope(shapes):
     return (x,y,max(b[0]+b[2] for b in boxes)-x,max(b[1]+b[3] for b in boxes)-y)
 
 
+def _shift_badge(badge, dx, dy):
+    """Hydrophobic badges are owned by one fragment and always travel with it."""
+    if badge.get('pos') is not None:
+        badge['pos'] = (badge['pos'][0] + dx, badge['pos'][1] + dy)
+    if badge.get('anchor') is not None:
+        badge['anchor'] = (badge['anchor'][0] + dx, badge['anchor'][1] + dy)
+    if badge.get('bounds') is not None:
+        b = badge['bounds']
+        badge['bounds'] = (b[0] + dx, b[1] + dy, b[2], b[3])
+
+
 def _node_ink(node):
+    """Fragment ink plus any docked hydrophobic badges (they travel with the fragment)."""
+    shapes = _node_ink_body(node)
+    for badge in node.get('hydrophobic_badges') or ():
+        if badge.get('bounds'):
+            shapes.append(('rect', tuple(badge['bounds']), 'titles'))
+    return shapes
+
+
+def _node_ink_body(node):
     """Small circles/capsules and the actual reserved title, not a body box."""
+    if node.get('display_mode') in ('pill', 'spine_chip', 'gap_pill'):
+        # L0 pills/chips: one stadium filling pill_rect (or bounds); label lives inside it.
+        rect = node.get('pill_rect') or node['bounds']
+        return [('rect', tuple(rect), 'structures')]
     atoms={str(a['id']):a for a in node['fragment'].get('atoms',())}
     hidden={str(i) for i in node.get('hidden_atom_ids',())}
+    if node.get('poseview_mode') == 'hydrophobic_arc' and node.get('arc_points'):
+        pts = node['arc_points']
+        shapes = [('line', (*a, *b, 3.0), 'structures') for a, b in zip(pts, pts[1:])]
+        title = node.get('title') or {}
+        if title.get('bounds'):
+            shapes.append(('rect', tuple(title['bounds']), 'titles'))
+        return shapes
     positions={str(k):p for k,p in node['positions'].items() if str(k) not in hidden}
     if not positions:
         positions={str(k):p for k,p in node['positions'].items()}
@@ -355,10 +386,12 @@ def _node_ink(node):
             try:wide=float(order) in (1.5,2.,3.,4.)
             except (TypeError,ValueError):wide=False
             shapes.append(('line',(*positions[a],*positions[b],4. if wide else 1.8),'structures'))
+    ca_label_id = str(node['ribbon_ca_atom_id']) if node.get('ribbon_ca_atom_id') is not None else None
+    label_radius = 9.5 if node.get('poseview_mode') else 8.
     for aid,p in positions.items():
         atom=atoms.get(aid,{})
         if str(atom.get('elem','')).upper() in ('H','D','T'):continue
-        radius=8. if atom.get('elem','').upper()!='C' or not degree[aid] or atom.get('formal_charge') else 2.5
+        radius=label_radius if atom.get('elem','').upper()!='C' or not degree[aid] or atom.get('formal_charge') or aid==ca_label_id else 2.5
         shapes.append(('circle',(*p,radius),'structures'))
     for port in node.get('ports',()):
         p=positions.get(str(port.get('inside')))
@@ -486,7 +519,7 @@ def _deform(contact,left_delta,right_delta,width,height):
     # project replay therefore use the same absolute deformation, and moving
     # back can reveal bends/labels that temporarily reached the canvas edge.
     origin=contact.get('_edit_origin') or {key:deepcopy(contact[key]) for key in
-            ('points','label','label_bounds','number_leader','number_offset') if key in contact}
+            ('points','label','label_bounds','number_leader','number_offset','hydrophobic_arc') if key in contact}
     previous=contact.get('_edit_delta',((0.,0.),(0.,0.)))
     left_delta=tuple(a+b for a,b in zip(previous[0],left_delta))
     right_delta=tuple(a+b for a,b in zip(previous[1],right_delta))
@@ -504,12 +537,19 @@ def _deform(contact,left_delta,right_delta,width,height):
     label=(label[0]+x-box[0],label[1]+y-box[1])
     result=dict(contact,points=points,label=label,label_bounds=(x,y,*old[2:]),_edit_progress=progress,
                 _edit_origin=origin,_edit_delta=(left_delta,right_delta))
+    if origin.get('hydrophobic_arc'):
+        adx = right_delta[0] if any(right_delta) else left_delta[0]
+        ady = right_delta[1] if any(right_delta) else left_delta[1]
+        result['hydrophobic_arc'] = [clip((p[0] + adx, p[1] + ady)) for p in origin['hydrophobic_arc']]
+        arc_mid = result['hydrophobic_arc'][len(result['hydrophobic_arc']) // 2]
+        result['label'] = arc_mid
+        result['label_bounds'] = (arc_mid[0] - old[2] * 0.5, arc_mid[1] - old[3] * 0.5, old[2], old[3])
     result.pop('number_leader',None);result.pop('number_offset',None)
     if origin.get('number_leader'):
         leader=[clip(shifted(p,t)) for p,t in zip(origin['number_leader'],progress['leader'])]
         leader[-1]=label
         result.update(number_offset=True,number_leader=leader)
-    else:
+    elif not origin.get('hydrophobic_arc'):
         distance,projection=_nearest_path(label,points)
         if distance>1.:
             result.update(number_offset=True,number_leader=[projection,label])
@@ -538,6 +578,16 @@ def apply_positions(base, offsets, straight=()):
         actual[occurrence(node)]=delta
         if any(delta):
             _move(node,*delta)
+            if node.get('pill_rect'):
+                pr=node['pill_rect']
+                node['pill_rect']=(pr[0]+delta[0],pr[1]+delta[1],pr[2],pr[3])
+            for badge in node.get('hydrophobic_badges') or ():
+                _shift_badge(badge,*delta)
+            if node.get('arc_points'):
+                node['arc_points'] = [(p[0]+delta[0], p[1]+delta[1]) for p in node['arc_points']]
+            if node.get('ribbon_stem'):
+                sa, sb = node['ribbon_stem']
+                node['ribbon_stem'] = ((sa[0]+delta[0], sa[1]+delta[1]), (sb[0]+delta[0], sb[1]+delta[1]))
     if offsets:
         for i,contact in enumerate(plan.get('contacts',())):
             left,right=contact['ligand_occurrence'],contact['receptor_occurrence']
@@ -574,7 +624,7 @@ class FragmentDragPreview:
             raise ValueError('残基不属于当前结构图。')
         self.ink = _node_ink(node)
         body=[s for s in self.ink if s[2]!='titles']
-        self.bounds = (_envelope(body),tuple(node['title']['bounds']))
+        self.bounds = (_envelope(body),tuple((node.get('title') or {}).get('bounds') or node['bounds']))
         self.obstacles = []
         for other in nodes:
             if other is not node:

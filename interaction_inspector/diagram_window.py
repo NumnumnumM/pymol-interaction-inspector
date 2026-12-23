@@ -377,7 +377,7 @@ class DiagramWindow(QtWidgets.QDialog):
           QLabel {background:transparent; color:%(text)s;}
           QLabel#iiDiagramHint {color:%(muted)s; font-size:12px;}
           QPushButton {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;
-                       border-radius:6px;padding:5px 12px;min-height:22px;}
+                       border-radius:6px;padding:0 12px;min-height:28px;max-height:28px;font-size:13px;}
           QPushButton:hover {background:%(hover)s;border-color:%(accent)s;}
           QPushButton:disabled {color:%(disabled_ink)s;background:%(base)s;}
           QSlider::groove:horizontal {height:4px;background:%(border)s;border-radius:2px;}

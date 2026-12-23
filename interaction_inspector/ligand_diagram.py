@@ -6,6 +6,7 @@ perception run while painting, filtering, selecting, or exporting the diagram.
 
 from collections import defaultdict
 from copy import deepcopy
+import inspect
 import json
 from html import escape
 from importlib import import_module
@@ -21,7 +22,7 @@ from .ligand_layout import (layout_molecule, ligand_candidates, prepare_chemical
                             single_region_candidate)
 from .peptide_model import peptide_candidates, build_peptide_model
 from .peptide_layout import layout_peptide
-from .peptide_drawing import render_peptide_scene
+from .peptide_drawing import render_peptide_scene, apply_focus, layer_includes, ribbon_colors
 from .small_molecule import build_small_molecule_model, layout_small_molecule
 from .diagram_regions import annotate_region_model, annotate_region_plan
 from .theme import _legible
@@ -45,6 +46,23 @@ from .diagram_items import (
 
 
 _QT = QtCore.Qt
+_STRIP_DISCLAIMER = ("序列主脊为示意排布，真实折叠见图中 3D Cα 原始投影；化学图保留输入键级与电荷，"
+                    "省略氢及立体构型。水桥显示两段水距离。")
+
+
+def _call_layout(function, model, **kwargs):
+    """Call a layout engine with only the keyword arguments it declares.
+
+    Engines evolve independently (width/style/editorial/detail_level); the view
+    passes the full intent and each engine takes what it understands.
+    """
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return function(model, **kwargs)
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+        return function(model, **kwargs)
+    return function(model, **{k: v for k, v in kwargs.items() if k in parameters})
 _DISCLAIMER = "二维化学拓扑示意；省略氢及立体构型，化学键及键级来自源结构。"
 _PEPTIDE_DISCLAIMER = "轮廓为真实 Cα 二维投影；化学图保留输入键级与电荷，省略氢及立体构型。水桥显示两段水距离。"
 
@@ -86,6 +104,9 @@ class LigandDiagram(QtWidgets.QWidget):
         self._compact_receptors = True
         self._consolidate_receptors = True
         self._show_index = False
+        self._diagram_style = "editorial"
+        self._detail_level = "auto"
+        self._layer = "all"
         self._editing_enabled = False
         self._editors = {}
         self._saved_editor_states = {}
@@ -146,6 +167,32 @@ class LigandDiagram(QtWidgets.QWidget):
         self.layout_button.setAccessibleName("二维图编辑与布局选项")
         self.layout_menu = QtWidgets.QMenu(self.layout_button)
         self.layout_button.setMenu(self.layout_menu)
+        self.style_group = QtWidgets.QActionGroup(self.layout_menu)
+        self.style_group.setExclusive(True)
+        self.style_editorial_action = self.layout_menu.addAction("界面条带（自动）")
+        self.style_editorial_action.setCheckable(True)
+        self.style_editorial_action.setChecked(True)
+        self.style_editorial_action.setToolTip("自动选择最清晰的出版精简布局：序列主脊 + 类型化残基标签，疏水接触以停靠徽标呈现。")
+        self.style_editorial_action.triggered.connect(lambda _c=False: self.set_diagram_style("editorial"))
+        self.style_group.addAction(self.style_editorial_action)
+        self.style_classic_action = self.layout_menu.addAction("经典完整结构（双环 / 全原子）")
+        self.style_classic_action.setCheckable(True)
+        self.style_classic_action.setToolTip("保留传统全原子残基结构与多肽双环排布。")
+        self.style_classic_action.triggered.connect(lambda _c=False: self.set_diagram_style("classic"))
+        self.style_group.addAction(self.style_classic_action)
+        # Loops / bipartite are normally auto-selected; keep them reachable but out of the way.
+        self.advanced_menu = self.layout_menu.addMenu("高级布局引擎")
+        self.style_loops_action = self.advanced_menu.addAction("结合环分段丝带（长肽 / 抗体）")
+        self.style_loops_action.setCheckable(True)
+        self.style_loops_action.setToolTip("裁剪无接触骨架，仅按局部结合环段展示真实侧链与 PoseView 受体。")
+        self.style_loops_action.triggered.connect(lambda _c=False: self.set_diagram_style("editorial_loops"))
+        self.style_group.addAction(self.style_loops_action)
+        self.style_bipartite_action = self.advanced_menu.addAction("界面双列轨道（高密度抗体 / PPI）")
+        self.style_bipartite_action.setCheckable(True)
+        self.style_bipartite_action.setToolTip("左右双列分别展示表位侧链与零交叉排序受体端基，适合超高密度蛋白界面。")
+        self.style_bipartite_action.triggered.connect(lambda _c=False: self.set_diagram_style("editorial_bipartite"))
+        self.style_group.addAction(self.style_bipartite_action)
+        self.layout_menu.addSeparator()
         self.edit_action = self.layout_menu.addAction("编辑残基位置")
         self.edit_action.setCheckable(True)
         self.edit_action.toggled.connect(self.set_editing)
@@ -199,7 +246,52 @@ class LigandDiagram(QtWidgets.QWidget):
         toolbar.addWidget(self.expand_button)
         layout.addLayout(toolbar)
         layout.addWidget(self.edit_controls)
+        # Interaction-layer pills (render-only, never re-layout) + detail-level switch.
+        self.view_controls = QtWidgets.QWidget()
+        self.view_controls.setMinimumWidth(0)
+        self.view_controls.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        view_bar = QtWidgets.QHBoxLayout(self.view_controls)
+        view_bar.setContentsMargins(0, 0, 0, 0)
+        view_bar.setSpacing(3)
+        self._layer_group = QtWidgets.QButtonGroup(self)
+        self._layer_group.setExclusive(True)
+        self._layer_buttons = {}
+        for key, label, tip in (
+            ("all", "全部", "显示全部相互作用。"),
+            ("polar", "极性", "突出氢键、水桥、卤键与金属配位；其余接触淡化但保留。"),
+            ("hydrophobic", "疏水", "突出疏水接触；其余接触淡化但保留。"),
+            ("ionic_pi", "盐桥/π", "突出盐桥、π–π 堆积与阳离子–π；其余接触淡化但保留。"),
+        ):
+            pill = QtWidgets.QPushButton(label)
+            pill.setObjectName("iiLayerPill")
+            pill.setCheckable(True)
+            pill.setMinimumWidth(0)
+            pill.setCursor(_QT.PointingHandCursor)
+            pill.setToolTip(tip)
+            pill.clicked.connect(lambda _c=False, k=key: self.set_layer(k))
+            self._layer_group.addButton(pill)
+            self._layer_buttons[key] = pill
+            view_bar.addWidget(pill)
+        self._layer_buttons["all"].setChecked(True)
+        view_bar.addStretch(1)
+        self.detail_label = QtWidgets.QLabel("细节层级")
+        self.detail_label.setMinimumWidth(0)
+        view_bar.addWidget(self.detail_label)
+        self.detail_combo = TargetComboBox()
+        self.detail_combo.setMinimumWidth(0)
+        self.detail_combo.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.detail_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.detail_combo.setMinimumContentsLength(4)
+        for text, key in (("自动", "auto"), ("总览 (L0)", "overview"),
+                          ("官能团 (L1)", "functional"), ("全化学 (L2)", "chemical")):
+            self.detail_combo.addItem(text, key)
+        self.detail_combo.setToolTip("自动：按拥挤程度选择；总览：类型化残基标签；官能团：接触端官能团；全化学：完整侧链结构。")
+        self.detail_combo.currentIndexChanged.connect(lambda _i: self.set_detail_level(self.detail_combo.currentData()))
+        view_bar.addWidget(self.detail_combo, 1)
+        layout.addWidget(self.view_controls)
+        self.view_controls.hide()
         self.status_row = QtWidgets.QWidget()
+        self.status_row.setMinimumHeight(26)
         status_bar = QtWidgets.QHBoxLayout(self.status_row)
         status_bar.setContentsMargins(0, 0, 0, 0)
         status_bar.setSpacing(6)
@@ -327,29 +419,31 @@ class LigandDiagram(QtWidgets.QWidget):
         self.setPalette(theme.palette(self.palette()))
         self.setStyleSheet("""
           QWidget#iiLigandDiagram {background:%(base)s; color:%(text)s; font-family:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;}
-          QWidget#iiLigandDiagram QLabel {background:transparent; color:%(muted)s; font-size:11.5px;}
-          QWidget#iiLigandDiagram QLabel#iiDiagramViewLabel {color:%(text)s; font-size:12.5px; font-weight:600;}
+          QWidget#iiLigandDiagram QLabel {background:transparent; color:%(muted)s; font-size:12px;}
+          QWidget#iiLigandDiagram QLabel#iiDiagramViewLabel {color:%(text)s; font-size:12px; font-weight:600;}
           QWidget#iiLigandDiagram QLabel#iiDiagramDisclaimer {color:%(muted)s; font-size:11px;}
           QWidget#iiLigandDiagram QPushButton {background:%(surface)s; color:%(text)s; border:1px solid %(border)s;
-            border-radius:6px; font-size:11.5px; padding:3px 7px; min-height:20px;}
+            border-radius:6px; font-size:12px; padding:0 8px; min-height:24px; max-height:24px;}
           QWidget#iiLigandDiagram QPushButton:hover {background:%(hover)s; border-color:%(accent)s;}
           QWidget#iiLigandDiagram QPushButton:disabled {color:%(disabled_ink)s; background:%(base)s; border-color:%(divider)s;}
           QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow {background:%(accent_bg)s;color:%(accent)s;
-            border:1px solid %(accent_border)s;border-radius:6px;padding:3px 8px;font-weight:600;}
+            border:1px solid %(accent_border)s;border-radius:6px;padding:0 9px;min-height:24px;max-height:24px;font-weight:600;}
           QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow:hover {background:%(selected)s;color:%(select_ink)s;border-color:%(accent)s;}
-          QWidget#iiLigandDiagram QComboBox {font-size:11.5px; padding:2px 6px; min-height:22px; border-radius:6px;}
-          QWidget#iiLigandDiagram QComboBox[selectorChrome="true"] {padding:2px 26px 2px 8px;}
+          QWidget#iiLigandDiagram QPushButton#iiLayerPill {border-radius:11px; padding:0 7px; min-height:22px; max-height:22px; font-size:11px;}
+          QWidget#iiLigandDiagram QPushButton#iiLayerPill:checked {background:%(selected)s; color:%(select_ink)s; border-color:%(accent)s; font-weight:600;}
+          QWidget#iiLigandDiagram QComboBox {font-size:12px; padding:0 8px; min-height:24px; max-height:24px; border-radius:6px;}
+          QWidget#iiLigandDiagram QComboBox[selectorChrome="true"] {padding:0 26px 0 8px;}
           QWidget#iiLigandDiagram QComboBox[selectorChrome="true"]::drop-down {width:24px; border:0; background:transparent;}
           QWidget#iiLigandDiagram QComboBox[selectorChrome="true"]::down-arrow {image:none; width:0; height:0;}
           QWidget#iiLigandDiagram QGraphicsView {background:%(canvas)s; border:1px solid %(divider)s; border-radius:8px;}
           QFrame#iiZoomOverlay {background:%(surface)s; border:1px solid %(border)s; border-radius:6px;}
           QWidget#iiLigandDiagram QPushButton#iiZoomStep {
             background:transparent; color:%(text)s; border:0; border-radius:4px;
-            padding:0px; min-height:0px; font-size:13px; font-weight:600;
+            padding:0px; min-height:0px; max-height:16777215; font-size:13px; font-weight:600;
           }
           QWidget#iiLigandDiagram QPushButton#iiZoomFit {
             background:transparent; color:%(text)s; border:0; border-left:1px solid %(divider)s;
-            border-radius:0px; padding:0px 7px; min-height:20px; font-size:11.5px;
+            border-radius:0px; padding:0px 7px; min-height:22px; max-height:22px; font-size:12px;
           }
           QWidget#iiLigandDiagram QPushButton#iiZoomStep:hover,
           QWidget#iiLigandDiagram QPushButton#iiZoomFit:hover {background:%(hover)s; border-color:transparent;}
@@ -493,6 +587,7 @@ class LigandDiagram(QtWidgets.QWidget):
         self.pair_indices, self.pair_edges, self.node_items, self.atom_items = {}, {}, {}, {}
         self.number_items = {}
         self.fragment_groups = {}
+        self._focus_registry = None
         self._peptide_plan = self._small_molecule_plan = None
 
     def _empty(self, message, *, keep_window=False):
@@ -563,6 +658,76 @@ class LigandDiagram(QtWidgets.QWidget):
         self.overview_button.setEnabled(detail)
         self.back_shortcut.setEnabled(detail)
         self.navigation_label.setText("单条详情" if detail else "全部接触")
+        self._sync_view_controls(available, detail)
+
+    def _sync_view_controls(self, available=None, detail=None):
+        if available is None:
+            available = self._uses_structure_diagram() and self.has_diagram()
+        if detail is None:
+            detail = bool(available and self._peptide_detail_index is not None)
+        self.view_controls.setVisible(bool(available and not detail))
+        for key, button in self._layer_buttons.items():
+            button.blockSignals(True)
+            button.setChecked(key == self._layer)
+            button.blockSignals(False)
+        index = self.detail_combo.findData(self._detail_level)
+        self.detail_combo.blockSignals(True)
+        self.detail_combo.setCurrentIndex(max(0, index))
+        self.detail_combo.blockSignals(False)
+        self.detail_combo.setEnabled(self._diagram_style != "classic")
+
+    def set_detail_level(self, level="auto"):
+        value = str(level or "auto").lower()
+        if value not in ("auto", "overview", "functional", "chemical"):
+            value = "auto"
+        index = self.detail_combo.findData(value)
+        self.detail_combo.blockSignals(True)
+        self.detail_combo.setCurrentIndex(max(0, index))
+        self.detail_combo.blockSignals(False)
+        if value == self._detail_level:
+            return
+        self.cancel_local_arrangement()
+        self.cancel_fragment_preview()
+        self._detail_level = value
+        self._editors.clear()
+        self._editor = None
+        if self.result is not None:
+            self._rebuild()
+
+    def set_layer(self, layer="all"):
+        """Dim (never drop) contacts outside the chosen interaction layer."""
+        value = str(layer or "all").lower()
+        if value not in self._layer_buttons:
+            value = "all"
+        for key, button in self._layer_buttons.items():
+            button.blockSignals(True)
+            button.setChecked(key == value)
+            button.blockSignals(False)
+        if value == self._layer:
+            return
+        self._layer = value
+        if self.result is not None and self._peptide_plan is not None:
+            self._rebuild()
+
+    def focus_contacts(self, indices=None):
+        """Live-only hover focus: dim everything not connected to these source indices."""
+        apply_focus(self, indices)
+
+    def activate_peptide_fragment(self, occurrence):
+        """Click a residue pill/chip to highlight its contacts and sync the 3D viewport."""
+        reg = getattr(self, "_focus_registry", None)
+        indices = sorted(reg["occ_contacts"].get(str(occurrence), ())) if reg else []
+        if not indices:
+            return False
+        first = indices[0]
+        row = self.result["interactions"][first] if self.result and first < len(self.result.get("interactions", ())) else None
+        self._selected_pair = (row["a_residue"], row["b_residue"]) if row else None
+        self._selected_index = None
+        self._as_pair = True
+        self._selected_members = list(indices)
+        self._update_highlights()
+        self.picked.emit(list(indices), None, True, True)
+        return True
 
     @staticmethod
     def _candidate_contains(candidate, residue):
@@ -590,7 +755,8 @@ class LigandDiagram(QtWidgets.QWidget):
             self._selected_members = []
         indices = self._layout_indices()
         cache_key = (candidate["key"], indices)
-        view_flags = (self._compact_receptors, self._show_index, self._consolidate_receptors)
+        view_flags = (self._compact_receptors, self._show_index, self._consolidate_receptors,
+                      self._diagram_style, self._detail_level)
         plan_key = cache_key + (self._peptide_detail_index,) + view_flags
         job_key = (id(self.result), plan_key)
         if plan_key in self._peptide_layouts:
@@ -612,7 +778,7 @@ class LigandDiagram(QtWidgets.QWidget):
             self._end_layout_progress('failed')
             raise
         peptide,detail = self._peptide_mode,self._peptide_detail_index
-        compact_receptors,show_index,consolidate_receptors = view_flags
+        compact_receptors,show_index,consolidate_receptors,diagram_style,detail_level = view_flags
         context = json.dumps([cache_key[0],list(cache_key[1])],ensure_ascii=False,separators=(",",":"))
         editor_state = deepcopy(self._saved_editor_states.get(context))
         prepare_editor = detail is None and context not in self._editors
@@ -623,17 +789,20 @@ class LigandDiagram(QtWidgets.QWidget):
             model = annotate_region_model(build(structure,rows,candidate_copy,visible_indices=indices),roles)
             report_layout_stage('优化残基与连线布局')
             if peptide:
-                raw_plan = layout_peptide(
-                    model, width=1000, detail_index=detail,
+                raw_plan = _call_layout(
+                    layout_peptide, model, width=1000, detail_index=detail,
                     compact_receptors=compact_receptors,
                     consolidate_receptors=consolidate_receptors,
                     show_index=show_index,
+                    style=diagram_style, detail_level=detail_level,
                 )
             else:
-                raw_plan = layout_small_molecule(
-                    model, width=1000, detail_index=detail,
+                raw_plan = _call_layout(
+                    layout_small_molecule, model, width=1000, detail_index=detail,
                     compact_receptors=compact_receptors,
                     show_index=show_index,
+                    style=diagram_style, editorial=(diagram_style != "classic"),
+                    detail_level=detail_level,
                 )
             plan = bind_occurrences(annotate_region_plan(raw_plan,model))
             report_layout_stage('准备图形')
@@ -675,7 +844,8 @@ class LigandDiagram(QtWidgets.QWidget):
         model,plan=value[:2]
         prepared=value[2] if len(value)>2 else None
         plan_key=key[1]; cache_key=plan_key[:2]
-        current_flags=(self._compact_receptors,self._show_index,self._consolidate_receptors)
+        current_flags=(self._compact_receptors,self._show_index,self._consolidate_receptors,
+                       self._diagram_style,self._detail_level)
         if (plan_key[0] != self._ligand_key or plan_key[2] != self._peptide_detail_index
                 or plan_key[3:] != current_flags):
             self._end_layout_progress()
@@ -733,7 +903,7 @@ class LigandDiagram(QtWidgets.QWidget):
         detail=self._peptide_detail_index is not None
         restore_warning=''
         if len(self._peptide_layouts)>24:
-            keep=cache_key+(self._peptide_detail_index,self._compact_receptors,self._show_index,self._consolidate_receptors)
+            keep=cache_key+(self._peptide_detail_index,self._compact_receptors,self._show_index,self._consolidate_receptors,self._diagram_style,self._detail_level)
             self._peptide_layouts={keep:base}
             self._peptide_models={cache_key:model}
         self._editor=None
@@ -767,6 +937,9 @@ class LigandDiagram(QtWidgets.QWidget):
             plan=deepcopy(base)
         self._clear_drawing()
         self._peptide_plan=plan
+        plan['render_state']=dict(
+            layer='all' if detail else self._layer,
+            detail_level=str(plan.get('resolved_detail_level') or plan.get('detail_level') or self._detail_level))
         self._small_molecule_plan=plan if self._small_molecule_mode else None
         self._rendered_result,self._rendered_candidate=self.result,self._ligand_key
         self._rendered_indices=tuple(self.visible_indices)
@@ -794,10 +967,23 @@ class LigandDiagram(QtWidgets.QWidget):
         rows_all = model.get("rows", ())
         kinds = [(kind, sum(1 for row in rows_all if row["type"] == kind)) for kind in COLORS]
         kinds = [(kind, cnt) for kind, cnt in kinds if cnt > 0]
-        type_legend = "　".join("<span style='color:{}'>┄{} {} ({})</span>".format(
-            self.kind_color(kind).name(),
+        has_hyd_arc = any(c.get("hydrophobic_arc") or c.get("hydrophobic_connected") for c in plan.get("contacts", ()))
+        dark_bg = self.theme and self.theme.values.get("base", "#333333").lower() in ("#1e1e1e", "#202020", "#222222", "#333333")
+        hyd_col = "#4ade80" if dark_bg else "#15803d"
+        type_legend = "　".join("<span style='color:{}'>{}{} {} ({})</span>".format(
+            hyd_col if (kind == "hydrophobic" and has_hyd_arc) else self.kind_color(kind).name(),
+            "⌒" if (kind == "hydrophobic" and has_hyd_arc) else "┄",
             "▸" if kind in ("hbond", "halogen_bond") else "",
             escape(_NAMES.get(kind, kind)), cnt) for kind, cnt in kinds)
+        ribbon_hex = ribbon_colors(bool(dark_bg))[1]
+        if plan.get("spine"):
+            spine_hex = "#94a3b8" if dark_bg else "#64748b"
+            ribbon_chip = "<span style='color:{}'>━</span> 多肽序列主脊 (N→C)".format(spine_hex)
+            type_legend = (type_legend + "　" + ribbon_chip) if type_legend else ribbon_chip
+            self.disclaimer.setText(_STRIP_DISCLAIMER)
+        elif plan.get("ribbon_style") == "gradient_3d" and plan.get("trace"):
+            ribbon_chip = "<span style='color:{}'>━</span> 多肽真形主链 (N→C)".format(ribbon_hex)
+            type_legend = (type_legend + "　" + ribbon_chip) if type_legend else ribbon_chip
         region_legend = self.region_legend_html()
         self.legend.setText((region_legend + "<br>" if region_legend else "") + type_legend
                             + ("<br>虚线：符合判据　点线：候选　箭头：供体 → 受体" if kinds else ""))
@@ -826,12 +1012,20 @@ class LigandDiagram(QtWidgets.QWidget):
     def _sync_layout_actions(self):
         available=self._editor is not None and self._peptide_detail_index is None and self.has_diagram()
         in_overview=self._uses_structure_diagram() and self._peptide_detail_index is None
+        self.style_editorial_action.setEnabled(in_overview)
+        self.style_loops_action.setVisible(self._peptide_mode)
+        self.style_loops_action.setEnabled(in_overview and self._peptide_mode)
+        self.style_bipartite_action.setVisible(self._peptide_mode)
+        self.style_bipartite_action.setEnabled(in_overview and self._peptide_mode)
+        self.style_classic_action.setEnabled(in_overview)
+        self.advanced_menu.menuAction().setVisible(self._peptide_mode)
+        self.advanced_menu.menuAction().setEnabled(in_overview and self._peptide_mode)
         self.edit_action.setEnabled(available)
         self.compact_receptors_action.setEnabled(in_overview)
         self.consolidate_receptors_action.setVisible(self._peptide_mode)
         self.consolidate_receptors_action.setEnabled(in_overview and self._peptide_mode)
         self.show_index_action.setEnabled(in_overview)
-        valid={key for key,group in self.fragment_groups.items() if group.opacity()>.4}
+        valid={key for key,group in self.fragment_groups.items() if getattr(group,'_base_opacity',group.opacity())>.4}
         self._selected_fragments.intersection_update(valid)
         if self._selected_fragment not in valid:self._selected_fragment=None
         self.lock_action.setEnabled(available and bool(self._selected_fragments))
@@ -968,6 +1162,28 @@ class LigandDiagram(QtWidgets.QWidget):
 
     def compact_layout(self):
         self.set_stable_layout(False)
+
+    def set_diagram_style(self, style="editorial"):
+        raw = str(style).lower()
+        value = raw if raw in ("editorial", "editorial_loops", "editorial_bipartite", "classic") else "editorial"
+        for action, target in (
+            (self.style_editorial_action, "editorial"),
+            (self.style_loops_action, "editorial_loops"),
+            (self.style_bipartite_action, "editorial_bipartite"),
+            (self.style_classic_action, "classic"),
+        ):
+            action.blockSignals(True)
+            action.setChecked(value == target)
+            action.blockSignals(False)
+        if value == self._diagram_style:
+            return
+        self.cancel_local_arrangement()
+        self.cancel_fragment_preview()
+        self._diagram_style = value
+        self._editors.clear()
+        self._editor = None
+        if self.result is not None:
+            self._rebuild()
 
     def set_compact_receptors(self, enabled=True):
         value = bool(enabled)
@@ -1346,10 +1562,15 @@ class LigandDiagram(QtWidgets.QWidget):
                     compact_receptors=self._compact_receptors,
                     consolidate_receptors=self._consolidate_receptors,
                     show_index=self._show_index,
+                    diagram_style=self._diagram_style,
+                    detail_level=self._detail_level,
+                    layer=self._layer,
                     layout_editor={**deepcopy(self._saved_editor_states),**{key:editor.snapshot() for key,editor in self._editors.items()}})
 
     def _restore_camera(self, state):
         if state.get("manual"):
+            if self.layout() is not None:
+                self.layout().activate()
             scale = max(.2, min(4., float(state.get("scale", 1))))
             self._manual_zoom = True
             self._fit_timer.stop()
@@ -1367,13 +1588,27 @@ class LigandDiagram(QtWidgets.QWidget):
         self._compact_receptors=bool(state.get("compact_receptors",self._compact_receptors))
         self._consolidate_receptors=bool(state.get("consolidate_receptors",self._consolidate_receptors))
         self._show_index=bool(state.get("show_index",self._show_index))
+        raw_style = str(state.get("diagram_style", self._diagram_style)).lower()
+        self._diagram_style = (
+            raw_style if raw_style in ("editorial", "editorial_loops", "editorial_bipartite", "classic")
+            else "editorial"
+        )
         for action, flag in (
+            (self.style_editorial_action, self._diagram_style == "editorial"),
+            (self.style_loops_action, self._diagram_style == "editorial_loops"),
+            (self.style_bipartite_action, self._diagram_style == "editorial_bipartite"),
+            (self.style_classic_action, self._diagram_style == "classic"),
             (self.compact_receptors_action, self._compact_receptors),
             (self.consolidate_receptors_action, self._consolidate_receptors),
             (self.show_index_action, self._show_index),
         ):
             action.blockSignals(True); action.setChecked(flag); action.blockSignals(False)
         self._saved_editor_states=deepcopy(state.get("layout_editor") or {})
+        raw_detail = str(state.get("detail_level", self._detail_level)).lower()
+        self._detail_level = raw_detail if raw_detail in ("auto", "overview", "functional", "chemical") else "auto"
+        raw_layer = str(state.get("layer", self._layer)).lower()
+        self._layer = raw_layer if raw_layer in self._layer_buttons else "all"
+        self._sync_view_controls()
         self._editors.clear()
         self._pending_restore_camera=deepcopy(state)
         candidate = next((c for c in self._candidates if c["key"] == state.get("candidate")), None)
@@ -1426,7 +1661,8 @@ class LigandDiagram(QtWidgets.QWidget):
             self._sync_edit_canvas()
             token = (id(self.result), self._ligand_key, tuple(self.visible_indices),
                      self._peptide_detail_index if self._uses_structure_diagram() else None,
-                     self._compact_receptors, self._show_index, self._consolidate_receptors)
+                     self._compact_receptors, self._show_index, self._consolidate_receptors,
+                     self._diagram_style, self._detail_level)
             self._expanded_dialog.sync_context(token)
 
     def _build_contacts(self, points, rows, channels, anchors, others):

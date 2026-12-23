@@ -78,20 +78,23 @@ class WorkbenchUITests(unittest.TestCase):
         self.assertFalse(predicate(), "Timed out waiting for async job")
 
     def test_header_actions_context_card_chips_and_bottom_tool_dock(self):
-        # Before analysis: workspace badge hidden; comparison stays enabled for batch entry, single-target tools disabled
+        # Before analysis: workspace bar hidden on fresh session; comparison & batch enabled, single-target tools disabled
+        self.assertTrue(self.panel.workspace_bar.isHidden())
         self.assertTrue(self.panel.workspace_count_badge.isHidden())
-        self.assertTrue(self.panel.compare_tool_button.isEnabled())
-        self.assertFalse(self.panel.ensemble_tool_button.isEnabled())
-        self.assertFalse(self.panel.area_tool_button.isEnabled())
+        self.assertTrue(self.panel.tools_tool_button.isEnabled())
+        self.assertTrue(self.panel.comparison_action.isEnabled())
+        self.assertFalse(self.panel.ensemble_action.isEnabled())
+        self.assertFalse(self.panel.interface_area_action.isEnabled())
         self.assertIn(self.panel.project_open_action, self.panel.project_menu.actions())
         self.assertIn(self.panel.project_save_action, self.panel.project_menu.actions())
         self.assertIn(self.panel.project_report_action, self.panel.project_menu.actions())
 
-        # Commit a real analysis
+        # Commit a real analysis: single system keeps workspace bar collapsed for progressive disclosure
         result = bridge.run_analysis("wb_rec", "wb_lig", name="wb_run_1")
         self.panel._commit_result(result)
         self.pump()
 
+        self.assertTrue(self.panel.workspace_bar.isHidden())
         self.assertFalse(self.panel.workspace_count_badge.isHidden())
         self.assertEqual(self.panel.workspace_count_badge.text(), "1 体系")
         self.assertFalse(self.panel.source_row.isHidden())
@@ -122,10 +125,14 @@ class WorkbenchUITests(unittest.TestCase):
         self.pump()
         self.assertIs(self.panel.tabs.currentWidget(), self.panel.warnings)
 
-        # Tool dock buttons mirror extended action availability
-        self.assertTrue(self.panel.compare_tool_button.isEnabled())
-        self.assertTrue(self.panel.ensemble_tool_button.isEnabled())
-        self.assertTrue(self.panel.area_tool_button.isEnabled())
+        # Consolidated Tools menu actions mirror analysis availability
+        self.assertTrue(self.panel.tools_tool_button.isEnabled())
+        self.assertTrue(self.panel.comparison_action.isEnabled())
+        self.assertTrue(self.panel.ensemble_action.isEnabled())
+        self.assertTrue(self.panel.interface_area_action.isEnabled())
+        self.assertIn(self.panel.comparison_action, self.panel.tools_menu.actions())
+        self.assertIn(self.panel.ensemble_action, self.panel.tools_menu.actions())
+        self.assertIn(self.panel.interface_area_action, self.panel.tools_menu.actions())
 
         # Expanding targets restores status_area cleanly
         self.panel.edit_targets_button.click()

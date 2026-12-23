@@ -375,7 +375,7 @@ class InteractionMap(QtWidgets.QWidget):
           QWidget#iiInteractionMap QLabel {background:transparent; color:%(muted)s; font-size:12px;}
           QWidget#iiInteractionMap QPushButton {background:%(surface)s; color:%(text)s;
             border:1px solid %(border)s; border-radius:6px; font-size:12px;
-            padding:3px 8px; min-height:22px;}
+            padding:0 8px; min-height:24px; max-height:24px;}
           QWidget#iiInteractionMap QPushButton:hover {background:%(hover)s; border-color:%(accent)s;}
           QWidget#iiInteractionMap QPushButton:disabled {color:%(disabled_ink)s; background:%(base)s;}
           QWidget#iiInteractionMap QGraphicsView {background:%(base)s; border:0;}

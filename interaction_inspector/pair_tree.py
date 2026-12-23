@@ -129,7 +129,7 @@ class PairTree(QtWidgets.QTreeWidget):
           QTreeWidget#iiPairTree {background:%(canvas)s;
             color:%(text)s; border:1px solid %(divider)s; border-radius:8px;
             font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:13.5px; font-weight:400;}
+            font-size:13px; font-weight:400;}
           QTreeWidget#iiPairTree::item {padding:5px 4px; border:0;}
           QTreeWidget#iiPairTree::item:hover {background:%(hover)s;}
           QTreeWidget#iiPairTree::item:selected, QTreeWidget#iiPairTree::item:selected:!active,

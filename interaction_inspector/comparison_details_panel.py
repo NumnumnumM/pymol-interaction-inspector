@@ -283,8 +283,6 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         layout.addWidget(self.pair_caption)
         self.toolbar = QtWidgets.QWidget()
         self.toolbar.setObjectName('iiComparisonDetailToolbar')
-        self.toolbar.setStyleSheet('QLineEdit {min-height:0;padding:3px 8px;border-radius:6px;}'
-                                   'QComboBox {min-height:0;padding:0 28px 0 9px;border-radius:6px;}')
         bar = QtWidgets.QHBoxLayout(self.toolbar)
         bar.setContentsMargins(0, 0, 0, 0)
         bar.setSpacing(7)
@@ -293,16 +291,14 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         self.search.setToolTip('搜索体系 1 或体系 2 的残基名称、位置和链。')
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(0)
-        self.search.setMinimumHeight(30)
-        self.search.setMaximumHeight(34)
+        self.search.setProperty('compact', True)
         bar.addWidget(self.search, 1)
         self.filter = TargetComboBox()
         for title, value in (('全部明细', 'all'), ('仅一侧接触', 'different'),
                              ('共同接触', 'shared'), ('需核查 / NA', 'unavailable')):
             self.filter.addItem(title, value)
         self.filter.setToolTip('仅一侧接触只包含可比较位点；不可比较的记录单独列为 NA。')
-        self.filter.setMinimumHeight(30)
-        self.filter.setMaximumHeight(34)
+        self.filter.setProperty('compact', True)
         bar.addWidget(self.filter)
         layout.addWidget(self.toolbar)
         details_model = _ComparisonDetailsModel(['变化', '体系 1 受体', '体系 2 受体', '类型 / 证据',

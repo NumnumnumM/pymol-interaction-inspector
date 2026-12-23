@@ -361,7 +361,7 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
         self.addCleanup(_clean)
         self.assertEqual(insp.windowTitle(), "相互作用分析")
         self.assertEqual(insp.settings_dialog.windowTitle(), "分析与显示设置")
-        self.assertEqual(insp.compare_tool_button.text(), "对比")
+        self.assertEqual(insp.tools_tool_button.text(), "工具")
         self.assertEqual(insp.language_menu.title(), "语言 / Language")
         self.assertEqual(insp.language_combo.currentData(), "zh_CN")
 
@@ -373,7 +373,7 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
         self.assertTrue(insp._language_actions["en_US"].isChecked())
         self.assertEqual(insp.windowTitle(), "Interaction Inspector")
         self.assertEqual(insp.settings_dialog.windowTitle(), "Analysis & Display Settings")
-        self.assertEqual(insp.compare_tool_button.text(), "Compare")
+        self.assertEqual(insp.tools_tool_button.text(), "Tools")
         self.assertEqual(insp.language_menu.title(), "语言 / Language")
 
         # Switch back via options submenu -> Chinese (lossless restoration)
@@ -382,7 +382,7 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
         self.assertEqual(insp.language_combo.currentData(), "zh_CN")
         self.assertEqual(insp.windowTitle(), "相互作用分析")
         self.assertEqual(insp.settings_dialog.windowTitle(), "分析与显示设置")
-        self.assertEqual(insp.compare_tool_button.text(), "对比")
+        self.assertEqual(insp.tools_tool_button.text(), "工具")
 
     def test_english_mode_has_zero_cjk_leaks_across_dialogs_svg_and_html(self):
         from interaction_inspector.about import AboutDialog

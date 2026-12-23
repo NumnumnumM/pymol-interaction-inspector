@@ -488,6 +488,7 @@ class EnsembleDialog(QtWidgets.QDialog):
             self.type_filters[kind] = btn
 
         self.evidence_filter = TargetComboBox()
+        self.evidence_filter.setProperty('compact', True)
         self.evidence_filter.addItem('全部证据', 'all')
         self.evidence_filter.addItem('仅符合判据', 'matched')
         self.evidence_filter.addItem('仅候选', 'candidate')
@@ -501,6 +502,7 @@ class EnsembleDialog(QtWidgets.QDialog):
         freq_lbl.setObjectName('iiMuted')
         fbar.addWidget(freq_lbl)
         self.minimum_frequency = ChevronDoubleSpinBox()
+        self.minimum_frequency.setProperty('compact', True)
         self.minimum_frequency.setRange(0, 100)
         self.minimum_frequency.setSuffix(' %')
         self.minimum_frequency.setDecimals(1)
@@ -513,6 +515,7 @@ class EnsembleDialog(QtWidgets.QDialog):
 
         self.reset_filter_button = QtWidgets.QPushButton('重置')
         self.reset_filter_button.setObjectName('iiTextAction')
+        self.reset_filter_button.setProperty('compact', True)
         self.reset_filter_button.setToolTip('清除所有筛选条件')
         self.reset_filter_button.setEnabled(False)
         self.reset_filter_button.clicked.connect(self.reset_filters)
@@ -833,36 +836,27 @@ class EnsembleDialog(QtWidgets.QDialog):
                 .format(k=kind, fg=fg, bg=bg, bd=border)
             )
         extra_css = (
-            'QSpinBox {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;border-radius:6px;padding:3px 6px;}'
             'QHeaderView {background:%(raised)s;}'
             'QTableWidget {gridline-color:%(border)s;background:%(base)s;alternate-background-color:%(surface)s;}'
             'QWidget#iiReportOptions {background:%(base)s;border-left:1px solid %(border)s;}'
             'QWidget#iiReportOptionsViewport,QWidget#iiReportPreviewViewport,QWidget#iiReportTimeOptions {background:%(base)s;color:%(text)s;}'
             'QScrollArea {background:%(base)s;border:0;}'
             'QCheckBox {color:%(text)s;spacing:7px;background:transparent;font-size:12px;}'
-            'QFrame#iiKpiCard {background:%(surface)s;border:1px solid %(border)s;border-radius:8px;}'
-            'QLabel#iiKpiLabel {font-size:11px;color:%(muted)s;font-weight:500;}'
-            'QLabel#iiKpiSub {font-size:11px;color:%(muted)s;}'
-            'QLabel#iiKpiValue_ok {font-size:17px;font-weight:700;color:%(ok)s;}'
-            'QLabel#iiKpiValue_accent {font-size:17px;font-weight:700;color:%(accent)s;}'
-            'QLabel#iiKpiValue_side_a {font-size:17px;font-weight:700;color:%(side_a)s;}'
-            'QLabel#iiKpiValue_text {font-size:17px;font-weight:700;color:%(text)s;}'
             'QFrame#iiGlobalFilterBar {background:%(surface)s;border:1px solid %(border)s;border-radius:8px;}'
-            'QLineEdit#iiSearchEdit {background:%(base)s;color:%(text)s;border:1px solid %(border)s;border-radius:6px;padding:3px 8px;font-size:12px;}'
+            'QLineEdit#iiSearchEdit {background:%(base)s;color:%(text)s;border:1px solid %(border)s;border-radius:6px;min-height:24px;max-height:24px;padding:0 8px;font-size:12px;}'
             'QLineEdit#iiSearchEdit:focus {border-color:%(accent)s;}'
-            'QPushButton#iiTypeChip {background:%(base)s;color:%(muted)s;border:1px solid %(divider)s;border-radius:11px;padding:2px 8px;font-size:11.5px;font-weight:600;}'
+            'QPushButton#iiTypeChip {background:%(base)s;color:%(muted)s;border:1px solid %(divider)s;border-radius:11px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
             'QPushButton#iiTypeChip:hover {border-color:%(border_strong)s;color:%(text)s;}'
-            'QPushButton#iiSubTabPill {background:%(surface)s;color:%(muted)s;border:1px solid %(border)s;border-radius:12px;padding:3px 10px;font-size:12px;font-weight:500;}'
+            'QPushButton#iiSubTabPill {background:%(surface)s;color:%(muted)s;border:1px solid %(border)s;border-radius:12px;min-height:24px;max-height:24px;padding:0 10px;font-size:12px;font-weight:500;}'
             'QPushButton#iiSubTabPill:checked {background:%(selected)s;color:%(select_ink)s;border-color:%(accent)s;font-weight:600;}'
             'QFrame#iiDistanceCard {background:%(surface)s;border:1px solid %(border)s;border-radius:8px;}'
             'QLabel#iiDistPair {font-size:12px;font-weight:600;color:%(text)s;}'
             'QFrame#iiMiniStat {background:%(base)s;border:1px solid %(divider)s;border-radius:6px;}'
-            'QLabel#iiMiniStatLabel {font-size:10px;color:%(muted)s;}'
+            'QLabel#iiMiniStatLabel {font-size:11px;color:%(muted)s;}'
             'QLabel#iiMiniStatValue {font-size:11px;font-weight:600;color:%(text)s;}'
-            'QPushButton#iiDistAction {background:%(raised)s;color:%(text)s;border:1px solid %(border)s;border-radius:6px;padding:4px 6px;font-size:11.5px;font-weight:500;}'
+            'QPushButton#iiDistAction {background:%(raised)s;color:%(text)s;border:1px solid %(border)s;border-radius:6px;min-height:24px;max-height:24px;padding:0 8px;font-size:12px;font-weight:500;}'
             'QPushButton#iiDistAction:hover {background:%(hover)s;border-color:%(accent_border)s;}'
             'QPushButton#iiDistAction:disabled {background:%(base)s;color:%(disabled_ink)s;border-color:%(divider)s;}'
-            'QFrame#iiSectionDivider {color:%(divider)s;background:%(divider)s;max-height:1px;border:0;}'
             'QPushButton:checked {background:%(selected)s;color:%(select_ink)s;border-color:%(accent)s;}'
         ) % values
         self.setStyleSheet(PANEL_STYLE.substitute(values) + extra_css + ''.join(chip_css))
