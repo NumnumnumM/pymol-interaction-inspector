@@ -36,19 +36,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xfixes0
       - name: Install PyQt5
-        run: python -m pip install --upgrade pip && pip install PyQt5
+        run: python -m pip install --upgrade pip && pip install "PyQt5==5.15.11"
       - name: Run unit tests with offscreen PyQt5
         env:
           QT_QPA_PLATFORM: offscreen
           II_DISABLE_SETTINGS_PERSISTENCE: "1"
-        run: |
-          set +e
-          python -X faulthandler -m unittest discover -s tests -v 2>&1 | tee pyqt5_ci.log
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            python -c "import pathlib; lines=[l.strip() for l in pathlib.Path('pyqt5_ci.log').read_text(errors='replace').splitlines() if l.strip()]; print('::error::RC=' + str($rc) + ' || ' + ' || '.join(lines[-28:]))"
-          fi
-          exit "$rc"
+        run: python -X faulthandler -m unittest discover -s tests -v
 
   build-package:
     name: Plugin ZIP Packaging Check
