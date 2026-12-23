@@ -2,8 +2,6 @@
 
 from collections import defaultdict
 from html import escape
-from pathlib import Path
-import re
 from time import monotonic
 import weakref
 
@@ -14,7 +12,6 @@ from . import bridge
 from .i18n import (available_languages, get_language, install_live_i18n,
                    is_default_language, is_live_retranslating, retranslate_widget_tree,
                    set_language, tr, trf)
-from .engine import DEFAULTS
 from .compact_cards import CompactCards
 from .evidence import EvidencePanel, EvidenceSummary, format_contact_citation
 from .stage_controls import PocketSurfaceController, WhiteStageController
@@ -29,8 +26,7 @@ from .targets import TargetSelectionComboBox, target_options
 from .diagnostics import AtomFilterDialog
 from .fluent import install_fluent
 from .controls import ActionButton, TargetComboBox, install_control_style, line_icon
-from .report import export_result, filtered_result
-from .export_names import suggested_export_stem
+from .report import export_result  # Re-exported for ExportMixin compatibility.
 from .workspace_ui import WorkspaceMixin
 from .workspaces import SourceVisibility, workspace_identity, workspace_title
 from .theme import DOCK_STYLE, PANEL_STYLE, PluginTheme, host_background
@@ -47,10 +43,8 @@ from .ui_widgets import (
     _ResultCaption,
     _RowNavigation,
     _StatusLabel,
-    _color_dot,
     _fill,
     _matches_residue,
-    _quoted,
     _readings,
     _short_residue,
     _table,
@@ -2228,9 +2222,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             if source_index is not None:
                 self._set_evidence([source_index], source_index)
                 self._locate(toggle)
-
-    def contact_clicked(self, row, _col):
-        self._select_contact(row, True)
 
     def _select_tree(self, indices, index, parent, toggle):
         if self.tabs.currentWidget() is self.summary and indices:

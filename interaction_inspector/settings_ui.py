@@ -7,7 +7,7 @@ from .controls import ChevronDoubleSpinBox, TargetComboBox, install_control_styl
 from .engine import DEFAULTS
 from .fluent import install_fluent
 from .i18n import (available_languages, get_language, install_live_i18n,
-                   is_default_language, is_live_retranslating, language_bus, set_language)
+                   language_bus, set_language)
 from .qt_compat import QtCore, QtWidgets
 from .theme import apply_dialog_theme, build_dialog_header, uniform_form_fields
 

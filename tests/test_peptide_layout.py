@@ -8,7 +8,7 @@ from interaction_inspector.diagram_routes import route_metrics
 from interaction_inspector.diagram_titles import title_is_outward, title_is_adjacent
 
 from interaction_inspector.ligand_layout import layout_molecule
-from interaction_inspector.peptide_layout import layout_peptide, _place_titles, _rank_label_routes, _route, _segment_box
+from interaction_inspector.peptide_layout import layout_peptide, _place_titles, _route, _segment_box
 
 
 def _fragment(key, resi, chain):
@@ -233,21 +233,6 @@ class PeptideLayoutTests(unittest.TestCase):
         for i, a in enumerate(boxes):
             for b in boxes[i+1:]:
                 self.assertFalse(overlaps(a, b), (a, b))
-
-    def test_fallback_number_stays_near_contact_when_short_detour_is_clear(self):
-        # Straight-segment penalties prefer the distant label even though a
-        # small detour reaches the nearby label without touching the obstacle.
-        start, end, midpoint = (80., 150.), (80., 90.), (80., 120.)
-        near, far = (118., 146.), (200., 40.)
-        proposals = [(10000., near, (102., 130., 32., 32.)),
-                     (0., far, (184., 24., 32., 32.))]
-        ranked = _rank_label_routes(proposals, start, end, [(65., 112., 30., 22.)], 400., 400., midpoint)
-        score, candidate, route = min(ranked, key=lambda r: r[0])
-        self.assertEqual(candidate[1], near)
-        self.assertEqual(score[0], 0)
-        self.assertLess(math.dist(candidate[1], midpoint), 50.)
-        self.assertLess(sum(math.dist(a, b) for a, b in zip(route, route[1:])), 150.)
-        self.assertLessEqual(len(ranked), 16)
 
 
 if __name__ == "__main__":

@@ -3,9 +3,15 @@
 from copy import deepcopy
 import unittest
 
-from interaction_inspector.diagram_routes import (pair_metrics, route_metrics,
-    optimize_contact_routes, simplify_contact_routes, path_bends)
-from interaction_inspector.peptide_layout import _route, _segment_box
+from interaction_inspector.diagram_routes import (
+    pair_metrics,
+    route_metrics,
+    path_bends,
+    quadratic_bezier_polyline,
+    deflect_bezier_around_obstacles,
+    place_labels_1d,
+)
+from interaction_inspector.peptide_layout import _segment_box
 
 
 class DiagramRouteTests(unittest.TestCase):
@@ -23,73 +29,33 @@ class DiagramRouteTests(unittest.TestCase):
         self.assertEqual(pair_metrics([(0, 0), (10, 0)], [(15, 0), (5, 0)]), (0, 1, 5.))
         self.assertEqual(pair_metrics([(0, 0), (10, 0)], [(10, 0), (20, 0)]), (0, 0, 0.))
 
-    def test_optimizer_removes_crossing_without_moving_endpoint_or_number(self):
-        contacts = [dict(index=7, number="8", label=(70, 70),
-                         points=[(30, 30), (70, 70), (150, 150)],
-                         row=dict(type="water_bridge", water_id="original:water")),
-                    dict(index=19, number="20", label=(60, 120),
-                         points=[(30, 150), (60, 120), (150, 30)], row=dict(type="hbond"))]
-        original = deepcopy(contacts)
-        metrics = optimize_contact_routes(contacts, [[], []], 220, 220, _route, _segment_box)
-        self.assertEqual(metrics["crossings_before"], 1)
-        self.assertEqual(metrics["crossings_after"], 0)
-        self.assertEqual(route_metrics(contacts)["crossings"], 0)
-        self.assertEqual(metrics["route_obstacles"], 0)
-        for source, contact in zip(original, contacts):
-            self.assertEqual(contact["points"][0], source["points"][0])
-            self.assertEqual(contact["points"][-1], source["points"][-1])
-            self.assertIn(source["label"], contact["points"])
-            self.assertEqual({k: v for k, v in contact.items() if k != "points"},
-                             {k: v for k, v in source.items() if k != "points"})
-        repeated = deepcopy(original)
-        self.assertEqual(metrics, optimize_contact_routes(repeated, [[], []], 220, 220, _route, _segment_box))
-        self.assertEqual(contacts, repeated)
+    def test_bezier_deflection_clears_obstacle_while_preserving_exact_endpoints(self):
+        start, end = (20., 80.), (200., 80.)
+        obstacle = (90., 60., 40., 40.)
+        curve = deflect_bezier_around_obstacles(start, end, [obstacle], 240., 180., _segment_box)
+        self.assertIsNotNone(curve)
+        self.assertEqual(curve[0], start)
+        self.assertEqual(curve[-1], end)
+        self.assertGreater(path_bends(curve), 0)
+        self.assertFalse(any(_segment_box(a, b, obstacle) for a, b in zip(curve, curve[1:])))
+        # Straight unobstructed chord returns exact endpoints.
+        straight = quadratic_bezier_polyline(start, (110., 80.), end, steps=4)
+        self.assertEqual(straight[0], start)
+        self.assertEqual(straight[-1], end)
 
-    def test_a_clear_path_never_buys_an_obstacle_hit_to_avoid_a_crossing(self):
-        contacts = [dict(index=0, label=(70, 70), points=[(30, 30), (70, 70), (150, 150)]),
-                    dict(index=1, label=(60, 120), points=[(30, 150), (60, 120), (150, 30)])]
-        obstacles = [[(155, 5, 55, 70), (5, 155, 100, 55)], [(155, 5, 55, 70)]]
-        metrics = optimize_contact_routes(contacts, obstacles, 220, 220, _route, _segment_box)
-        self.assertEqual(metrics["route_obstacles"], 0)
-        self.assertLessEqual(metrics["crossings_after"], metrics["crossings_before"])
-        for contact, boxes in zip(contacts, obstacles):
-            self.assertFalse(any(_segment_box(a, b, box)
-                                 for a, b in zip(contact["points"], contact["points"][1:]) for box in boxes))
-
-    def test_contacts_at_one_atom_fan_out_without_coincident_stems(self):
-        contacts = [dict(index=0, label=(70, 70), points=[(20, 20), (70, 70), (180, 180)]),
-                    dict(index=1, label=(100, 100), points=[(20, 20), (100, 100), (180, 40)])]
-        metrics = optimize_contact_routes(contacts, [[], []], 220, 220, _route, _segment_box)
-        self.assertGreater(metrics["shared_segments_before"], 0)
-        self.assertEqual(metrics["shared_segments_after"], 0)
-        self.assertEqual(metrics["crossings_after"], 0)
-        self.assertEqual(contacts[0]["points"][0], contacts[1]["points"][0])
-
-    def test_no_contacts_has_computed_empty_metrics(self):
-        metrics = optimize_contact_routes([], [], 220, 220, _route, _segment_box)
-        self.assertEqual(metrics["crossings_before"], metrics["crossings_after"])
-        self.assertEqual(metrics["shared_segments_after"], 0)
-        self.assertEqual(metrics["routes_improved"], 0)
-
-    def test_shortcuts_remove_redundant_bends_but_keep_number_and_endpoints(self):
-        contact = dict(index=4, number="05", label=(120., 40.),
-                       points=[(20., 40.), (40., 80.), (80., 80.), (120., 40.), (160., 40.)],
-                       row=dict(source_id="row-five"))
-        original = deepcopy(contact)
-        self.assertEqual(simplify_contact_routes([contact], [[]], _segment_box), 1)
-        self.assertEqual(contact["points"], [(20., 40.), (120., 40.), (160., 40.)])
-        self.assertEqual(path_bends(contact["points"]), 0)
-        self.assertEqual({k: v for k, v in contact.items() if k != "points"},
-                         {k: v for k, v in original.items() if k != "points"})
-
-    def test_shortcut_keeps_a_real_obstacle_detour(self):
-        contact = dict(index=0, label=(120., 40.),
-                       points=[(20., 40.), (35., 85.), (95., 85.), (120., 40.), (160., 40.)])
-        obstacles = [[(50., 20., 30., 50.)]]
-        simplify_contact_routes([contact], obstacles, _segment_box)
-        self.assertGreater(path_bends(contact["points"]), 0)
-        self.assertFalse(any(_segment_box(a, b, box) for a, b in zip(contact["points"], contact["points"][1:])
-                             for box in obstacles[0]))
+    def test_place_labels_1d_places_inline_pills_without_overlap(self):
+        paths = [[(20., 50.), (180., 50.)], [(20., 85.), (180., 85.)]]
+        reserves = [(0., 30., 22., 75.), (178., 30., 22., 75.)]
+        placed = place_labels_1d(paths, [(34., 14.), (34., 14.)], [0.5, 0.5],
+                                 reserves, 220., 140., _segment_box)
+        self.assertEqual(len(placed), 2)
+        for pt, box, leader in placed:
+            self.assertIsNone(leader)
+            self.assertEqual(len(pt), 2)
+            self.assertEqual(len(box), 4)
+        b0, b1 = placed[0][1], placed[1][1]
+        self.assertFalse(b0[0] < b1[0] + b1[2] and b0[0] + b0[2] > b1[0]
+                         and b0[1] < b1[1] + b1[3] and b0[1] + b0[3] > b1[1])
 
 
 if __name__ == "__main__":

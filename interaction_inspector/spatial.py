@@ -8,7 +8,6 @@ only rejects points outside a conservative coordinate cube; it never decides
 the final distance or changes the scientific cutoff.
 """
 
-from collections import defaultdict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from itertools import product

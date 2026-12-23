@@ -4,8 +4,8 @@ import math
 import unittest
 
 from interaction_inspector.diagram_regions import annotate_region_model, annotate_region_plan
-from interaction_inspector.diagram_placement import refine_contact_labels
-from interaction_inspector.peptide_layout import layout_peptide, _endpoints, _route, _segment_box
+from interaction_inspector.diagram_routes import place_labels_1d
+from interaction_inspector.peptide_layout import layout_peptide, _endpoints, _segment_box
 from interaction_inspector.peptide_model import build_peptide_model, peptide_candidates
 from tests.test_peptide_model import fixture
 
@@ -102,26 +102,16 @@ class Diagram2101Tests(unittest.TestCase):
                     self.assertGreaterEqual(u[0]*v[0]+u[1]*v[1], 0)
 
     def test_short_chemical_gap_keeps_true_interaction_straight_with_an_adjacent_number(self):
-        # The exact atom-to-atom gap is open, but no full 32px number disc
-        # can fit on it. Its annotation must not turn chemistry into a V.
-        bodies = [(80.,80.,35.,40.), (125.,80.,35.,40.)]
-        source = dict(index=19, number="20", label=(120.,160.),
-                      label_bounds=(104.,144.,32.,32.),
-                      points=[(100.,100.),(120.,160.),(140.,100.)],
-                      row=dict(source_id="original-record",type="hbond",status="candidate",
-                               a_ids=["left:OD1"],b_ids=["right:NZ"]))
-        contact = deepcopy(source)
-        refine_contact_labels([contact], [[]], bodies, 300, 260, _segment_box, route=_route)
-        self.assertEqual(contact["row"], source["row"])
-        self.assertEqual((contact["index"],contact["number"]),(19,"20"))
-        self.assertEqual((contact["points"][0],contact["points"][-1]),((100.,100.),(140.,100.)))
-        self.assertAlmostEqual(sum(math.dist(a,b) for a,b in zip(contact["points"],contact["points"][1:])),40.)
-        self.assertTrue(contact["number_offset"])
-        leader = contact["number_leader"]
-        self.assertEqual(leader[-1],contact["label"])
-        self.assertLessEqual(sum(math.dist(a,b) for a,b in zip(leader,leader[1:])),72.)
-        self.assertFalse(any(overlap(contact["label_bounds"],body) for body in bodies))
-        self.assertFalse(any(_segment_box(a,b,body) for a,b in zip(leader,leader[1:]) for body in bodies))
+        # The exact atom-to-atom gap is open, but no full label pill
+        # can fit on it. Its annotation must not bend the chemistry line.
+        bodies = [(65., 80., 45., 40.), (130., 80., 45., 40.)]
+        path = [(100., 100.), (140., 100.)]
+        pt, box, leader = place_labels_1d(
+            [path], [(34., 14.)], [0.5], bodies, 300., 260., _segment_box
+        )[0]
+        self.assertIsNotNone(leader)
+        self.assertEqual(leader[-1], pt)
+        self.assertFalse(any(overlap(box, body) for body in bodies))
 
 
 if __name__ == "__main__":

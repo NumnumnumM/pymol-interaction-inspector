@@ -501,7 +501,7 @@ def _align_block_onto_positions(block_pos, positions, local):
         ax, ay = block_pos[anchor]
         tx, ty = positions[anchor]
         # Prefer pointing block centroid away from existing neighbors of anchor.
-        occupied = [positions[n] for n in local[anchor] if n in positions and n not in block_pos]
+        occupied = [positions[n] for n in sorted(local[anchor]) if n in positions and n not in block_pos]
         cx = sum(p[0] for p in block_pos.values()) / len(block_pos) - ax
         cy = sum(p[1] for p in block_pos.values()) / len(block_pos) - ay
         base_ang = math.atan2(cy, cx)
@@ -542,7 +542,7 @@ def _align_block_onto_positions(block_pos, positions, local):
     cx = sum(p[0] for p in block_pos.values()) / len(block_pos) - bx
     cy = sum(p[1] for p in block_pos.values()) / len(block_pos) - by
     # Local outward direction at b inside block (opposite mean of b's ring neighbors).
-    rnbrs = [block_pos[n] for n in local[b] if n in block_pos]
+    rnbrs = [block_pos[n] for n in sorted(local[b]) if n in block_pos]
     if rnbrs:
         rx = sum(bx - p[0] for p in rnbrs)
         ry = sum(by - p[1] for p in rnbrs)
@@ -550,7 +550,7 @@ def _align_block_onto_positions(block_pos, positions, local):
     else:
         inward_ang = math.atan2(cy, cx)
 
-    occupied = [positions[n] for n in local[a] if n in positions]
+    occupied = [positions[n] for n in sorted(local[a]) if n in positions]
     # Filter nearby placed atoms once (rings attach at dist 1.0 from a).
     blk_rad = max((math.hypot(p[0] - bx, p[1] - by) for p in block_pos.values()), default=1.0)
     cut2 = (blk_rad + 4.5) ** 2
@@ -589,7 +589,7 @@ def _candidate_bond_angles(a_key, occupied, total_deg, *, is_linear=False, ancho
     angles = []
     if occupied and anchor_pt is not None:
         ax, ay = anchor_pt
-        base_angs = [math.atan2(p[1] - ay, p[0] - ax) for p in occupied]
+        base_angs = sorted(math.atan2(p[1] - ay, p[0] - ax) for p in occupied)
         if is_linear:
             angles.append(base_angs[0] + math.pi)
         elif total_deg == 4:
@@ -654,7 +654,7 @@ def _subtree_weights(local, ring_nodes):
     visited = set(queue)
     while queue:
         u = queue.popleft()
-        for v in local[u]:
+        for v in sorted(local[u]):
             if v in visited:
                 continue
             weights[v] += weights[u]
@@ -737,7 +737,7 @@ def _component_layout(nodes, graph, bond_orders=None):
             break
         a, b = min(frontier, key=lambda edge: (-weights.get(edge[1], 1), -len(local[edge[1]]), edge))
         ax, ay = positions[a]
-        occupied = [positions[k] for k in local[a] if k in positions]
+        occupied = [positions[k] for k in sorted(local[a]) if k in positions]
         if occupied:
             vx = sum(ax - p[0] for p in occupied)
             vy = sum(ay - p[1] for p in occupied)

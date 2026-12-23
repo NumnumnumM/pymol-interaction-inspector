@@ -16,7 +16,7 @@ from collections import deque
 import math
 
 from .ligand_layout import _AA
-from .peptide_layout import _box, _caption, _geometry, _segment_box, _title_width
+from .peptide_layout import _box, _caption, _geometry, _title_width
 
 _HYDROGEN = frozenset({"H", "D", "T"})
 _BACKBONE_ATOMS = frozenset({"N", "CA", "C", "O", "OXT"})
@@ -183,8 +183,6 @@ def _editorial_title_width(fragment, *, is_regional=False, same_chain=False,
     core = f"{resn} {resi}".strip()
     if role == "ligand" and poseview_mode == "ribbon_ca":
         return max(58.0, len(core) * 8.0 + 20.0)
-    if poseview_mode == "hydrophobic_arc":
-        return max(60.0, len(core) * 8.0 + 12.0)
     extra = (len(chain) * 7.0 + 18.0) if (chain and role != "ligand") else 0.0
     return max(74.0, len(core) * 8.2 + 24.0 + extra)
 
@@ -274,39 +272,6 @@ def _new_stub_node(key, fragment, center, rect, direction, directional_ids, dire
     return node
 
 
-def _point_to_segment_dist(pt, a, b):
-    vx, vy = b[0] - a[0], b[1] - a[1]
-    v2 = vx * vx + vy * vy
-    if v2 < 1e-10:
-        return math.dist(pt, a)
-    t = max(0.0, min(1.0, ((pt[0] - a[0]) * vx + (pt[1] - a[1]) * vy) / v2))
-    return math.hypot(pt[0] - (a[0] + t * vx), pt[1] - (a[1] + t * vy))
-
-
-def _box_near_ribbon(box, ribbon_pts, segments, *, pad=16.0, skip_idx=None):
-    x0, y0, w, h = box
-    cx, cy = x0 + w * 0.5, y0 + h * 0.5
-    probes = (
-        (cx, cy),
-        (x0, y0), (x0 + w, y0), (x0, y0 + h), (x0 + w, y0 + h),
-        (cx, y0), (cx, y0 + h), (x0, cy), (x0 + w, cy),
-    )
-    for k in range(len(ribbon_pts) - 1):
-        if segments[k] != segments[k + 1]:
-            continue
-        if skip_idx is not None and (abs(k - skip_idx) <= 1 or abs(k + 1 - skip_idx) <= 1):
-            continue
-        a, b = ribbon_pts[k], ribbon_pts[k + 1]
-        if (max(a[0], b[0]) + pad < x0 or min(a[0], b[0]) - pad > x0 + w
-                or max(a[1], b[1]) + pad < y0 or min(a[1], b[1]) - pad > y0 + h):
-            continue
-        if _segment_box(a, b, (x0 - pad * 0.65, y0 - pad * 0.65, w + pad * 1.3, h + pad * 1.3)):
-            return True
-        if any(_point_to_segment_dist(pt, a, b) < pad for pt in probes):
-            return True
-    return False
-
-
 # ===========================================================================
 # Public dispatchers
 # ===========================================================================
@@ -344,11 +309,3 @@ def layout_peptide_editorial(model, width=1000, *, compact_receptors=True, show_
     options = _STRIP_STYLES.get(str(style), {})
     return layout_peptide_strip(model, width=width, compact_receptors=compact_receptors,
                                 show_index=show_index, detail_level=detail_level, **options)
-
-
-def layout_peptide_bipartite(model, width=1000, *, compact_receptors=True,
-                             consolidate_receptors=True, show_index=False, detail_level="auto"):
-    """Backward-compatible alias: the overview Interface Strip."""
-    return layout_peptide_editorial(model, width=width, compact_receptors=compact_receptors,
-                                    show_index=show_index, style="editorial_bipartite",
-                                    detail_level=detail_level)

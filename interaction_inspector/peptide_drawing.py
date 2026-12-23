@@ -131,12 +131,6 @@ def hydrophobic_ink(owner):
     return QtGui.QColor("#4ade80" if _is_dark(owner) else "#15803d")
 
 
-def ribbon_colors(dark):
-    """Neutral slate N->C gradient: cyan/teal is reserved for H-bond data ink."""
-    return (("#7b8799", "#93a0b3", "#aab6c8") if dark
-            else ("#64748b", "#7d8da3", "#97a5b8"))
-
-
 def _draw_arrowhead(painter, tip, from_pt, color, size=8.0, wing=3.9):
     dx, dy = tip.x() - from_pt.x(), tip.y() - from_pt.y()
     length = math.hypot(dx, dy)
@@ -423,79 +417,6 @@ class _ResidueTitleItem(_LabelItem):
             painter.drawText(crect, _QT.AlignCenter, self._chain_badge)
 
 
-class _RibbonItem(QtWidgets.QGraphicsItem):
-    """3D shaded N->C gradient ribbon representing the peptide's genuine 3D CA fold."""
-
-    def __init__(self, owner, points, trace_color="side_b", *, regional=False):
-        super().__init__()
-        self.owner = owner
-        self._pts = [_point(p) for p in points]
-        self._path = _trace_curve(self._pts)
-        self._trace_color = trace_color
-        self._regional = bool(regional)
-        self._pen = QtGui.QPen(_color(owner, trace_color), 8.8, _QT.SolidLine, _QT.RoundCap, _QT.RoundJoin)
-        self._bounds = self._path.boundingRect().adjusted(-14.0, -14.0, 14.0, 16.0)
-        self.setZValue(1)
-        self.setAcceptedMouseButtons(_QT.NoButton)
-        self.setData(0, "peptide_contour")
-
-    def pen(self):
-        return QtGui.QPen(self._pen)
-
-    def path(self):
-        return QtGui.QPainterPath(self._path)
-
-    def boundingRect(self):
-        return self._bounds
-
-    def paint(self, painter, option, widget=None):
-        painter.save()
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        dark = _is_dark(self.owner)
-        # 0. Crisp surface halo keeping nearby lines visually separated from ribbon
-        #    (scaffold ink must never outweigh contact data ink: tube 5.8 < contact 2.1x2+).
-        halo_col = QtGui.QColor(_surface_bg(self.owner))
-        painter.setBrush(_QT.NoBrush)
-        painter.setPen(QtGui.QPen(halo_col, 9.2, _QT.SolidLine, _QT.RoundCap, _QT.RoundJoin))
-        painter.drawPath(self._path)
-
-        # 1. Soft depth drop shadow
-        painter.save()
-        painter.translate(0.0, 1.6)
-        shadow = QtGui.QPen(QtGui.QColor(15, 23, 42, 36 if dark else 22), 6.4,
-                            _QT.SolidLine, _QT.RoundCap, _QT.RoundJoin)
-        painter.setPen(shadow)
-        painter.setBrush(_QT.NoBrush)
-        painter.drawPath(self._path)
-        painter.restore()
-
-        # 2. Smooth N->C 3D tube gradient
-        grad = QtGui.QLinearGradient(self._pts[0], self._pts[-1])
-        if self._regional:
-            base_c = _color(self.owner, self._trace_color)
-            grad.setColorAt(0.0, base_c.darker(115))
-            grad.setColorAt(0.5, base_c)
-            grad.setColorAt(1.0, base_c.lighter(118))
-        else:
-            c0, c1, c2 = ribbon_colors(dark)
-            grad.setColorAt(0.0, QtGui.QColor(c0))
-            grad.setColorAt(0.5, QtGui.QColor(c1))
-            grad.setColorAt(1.0, QtGui.QColor(c2))
-        tube_pen = QtGui.QPen(QtGui.QBrush(grad), 5.8, _QT.SolidLine, _QT.RoundCap, _QT.RoundJoin)
-        painter.setPen(tube_pen)
-        painter.drawPath(self._path)
-
-        # 3. Specular glossy ridge highlight
-        painter.save()
-        painter.translate(0.0, -1.2)
-        hi_pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 70 if dark else 100), 1.4,
-                            _QT.SolidLine, _QT.RoundCap, _QT.RoundJoin)
-        painter.setPen(hi_pen)
-        painter.drawPath(self._path)
-        painter.restore()
-        painter.restore()
-
-
 class _GapBridgeItem(QtWidgets.QGraphicsItem):
     """Subtle dashed bridge with residue-span pill for trimmed tails or skipped loops."""
 
@@ -688,26 +609,6 @@ class _StemItem(QtWidgets.QGraphicsItem):
         pen.setDashPattern([0.55, 2.85])
         painter.setPen(pen)
         painter.drawLine(a, b)
-
-
-class _ArcAnchorItem(QtWidgets.QGraphicsItem):
-    """Invisible geometric handle along a PoseView hydrophobic spline for edit dragging."""
-
-    def __init__(self, arc_points):
-        super().__init__()
-        pts = [_point(p) for p in arc_points]
-        self._pts = pts
-        self.start = pts[min(1, len(pts) - 1)]
-        self.end = pts[max(0, len(pts) - 2)]
-        self.setZValue(1)
-        self.setAcceptedMouseButtons(_QT.NoButton)
-        self.setData(0, "peptide_arc_anchor")
-
-    def boundingRect(self):
-        return QtCore.QRectF(self.start, self.end).normalized().adjusted(-4.0, -4.0, 4.0, 4.0)
-
-    def paint(self, painter, option, widget=None):
-        return
 
 
 class _AtomItem(QtWidgets.QGraphicsItem):
@@ -1103,7 +1004,7 @@ class PeptideContactItem(QtWidgets.QGraphicsPathItem):
         self.pair = (self.row["a_residue"], self.row["b_residue"])
         self.labels = []
         self.layer_dim = False
-        self._hyd_conn = bool(contact.get("hydrophobic_connected")) and not contact.get("hydrophobic_arc")
+        self._hyd_conn = bool(contact.get("hydrophobic_connected"))
         self._pill_start, self._pill_end = (bool(pill_ends[0]), bool(pill_ends[1])) if pill_ends else (False, False)
         self._arrow_to_start = False
         self._arrow_to_end = False
@@ -1112,12 +1013,10 @@ class PeptideContactItem(QtWidgets.QGraphicsPathItem):
         self._raw_start = QtCore.QPointF()
         self._raw_end = QtCore.QPointF()
         self._end_geom = None
-        self._arc_points = None
-        self._arc_path = None
         self._trim_start_rect = None
         self._trim_end_rect = None
         self._configure_semantics()
-        self._apply_points(contact["points"], contact.get("hydrophobic_arc"))
+        self._apply_points(contact["points"])
         self.setZValue(0)
         self.setCursor(_QT.PointingHandCursor)
         self.setAcceptedMouseButtons(_QT.LeftButton)
@@ -1143,53 +1042,45 @@ class PeptideContactItem(QtWidgets.QGraphicsPathItem):
             self._ring_start = len(lig_ids) >= 5
             self._ring_end = len(rec_ids) >= 5
 
-    def _apply_points(self, points, hydrophobic_arc=None):
+    def _apply_points(self, points):
         pts = [_point(p) for p in points]
         if not pts:
             raise ValueError("多肽图接触缺少路径。")
         self._raw_start, self._raw_end = pts[0], pts[-1]
         # Keep exact atom-to-atom endpoints in self.path() for drag/geometry contracts,
-        # while rendering the cleanly trimmed Bezier curve (or PoseView green spline).
+        # while rendering the cleanly trimmed Bezier curve.
         full_path, *_ = _smooth_contact_geometry(pts, 0.0, 0.0)
-        if hydrophobic_arc and len(hydrophobic_arc) >= 2:
-            self._arc_points = [_point(p) for p in hydrophobic_arc]
-            self._arc_path = _trace_curve(self._arc_points)
-            self._draw_path = self._arc_path
-            self._end_geom = None
-        else:
-            self._arc_points = None
-            self._arc_path = None
-            trim_s = 5.5 if self._ring_start else (1.5 if self._pill_start else 11.5)
-            trim_e = 5.5 if self._ring_end else (1.5 if self._pill_end else 11.5)
-            if len(pts) >= 2:
-                if not self._ring_start and not self._pill_start and self._trim_start_rect is not None:
-                    dx, dy = pts[1].x() - pts[0].x(), pts[1].y() - pts[0].y()
-                    dl = math.hypot(dx, dy)
-                    if dl > 1e-4:
-                        trim_s = max(trim_s, _rect_exit_trim(
-                            self._trim_start_rect, dx / dl, dy / dl, pad_x=3.5, pad_y=3.0, lo=11.5, hi=30.0
-                        ))
-                if not self._ring_end and not self._pill_end and self._trim_end_rect is not None:
-                    dx, dy = pts[-2].x() - pts[-1].x(), pts[-2].y() - pts[-1].y()
-                    dl = math.hypot(dx, dy)
-                    if dl > 1e-4:
-                        trim_e = max(trim_e, _rect_exit_trim(
-                            self._trim_end_rect, dx / dl, dy / dl, pad_x=3.5, pad_y=3.0, lo=11.5, hi=30.0
-                        ))
-            draw_path, s, s_from, e, e_from = _smooth_contact_geometry(pts, trim_s, trim_e)
-            self._draw_path = draw_path
-            self._end_geom = (s, s_from, e, e_from)
+        trim_s = 5.5 if self._ring_start else (1.5 if self._pill_start else 11.5)
+        trim_e = 5.5 if self._ring_end else (1.5 if self._pill_end else 11.5)
+        if len(pts) >= 2:
+            if not self._ring_start and not self._pill_start and self._trim_start_rect is not None:
+                dx, dy = pts[1].x() - pts[0].x(), pts[1].y() - pts[0].y()
+                dl = math.hypot(dx, dy)
+                if dl > 1e-4:
+                    trim_s = max(trim_s, _rect_exit_trim(
+                        self._trim_start_rect, dx / dl, dy / dl, pad_x=3.5, pad_y=3.0, lo=11.5, hi=30.0
+                    ))
+            if not self._ring_end and not self._pill_end and self._trim_end_rect is not None:
+                dx, dy = pts[-2].x() - pts[-1].x(), pts[-2].y() - pts[-1].y()
+                dl = math.hypot(dx, dy)
+                if dl > 1e-4:
+                    trim_e = max(trim_e, _rect_exit_trim(
+                        self._trim_end_rect, dx / dl, dy / dl, pad_x=3.5, pad_y=3.0, lo=11.5, hi=30.0
+                    ))
+        draw_path, s, s_from, e, e_from = _smooth_contact_geometry(pts, trim_s, trim_e)
+        self._draw_path = draw_path
+        self._end_geom = (s, s_from, e, e_from)
         self.setPath(full_path)
 
-    def set_endpoint_rects(self, start_rect=None, end_rect=None, points=None, hydrophobic_arc=None):
+    def set_endpoint_rects(self, start_rect=None, end_rect=None, points=None):
         self._trim_start_rect = start_rect
         self._trim_end_rect = end_rect
         if points is not None:
-            self._apply_points(points, hydrophobic_arc)
+            self._apply_points(points)
 
     def set_geometry(self, contact):
         """Update only path/number items during a drag; no scene reconstruction."""
-        self._apply_points(contact['points'], contact.get('hydrophobic_arc'))
+        self._apply_points(contact['points'])
         for label in self.labels:
             if label.mode in ('number', 'detail'):
                 label.setPos(_point(contact['label']))
@@ -1204,47 +1095,28 @@ class PeptideContactItem(QtWidgets.QGraphicsPathItem):
 
     def shape(self):
         stroker = QtGui.QPainterPathStroker()
-        stroker.setWidth(12. if self._arc_path is not None else 10.)
-        return stroker.createStroke(self._arc_path if self._arc_path is not None else self.path())
+        stroker.setWidth(10.)
+        return stroker.createStroke(self.path())
 
     def boundingRect(self):
-        if self._arc_path is not None:
-            return self._arc_path.boundingRect().adjusted(-12, -12, 12, 12)
         return super().boundingRect().adjusted(-12, -12, 12, 12)
 
     def refresh(self):
         selected = self.index == getattr(self.owner, "_selected_index", None)
         # Data ink must outweigh scaffold ink: contacts 2.1-2.3 px vs chemistry <= 1.9 px.
-        base_w = 2.3 if self._arc_path is not None else (1.8 if self.kind == "hydrophobic" else (2.3 if self.kind == "salt_bridge" else 2.1))
-        col = (hydrophobic_ink(self.owner)
-               if (self._arc_path is not None or self._hyd_conn) else self.owner.kind_color(self.kind))
+        base_w = 1.8 if self.kind == "hydrophobic" else (2.3 if self.kind == "salt_bridge" else 2.1)
+        col = hydrophobic_ink(self.owner) if self._hyd_conn else self.owner.kind_color(self.kind)
         pen = QtGui.QPen(col, (base_w + 0.75) if selected or self.hovered else base_w)
         # Keep canonical DotLine / DashLine semantics on self.pen().style()
         pen.setStyle(_QT.DotLine if self.status == "candidate" else _QT.DashLine)
         pen.setCapStyle(_QT.RoundCap)
         self.setPen(pen)
-        self.setZValue(2.5 if self._arc_path is not None else (1 if selected or self.hovered else 0))
+        self.setZValue(1 if selected or self.hovered else 0)
         for label in self.labels:
             label.update()
 
     def paint(self, painter, option, widget=None):
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        if self._arc_path is not None:
-            selected = self.index == getattr(self.owner, "_selected_index", None)
-            col = self.pen().color()
-            glow_col = QtGui.QColor(col)
-            glow_col.setAlpha(68 if (selected or self.hovered) else 30)
-            glow_pen = QtGui.QPen(glow_col, 8.2 if (selected or self.hovered) else 7.0,
-                                  _QT.SolidLine, _QT.RoundCap, _QT.RoundJoin)
-            painter.setPen(glow_pen)
-            painter.setBrush(_QT.NoBrush)
-            painter.drawPath(self._arc_path)
-            arc_pen = QtGui.QPen(self.pen())
-            if self.status != "candidate":
-                arc_pen.setDashPattern([9.5, 4.8])
-            painter.setPen(arc_pen)
-            painter.drawPath(self._arc_path)
-            return
         draw_pen = QtGui.QPen(self.pen())
         pattern = [3.2, 2.4] if (self._hyd_conn and self.status != "candidate") else _dash_pattern(self.kind, self.status)
         if pattern is not None:
@@ -1310,10 +1182,9 @@ class PeptideContactItem(QtWidgets.QGraphicsPathItem):
 
 class PeptideContactLabel(QtWidgets.QGraphicsItem):
     def __init__(self, owner, edge, position, *, mode="number", width=145, height=22, radius=14,
-                 hydrophobic_arc=False, halo=False):
+                 halo=False):
         super().__init__()
         self.owner, self.edge, self.mode, self.width, self.height = owner, edge, mode, float(width), float(height)
-        self.hydrophobic_arc = bool(hydrophobic_arc)
         self.halo = bool(halo) and mode == "number"
         self.inline_text = self._format_inline_text()
         num_font = _font(owner, 11.5)
@@ -1365,12 +1236,8 @@ class PeptideContactLabel(QtWidgets.QGraphicsItem):
         color = self.owner.kind_color(self.edge.kind)
         selected = self.edge.hovered or self.edge.index == getattr(self.owner, "_selected_index", None)
         if self.mode == "number":
-            if self.hydrophobic_arc and not selected:
-                # PoseView Style B: keep green hydrophobic spline crystal-clear when idle;
-                # hover/select reveals distance cleanly and clicks still open contact detail.
-                return
             rect = self.label_rect
-            if self.hydrophobic_arc or self.edge._hyd_conn:
+            if self.edge._hyd_conn:
                 color = hydrophobic_ink(self.owner)
             if self.halo and not selected:
                 # Canvas-halo chip: crisp text with a 3 px background stroke, no box clutter.
@@ -2081,11 +1948,6 @@ class _FragmentGroup(QtWidgets.QGraphicsItemGroup):
                 part.addRoundedRect(item._rect.adjusted(-2,-2,2,2),item._rect.height()/2.+2.,item._rect.height()/2.+2.)
             else:continue
             outline.addPath(item.mapToParent(part))
-        if getattr(self, "_arc_hit_points", None):
-            arc_p = _trace_curve(self._arc_hit_points)
-            stroke = QtGui.QPainterPathStroker(); stroke.setWidth(14.)
-            stroke.setCapStyle(_QT.RoundCap)
-            outline.addPath(stroke.createStroke(arc_p))
         self._outline=outline
 
     def shape(self):
@@ -2326,22 +2188,16 @@ def render_peptide_scene(owner, plan):
             trace_segments.append([])
         trace_segments[-1].append(point)
     editorial = plan.get("diagram_style") == "editorial" or bool(plan.get("spine"))
-    ribbon_3d = plan.get("ribbon_style") == "gradient_3d"
     if not plan.get("spine"):
         for gap in plan.get("trace_gaps", ()):
             if gap.get("start") is not None and gap.get("end") is not None:
                 scene.addItem(_GapBridgeItem(owner, gap["start"], gap["end"], gap.get("label", "")))
         for segment in trace_segments:
             if len(segment) > 1:
-                if ribbon_3d:
-                    item = _RibbonItem(owner, [p["point"] for p in segment], trace_color,
-                                       regional=same_chain_region)
-                    scene.addItem(item)
-                else:
-                    item = scene.addPath(_trace_curve([p["point"] for p in segment]), QtGui.QPen(_color(owner, trace_color), 2.8))
-                    item.setData(0, "peptide_contour")
-                    item.setZValue(1)
-                    item.setAcceptedMouseButtons(_QT.NoButton)
+                item = scene.addPath(_trace_curve([p["point"] for p in segment]), QtGui.QPen(_color(owner, trace_color), 2.8))
+                item.setData(0, "peptide_contour")
+                item.setZValue(1)
+                item.setAcceptedMouseButtons(_QT.NoButton)
                 if trace_side in ("A", "B"):
                     item.setData(1, trace_side)
                     item.setToolTip(_tooltip([role_labels[trace_side], "所显示区域的主链轮廓"]))
@@ -2373,10 +2229,7 @@ def render_peptide_scene(owner, plan):
         spine_color = _color(owner, trace_color) if regional and trace_side in ("A", "B") else None
         for segment in spine.get("segments", ()):
             if len(segment) > 1:
-                if spine.get("style") == "ribbon":
-                    scene.addItem(_RibbonItem(owner, list(segment), trace_color, regional=same_chain_region))
-                else:
-                    scene.addItem(_SpineItem(owner, segment, closed=bool(spine.get("closed")), color=spine_color))
+                scene.addItem(_SpineItem(owner, segment, closed=bool(spine.get("closed")), color=spine_color))
         for gap in spine.get("gaps", ()):
             if gap.get("start") is not None and gap.get("end") is not None:
                 scene.addItem(_GapBridgeItem(owner, gap["start"], gap["end"], gap.get("label", "")))
@@ -2419,8 +2272,8 @@ def render_peptide_scene(owner, plan):
             scene.addItem(pill)
             fragment_items.append(pill)
             node_items[occurrence] = pill
-            # Keep hidden _AtomItem instances in atom_items (matching hydrophobic_arc)
-            # so callers expecting _AtomItem.atom never crash on _PillNodeItem.
+            # Keep hidden _AtomItem instances in atom_items so callers
+            # expecting _AtomItem.atom never crash on _PillNodeItem.
             for aid, atom in atoms.items():
                 hidden_atom = _AtomItem(owner, atom, 0, hidden=True)
                 hidden_atom.setPos(_point(positions[aid]))
@@ -2439,15 +2292,10 @@ def render_peptide_scene(owner, plan):
             fragment_groups[occurrence] = pill_group
             continue
         hidden_ids = set() if detail else {str(i) for i in entry.get("hidden_atom_ids", ()) if str(i) in atoms}
-        hydrophobic_only = (not detail) and entry.get("poseview_mode") == "hydrophobic_arc"
-        visible_atoms = {} if hydrophobic_only else {aid: atom for aid, atom in atoms.items() if aid not in hidden_ids}
-        if not visible_atoms and not hydrophobic_only:
+        visible_atoms = {aid: atom for aid, atom in atoms.items() if aid not in hidden_ids}
+        if not visible_atoms:
             hidden_ids = set()
             visible_atoms = dict(atoms)
-        if not detail and hydrophobic_only and entry.get("arc_points") and len(entry["arc_points"]) >= 2:
-            arc_handle = _ArcAnchorItem(entry["arc_points"])
-            scene.addItem(arc_handle)
-            fragment_items.append(arc_handle)
         degree = defaultdict(int)
         valid_bonds = []
         vis_nbrs = defaultdict(list)
@@ -2641,8 +2489,6 @@ def render_peptide_scene(owner, plan):
                 scene.addItem(badge_item)
                 fragment_items.append(badge_item)
             group=_FragmentGroup(owner,entry)
-            if hydrophobic_only and entry.get("arc_points"):
-                group._arc_hit_points = list(entry["arc_points"])
             # Preserve exact creation/stack order in O(k) without O(N^2) scene scans.
             scene.addItem(group)
             for item in fragment_items:
@@ -2670,8 +2516,6 @@ def render_peptide_scene(owner, plan):
             return best[1] if best is not None else None
 
         for contact in contacts:
-            if contact.get("hydrophobic_arc"):
-                continue
             pts = contact.get("points") or ()
             if len(pts) < 2:
                 continue
@@ -2681,9 +2525,7 @@ def render_peptide_scene(owner, plan):
             s_rect = _endpoint_rect_for(pts[0], lig_ids)
             e_rect = _endpoint_rect_for(pts[-1], rec_ids)
             if s_rect is not None or e_rect is not None:
-                edges[int(contact["index"])].set_endpoint_rects(
-                    s_rect, e_rect, pts, contact.get("hydrophobic_arc")
-                )
+                edges[int(contact["index"])].set_endpoint_rects(s_rect, e_rect, pts)
 
     for contact in contacts:
         edge = edges[int(contact["index"])]
@@ -2696,7 +2538,6 @@ def render_peptide_scene(owner, plan):
             owner, edge, contact["label"],
             mode="detail" if detail else "number",
             radius=contact.get("radius", 14),
-            hydrophobic_arc=bool(not detail and contact.get("hydrophobic_arc")),
             halo=bool(not detail and contact.get("halo_pill")),
         )
         scene.addItem(label)
@@ -2740,6 +2581,6 @@ def render_peptide_scene(owner, plan):
                 node_items=node_items, number_items=number_items, fragment_groups=fragment_groups, fragments=len(plan.get("fragments", [])))
 
 
-EXPORT_PAINT_TYPES = (_LabelItem, _AtomItem, _BondItem, _RibbonItem, _StemItem, _GapBridgeItem,
+EXPORT_PAINT_TYPES = (_LabelItem, _AtomItem, _BondItem, _StemItem, _GapBridgeItem,
                       PeptideContactItem, PeptideContactLabel, _PillNodeItem,
                       _HydrophobicBadgeItem, _SpineItem, _TopologyArcItem, _FoldInsetItem)

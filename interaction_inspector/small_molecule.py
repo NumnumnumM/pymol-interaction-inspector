@@ -18,15 +18,13 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 import math
 
-from .diagram_routes import (pair_metrics, route_metrics, obstacle_counts,
-                             path_bends, _EPS, _layout_checkpoint)
-from .diagram_placement import (swapped_orders, search_assignments,
-                                choose_routed_assignment, optimize_cyclic_order_2opt)
-from .ligand_layout import residue_key, _acyclic_bridges
+from .diagram_routes import route_metrics, obstacle_counts, path_bends, _layout_checkpoint
+from .diagram_placement import choose_routed_assignment, optimize_cyclic_order_2opt
+from .ligand_layout import _acyclic_bridges
 from .peptide_model import _atoms, _heavy, _group_residues, _order_map, _fragment
 from .peptide_layout import (_NoSpace, _box, _mean, _overlap, _inside, _number,
                              _caption, _new_fragment, _resolve_nodes, _place_titles,
-                             _endpoints, _endpoints_for_nodes, _segment_box, _detail,
+                             _endpoints_for_nodes, _segment_box, _detail,
                              _relax_circular_arc_positions, _route_and_label_contacts,
                              _radial_compact_nodes, _translate_plan_elements,
                              _content_bbox, _fragment_memo_scope, _copy_node, _move)
@@ -781,27 +779,6 @@ class _LazySlotCache:
 
     def get_copy(self, key, slot):
         return _copy_node(self[key, slot])
-
-
-def _contour_neighbours(order):
-    """Yield 2-swaps, adjacent 3-cycles, and cyclic shifts for contour slot search."""
-    order = tuple(order)
-    seen = set()
-    for trial in swapped_orders(order):
-        if trial not in seen:
-            seen.add(trial)
-            yield trial
-    n = len(order)
-    if n >= 3:
-        for i in range(n):
-            j, k = (i + 1) % n, (i + 2) % n
-            for perm in ((order[j], order[k], order[i]), (order[k], order[i], order[j])):
-                lst = list(order)
-                lst[i], lst[j], lst[k] = perm
-                trial = tuple(lst)
-                if trial not in seen:
-                    seen.add(trial)
-                    yield trial
 
 
 def _work_canvas(width, height, *, receptor_count=0, extra_radius=0.0):

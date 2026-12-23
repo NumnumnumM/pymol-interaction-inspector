@@ -557,23 +557,6 @@ def _route(start, end, avoid, width, height):
     return [start, end]
 
 
-def _rank_label_routes(proposals, start, end, avoid, width, height, midpoint):
-    """Evaluate a bounded local/old-best shortlist using actual routed lengths."""
-    short = sorted(proposals, key=lambda c: math.dist(c[1], midpoint))[:12]
-    short += sorted(proposals, key=lambda c: c[0])[:4]
-    seen, ranked = set(), []
-    for candidate in short:
-        old_score, location, _box_rect = candidate
-        if location in seen:
-            continue
-        seen.add(location)
-        route = _route(start, location, avoid, width, height)+_route(location, end, avoid, width, height)[1:]
-        blocked = sum(_segment_box(a, b, obstacle) for a, b in zip(route, route[1:]) for obstacle in avoid)
-        length = sum(math.dist(a, b) for a, b in zip(route, route[1:]))
-        ranked.append(((blocked, length+.35*math.dist(location, midpoint), old_score), candidate, route))
-    return ranked
-
-
 def _project_trace(model, rect):
     source = [p for p in model.get("outline", []) if len(p.get("point", ())) == 2]
     if not source:
@@ -1196,7 +1179,7 @@ def _peptide_assignments_impl(model, width, height):
                     if ax1 + eps < bx0 or bx1 + eps < ax0 or ay1 + eps < by0 or by1 + eps < ay0:
                         continue
                     cross_total += crossings(ai, paths[j])
-            value = (cross_total, sum(math.dist(a, b) for a, b in paths))
+            value = (cross_total, round(sum(math.dist(a, b) for a, b in paths), 6))
             scores[state] = value
         else:
             value = port_objective(paths)
@@ -1284,25 +1267,6 @@ def _endpoints_for_nodes(row, ligand, receptor):
     if rec_pill:
         e = _rect_border_anchor(receptor["bounds"], s)
     return s, e
-
-
-def _point_along_path(points, fraction):
-    """Return exact interpolated (x, y) at arc-length fraction t in [0, 1]."""
-    if len(points) == 1:
-        return tuple(points[0])
-    lengths = [0.0]
-    for a, b in zip(points, points[1:]):
-        lengths.append(lengths[-1] + math.dist(a, b))
-    total = lengths[-1]
-    if total <= 1e-12:
-        return tuple(points[0])
-    target = max(0.0, min(1.0, float(fraction))) * total
-    hi = min(len(lengths) - 1, max(1, bisect.bisect_left(lengths, target)))
-    lo = hi - 1
-    seg = lengths[hi] - lengths[lo]
-    local_t = (target - lengths[lo]) / seg if seg > 1e-12 else 0.0
-    a, b = points[lo], points[hi]
-    return (a[0] + (b[0] - a[0]) * local_t, a[1] + (b[1] - a[1]) * local_t)
 
 
 def _symmetric_micro_arc(start, end, arch_height):

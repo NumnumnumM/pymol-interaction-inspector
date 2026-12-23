@@ -2,8 +2,6 @@
 from collections import defaultdict
 from copy import deepcopy
 
-from .qt_compat import QtWidgets
-
 from . import bridge, __version__
 from .report import referenced_atom_ids
 from .workspaces import workspace_identity

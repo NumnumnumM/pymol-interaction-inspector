@@ -17,7 +17,7 @@ from .ensemble_chart_data import (
 from .stage_controls import EnsembleHotspotController
 from .ensemble_charts import EnsembleReportCanvas
 from .ensemble_widgets import (
-    DistanceEvolutionPanel, FrequencyBarDelegate, NumericTableItem, TypeBadgeDelegate,
+    DistanceEvolutionPanel, FrequencyBarDelegate, TypeBadgeDelegate,
     _FREQ_ROLE, _KIND_ROLE, _ROW_ROLE, _STATUS_ROLE,
 )
 from .trajectory_reader import TrajectoryReader

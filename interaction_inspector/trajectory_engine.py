@@ -8,13 +8,12 @@ Only the chemical plan is reused; geometry and its warnings remain per-frame.
 
 from collections import defaultdict
 from contextlib import contextmanager
-from itertools import product
 import math
 from types import MappingProxyType
 
 from . import engine
 from .coordinate_block import _ROW, _numpy
-from .trajectory_data import SealedAtoms, sealed_input, sealed_prepared
+from .trajectory_data import sealed_input, sealed_prepared
 
 
 _SCALARS = {str, int, float, bool, bytes, type(None)}

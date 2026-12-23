@@ -1,5 +1,4 @@
 """Batch multi-ligand / multi-pose analysis wizard feeding directly into FingerprintDialog."""
-from contextlib import ExitStack
 
 from pymol import cmd
 

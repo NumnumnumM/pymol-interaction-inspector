@@ -1,5 +1,4 @@
 """Latest-request-only detached layout jobs. Qt painting stays on its thread."""
-from copy import deepcopy
 from queue import SimpleQueue, Empty
 from threading import Thread
 from contextvars import ContextVar

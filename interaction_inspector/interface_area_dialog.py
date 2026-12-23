@@ -6,7 +6,7 @@ from pymol import cmd
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .interface_area import compute_interface_area, export_interface_area
 from .science_job import ScienceJob
-from .theme import PluginTheme, PANEL_STYLE, host_background
+from .theme import PluginTheme, host_background
 from .controls import install_control_style, ChevronDoubleSpinBox, TargetComboBox, line_icon
 from .fluent import install_fluent
 from .structure_guard import check_signature, _pause_undo

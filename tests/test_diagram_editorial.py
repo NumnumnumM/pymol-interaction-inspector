@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 
 from interaction_inspector import i18n
 from interaction_inspector.diagram_edit import DiagramEditor, FragmentDragPreview
-from interaction_inspector.diagram_editorial import _box_near_ribbon, poseview_stub_hidden_ids
+from interaction_inspector.diagram_editorial import poseview_stub_hidden_ids
 from interaction_inspector.diagram_routes import route_metrics
 from interaction_inspector.diagram_titles import (
     title_is_adjacent,
@@ -19,7 +19,7 @@ from interaction_inspector.diagram_titles import (
     title_is_outward,
 )
 from interaction_inspector.ligand_layout import ligand_candidates
-from interaction_inspector.peptide_layout import layout_peptide
+from interaction_inspector.peptide_layout import layout_peptide, _segment_box
 from interaction_inspector.peptide_model import build_peptide_model, peptide_candidates
 from interaction_inspector.small_molecule import build_small_molecule_model, layout_small_molecule
 from tests.test_diagram_compact_layout import (
@@ -37,7 +37,6 @@ try:
         _FoldInsetItem,
         _GapBridgeItem,
         _PillNodeItem,
-        _RibbonItem,
         _SpineItem,
         _StemItem,
     )
@@ -282,8 +281,11 @@ class EditorialLayoutAlgorithmTests(unittest.TestCase):
             # In L1 functional strip mode: peptide CA side chains anchor to the sequence spine,
             # directional receptors place outward adjacent titles, hydrophobic receptors render as pills,
             # and non-straddling peptide chemical side chains stay clear of spine wire segments.
-            spine_pts = [pt for seg in plan["spine"]["segments"] for pt in seg]
-            spine_segs = [si for si, seg in enumerate(plan["spine"]["segments"]) for _ in seg]
+            spine_edges = [
+                (a, b)
+                for seg in plan["spine"]["segments"]
+                for a, b in zip(seg, seg[1:])
+            ]
             for node in plan["fragments"]:
                 title = node["title"]
                 body, caption = node["bounds"], title["bounds"]
@@ -300,8 +302,9 @@ class EditorialLayoutAlgorithmTests(unittest.TestCase):
                     self.assertEqual(title["placement"], "inward")
                     self.assertTrue(title_is_inward(body, caption, center), node["key"])
                     if not node.get("straddle"):
+                        padded = (body[0] - 4.0, body[1] - 4.0, body[2] + 8.0, body[3] + 8.0)
                         self.assertFalse(
-                            _box_near_ribbon(body, spine_pts, spine_segs, pad=6.0, skip_idx=None),
+                            any(_segment_box(a, b, padded) for a, b in spine_edges),
                             f"Peptide side chain overlaps spine: {node['key']}",
                         )
                 elif node.get("display_mode") == "pill":

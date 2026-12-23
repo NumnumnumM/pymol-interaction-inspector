@@ -13,25 +13,6 @@ _ROW_ROLE = QtCore.Qt.UserRole
 _FREQ_ROLE = QtCore.Qt.UserRole + 1
 _KIND_ROLE = QtCore.Qt.UserRole + 2
 _STATUS_ROLE = QtCore.Qt.UserRole + 3
-_SORT_ROLE = QtCore.Qt.UserRole + 4
-
-
-class NumericTableItem(QtWidgets.QTableWidgetItem):
-    """QTableWidgetItem that sorts by a stored numeric key rather than formatted text."""
-
-    def __init__(self, text, sort_value):
-        super().__init__(str(text))
-        self.setData(_SORT_ROLE, sort_value)
-
-    def __lt__(self, other):
-        a = self.data(_SORT_ROLE)
-        b = other.data(_SORT_ROLE) if isinstance(other, QtWidgets.QTableWidgetItem) else None
-        if a is not None and b is not None:
-            try:
-                return float(a) < float(b)
-            except (TypeError, ValueError):
-                pass
-        return super().__lt__(other)
 
 
 class TypeBadgeDelegate(QtWidgets.QStyledItemDelegate):

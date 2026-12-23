@@ -1,6 +1,6 @@
 """Small native view navigation and an explicit summary of active filters."""
 
-from .qt_compat import QtCore, QtGui, QtWidgets
+from .qt_compat import QtCore, QtWidgets
 
 
 _VIEWS = (("pair", "残基对"), ("contact", "接触"), ("diagram", "二维图"))

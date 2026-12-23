@@ -367,13 +367,6 @@ def _node_ink_body(node):
         return [('rect', tuple(rect), 'structures')]
     atoms={str(a['id']):a for a in node['fragment'].get('atoms',())}
     hidden={str(i) for i in node.get('hidden_atom_ids',())}
-    if node.get('poseview_mode') == 'hydrophobic_arc' and node.get('arc_points'):
-        pts = node['arc_points']
-        shapes = [('line', (*a, *b, 3.0), 'structures') for a, b in zip(pts, pts[1:])]
-        title = node.get('title') or {}
-        if title.get('bounds'):
-            shapes.append(('rect', tuple(title['bounds']), 'titles'))
-        return shapes
     positions={str(k):p for k,p in node['positions'].items() if str(k) not in hidden}
     if not positions:
         positions={str(k):p for k,p in node['positions'].items()}
@@ -519,7 +512,7 @@ def _deform(contact,left_delta,right_delta,width,height):
     # project replay therefore use the same absolute deformation, and moving
     # back can reveal bends/labels that temporarily reached the canvas edge.
     origin=contact.get('_edit_origin') or {key:deepcopy(contact[key]) for key in
-            ('points','label','label_bounds','number_leader','number_offset','hydrophobic_arc') if key in contact}
+            ('points','label','label_bounds','number_leader','number_offset') if key in contact}
     previous=contact.get('_edit_delta',((0.,0.),(0.,0.)))
     left_delta=tuple(a+b for a,b in zip(previous[0],left_delta))
     right_delta=tuple(a+b for a,b in zip(previous[1],right_delta))
@@ -537,19 +530,12 @@ def _deform(contact,left_delta,right_delta,width,height):
     label=(label[0]+x-box[0],label[1]+y-box[1])
     result=dict(contact,points=points,label=label,label_bounds=(x,y,*old[2:]),_edit_progress=progress,
                 _edit_origin=origin,_edit_delta=(left_delta,right_delta))
-    if origin.get('hydrophobic_arc'):
-        adx = right_delta[0] if any(right_delta) else left_delta[0]
-        ady = right_delta[1] if any(right_delta) else left_delta[1]
-        result['hydrophobic_arc'] = [clip((p[0] + adx, p[1] + ady)) for p in origin['hydrophobic_arc']]
-        arc_mid = result['hydrophobic_arc'][len(result['hydrophobic_arc']) // 2]
-        result['label'] = arc_mid
-        result['label_bounds'] = (arc_mid[0] - old[2] * 0.5, arc_mid[1] - old[3] * 0.5, old[2], old[3])
     result.pop('number_leader',None);result.pop('number_offset',None)
     if origin.get('number_leader'):
         leader=[clip(shifted(p,t)) for p,t in zip(origin['number_leader'],progress['leader'])]
         leader[-1]=label
         result.update(number_offset=True,number_leader=leader)
-    elif not origin.get('hydrophobic_arc'):
+    else:
         distance,projection=_nearest_path(label,points)
         if distance>1.:
             result.update(number_offset=True,number_leader=[projection,label])
@@ -583,8 +569,6 @@ def apply_positions(base, offsets, straight=()):
                 node['pill_rect']=(pr[0]+delta[0],pr[1]+delta[1],pr[2],pr[3])
             for badge in node.get('hydrophobic_badges') or ():
                 _shift_badge(badge,*delta)
-            if node.get('arc_points'):
-                node['arc_points'] = [(p[0]+delta[0], p[1]+delta[1]) for p in node['arc_points']]
             if node.get('ribbon_stem'):
                 sa, sb = node['ribbon_stem']
                 node['ribbon_stem'] = ((sa[0]+delta[0], sa[1]+delta[1]), (sb[0]+delta[0], sb[1]+delta[1]))

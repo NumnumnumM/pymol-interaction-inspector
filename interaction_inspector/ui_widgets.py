@@ -935,10 +935,6 @@ class _RowNavigation(QtCore.QObject):
         return False
 
 
-def _quoted(text):
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
 def _readings(row):
     """Label each measurement according to its endpoints and its vertex."""
     kind = row["type"]

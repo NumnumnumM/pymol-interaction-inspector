@@ -861,25 +861,6 @@ _app_filter = None
 _pending_retranslate = set()
 
 
-def _is_plugin_widget(obj):
-    if QtWidgets is None or not isinstance(obj, QtWidgets.QWidget):
-        return False
-    cur = obj
-    depth = 0
-    while cur is not None and depth < 12:
-        if getattr(cur, "_ii_i18n_binder_ref", None) is not None:
-            return True
-        name = cur.objectName() or ""
-        if name.startswith("ii") and len(name) > 2 and name[2].isupper():
-            return True
-        mod = type(cur).__module__ or ""
-        if mod.startswith("interaction_inspector."):
-            return True
-        cur = cur.parentWidget()
-        depth += 1
-    return False
-
-
 def _schedule_retranslate(widget):
     if widget is None or QtCore is None or is_default_language():
         return
@@ -904,18 +885,6 @@ def _schedule_retranslate(widget):
         QtCore.QTimer.singleShot(_LAYOUT_RETRANSLATE_DELAY_MS, _run)
     except Exception:
         _pending_retranslate.discard(wid)
-
-
-class _AppI18nEventFilter(_QObjectBase):
-    """Subtree binders now handle all plugin widgets; retained only for API compatibility."""
-
-    def eventFilter(self, obj, event):
-        return False
-
-
-def _ensure_app_filter():
-    # Intentionally a no-op: subtree _LiveI18nBinder instances avoid app-wide dispatch overhead.
-    return
 
 
 def install_live_i18n(widget, on_change=None):

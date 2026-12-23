@@ -4,7 +4,6 @@ The chemical graph is a detached analysis snapshot. No PyMOL commands or chemica
 perception run while painting, filtering, selecting, or exporting the diagram.
 """
 
-from collections import defaultdict
 from copy import deepcopy
 import inspect
 import json
@@ -18,31 +17,20 @@ from .qt_compat import QtCore, QtGui, QtWidgets, event_posf, event_global_pos
 
 from .bridge import COLORS
 from .evidence import _NAMES
-from .ligand_layout import (layout_molecule, ligand_candidates, prepare_chemical_structure,
-                            single_region_candidate)
+from .ligand_layout import ligand_candidates, prepare_chemical_structure, single_region_candidate
 from .peptide_model import peptide_candidates, build_peptide_model
 from .peptide_layout import layout_peptide
-from .peptide_drawing import render_peptide_scene, apply_focus, layer_includes, ribbon_colors
+from .peptide_drawing import render_peptide_scene, apply_focus
 from .small_molecule import build_small_molecule_model, layout_small_molecule
 from .diagram_regions import annotate_region_model, annotate_region_plan
 from .theme import _legible
 from .controls import TargetComboBox, DiagramBackButton, ActionButton, line_icon
-from .diagram_window import DiagramWindow, DiagramProgress, EditDragViewMixin
+from .diagram_window import DiagramWindow, DiagramProgress
 from .diagram_edit import (DiagramEditor, FragmentDragPreview, bind_occurrences,
                           visible_plan, layout_snapshot)
 from .diagram_job import LayoutJob, report_layout_stage
 from .diagram_edit_controls import DiagramEditControls
-from .diagram_items import (
-    _ELEMENT_COLORS,
-    _AtomItem,
-    _BondItem,
-    _ContactItem,
-    _DiagramView,
-    _ResidueItem,
-    _charge,
-    _short,
-    _tooltip,
-)
+from .diagram_items import _DiagramView, _ResidueItem, _short
 
 
 _QT = QtCore.Qt
@@ -967,23 +955,19 @@ class LigandDiagram(QtWidgets.QWidget):
         rows_all = model.get("rows", ())
         kinds = [(kind, sum(1 for row in rows_all if row["type"] == kind)) for kind in COLORS]
         kinds = [(kind, cnt) for kind, cnt in kinds if cnt > 0]
-        has_hyd_arc = any(c.get("hydrophobic_arc") or c.get("hydrophobic_connected") for c in plan.get("contacts", ()))
+        has_hyd_conn = any(c.get("hydrophobic_connected") for c in plan.get("contacts", ()))
         dark_bg = self.theme and self.theme.values.get("base", "#333333").lower() in ("#1e1e1e", "#202020", "#222222", "#333333")
         hyd_col = "#4ade80" if dark_bg else "#15803d"
         type_legend = "　".join("<span style='color:{}'>{}{} {} ({})</span>".format(
-            hyd_col if (kind == "hydrophobic" and has_hyd_arc) else self.kind_color(kind).name(),
-            "⌒" if (kind == "hydrophobic" and has_hyd_arc) else "┄",
+            hyd_col if (kind == "hydrophobic" and has_hyd_conn) else self.kind_color(kind).name(),
+            "⌒" if (kind == "hydrophobic" and has_hyd_conn) else "┄",
             "▸" if kind in ("hbond", "halogen_bond") else "",
             escape(_NAMES.get(kind, kind)), cnt) for kind, cnt in kinds)
-        ribbon_hex = ribbon_colors(bool(dark_bg))[1]
         if plan.get("spine"):
             spine_hex = "#94a3b8" if dark_bg else "#64748b"
             ribbon_chip = "<span style='color:{}'>━</span> 多肽序列主脊 (N→C)".format(spine_hex)
             type_legend = (type_legend + "　" + ribbon_chip) if type_legend else ribbon_chip
             self.disclaimer.setText(_STRIP_DISCLAIMER)
-        elif plan.get("ribbon_style") == "gradient_3d" and plan.get("trace"):
-            ribbon_chip = "<span style='color:{}'>━</span> 多肽真形主链 (N→C)".format(ribbon_hex)
-            type_legend = (type_legend + "　" + ribbon_chip) if type_legend else ribbon_chip
         region_legend = self.region_legend_html()
         self.legend.setText((region_legend + "<br>" if region_legend else "") + type_legend
                             + ("<br>虚线：符合判据　点线：候选　箭头：供体 → 受体" if kinds else ""))
@@ -1549,10 +1533,6 @@ class LigandDiagram(QtWidgets.QWidget):
         if emit:
             self.overview_requested.emit()
 
-    def show_peptide_detail(self):
-        if self._peptide_detail_index is None and self._selected_index is not None:
-            self.activate_peptide_contact(self._selected_index)
-
     def view_state(self):
         center = self.view.mapToScene(self.view.viewport().rect().center())
         camera = self._pending_restore_camera if self._pending_restore_camera and not self.has_diagram() else {}
@@ -1665,52 +1645,6 @@ class LigandDiagram(QtWidgets.QWidget):
                      self._diagram_style, self._detail_level)
             self._expanded_dialog.sync_context(token)
 
-    def _build_contacts(self, points, rows, channels, anchors, others):
-        if not points:
-            return
-        left, right = min(p.x() for p in points.values()), max(p.x() for p in points.values())
-        low, high = min(p.y() for p in points.values()), max(p.y() for p in points.values())
-        pair_anchors = {}
-        for pair in self.pair_indices:
-            items = [point for channel, locations in anchors.items() if channel[0] == pair for point in locations]
-            pair_anchors[pair] = QtCore.QPointF(sum(p.x() for p in items)/len(items), sum(p.y() for p in items)/len(items)) if items else QtCore.QPointF()
-        # Balance two flanking columns. Assignment follows attachment positions,
-        # while each column is sorted vertically to reduce interaction crossings.
-        ordered = sorted(self.pair_indices, key=lambda p: (pair_anchors[p].x(), others[p], p))
-        split = (len(ordered)+1)//2
-        columns = (ordered[:split], ordered[split:])
-        for side, pairs in enumerate(columns):
-            pairs.sort(key=lambda p: (pair_anchors[p].y(), others[p], p))
-            span = max(high-low, (len(pairs)-1)*56)
-            for number, pair in enumerate(pairs):
-                y = (low+high)/2 - span/2 + (span*number/max(1, len(pairs)-1) if len(pairs)>1 else span/2)
-                x = left-158 if side == 0 else right+46
-                members = self.pair_indices[pair]
-                kinds = list(dict.fromkeys(rows[i]["type"] for i in members))
-                detail = (_NAMES.get(kinds[0], kinds[0]) if len(kinds) == 1 else "{} 类接触".format(len(kinds)))
-                detail += "·{:.1f}Å".format(min(rows[i]["distance"] for i in members))
-                item = _ResidueItem(self, pair, _short(others[pair]), detail)
-                item.setPos(x, y-22)
-                item.setToolTip(_tooltip([others[pair], "{} 条记录；点击联动整个残基对。".format(len(members)),
-                                          "再次点击返回原视图。"] + ["{} · {:.2f} Å · {}".format(_NAMES.get(rows[i]["type"], rows[i]["type"]), rows[i]["distance"], "候选" if rows[i]["status"] == "candidate" else "符合判据") for i in members]))
-                self.scene.addItem(item)
-                self.node_items[pair] = item
-                groups = [channel for channel in channels if channel[0] == pair]
-                groups.sort(key=lambda c: (list(COLORS).index(c[1]) if c[1] in COLORS else 99, c[2]))
-                self.pair_edges[pair] = []
-                for channel_number, channel in enumerate(groups):
-                    members = channels[channel]
-                    locations = anchors[channel]
-                    start = QtCore.QPointF(sum(p.x() for p in locations)/len(locations), sum(p.y() for p in locations)/len(locations)) if locations else QtCore.QPointF()
-                    end = QtCore.QPointF(x+112 if side == 0 else x, y+(channel_number-(len(groups)-1)/2)*9)
-                    path = QtGui.QPainterPath(start)
-                    path.lineTo(end)
-                    edge = _ContactItem(self, pair, channel[1], channel[2], members, path)
-                    edge.setToolTip(_tooltip([others[pair], _NAMES.get(channel[1], channel[1]) + (" · 候选" if channel[2] == "candidate" else " · 符合判据"),
-                                              "{} 条记录；点击定位，再次点击返回。".format(len(members))] + ["{:.2f} Å".format(rows[i]["distance"]) for i in members]))
-                    self.scene.addItem(edge)
-                    self.pair_edges[pair].append(edge)
-
     def _update_highlights(self):
         for edges in self.pair_edges.values():
             for edge in edges:
@@ -1802,21 +1736,6 @@ class LigandDiagram(QtWidgets.QWidget):
             return
         position = pairs.index(self._selected_pair) if self._selected_pair in pairs else (-1 if direction > 0 else 0)
         self.activate_pair(pairs[(position+direction) % len(pairs)], toggle=False)
-
-    def pair_point(self, pair):
-        edges = self.pair_edges.get(pair, [])
-        return edges[0].path().pointAtPercent(.7) if edges else QtCore.QPointF()
-
-    def contact_point(self, source_index):
-        for edges in self.pair_edges.values():
-            for edge in edges:
-                if source_index in edge.indices:
-                    for fraction in (.7, .85, .5, .95):
-                        point = edge.path().pointAtPercent(fraction)
-                        if self.scene.itemAt(point, self.view.transform()) is edge:
-                            return point
-                    return edge.path().pointAtPercent(.7)
-        return QtCore.QPointF()
 
     def _position_zoom_overlay(self):
         if not hasattr(self, "zoom_overlay"):

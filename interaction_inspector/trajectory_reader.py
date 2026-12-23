@@ -4,7 +4,6 @@ All native calls belong to the constructing thread. Fast frames share only
 immutable chemistry and take fresh native coordinates. Arbitrary selections,
 discrete objects and normalized overlapping targets use the exact bridge.
 """
-from copy import deepcopy
 import hashlib
 import json
 from operator import itemgetter

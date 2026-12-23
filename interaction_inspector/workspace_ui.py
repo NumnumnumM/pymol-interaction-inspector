@@ -5,7 +5,7 @@ from pymol import cmd
 from .qt_compat import QtCore
 
 from . import bridge
-from .i18n import is_default_language, tr
+from .i18n import tr
 from .workspaces import source_objects, workspace_title
 
 

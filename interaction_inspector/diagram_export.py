@@ -16,13 +16,11 @@ from .i18n import install_live_i18n, tr
 from .controls import TargetComboBox, ChevronSpinBox, ChevronDoubleSpinBox, install_control_style
 from .fluent import install_fluent
 from .peptide_drawing import (render_peptide_scene, _AtomItem, _BondItem, _LabelItem,
-                              _RibbonItem, _StemItem, _GapBridgeItem, _FragmentGroup,
-                              PeptideContactItem, PeptideContactLabel, _NAMES,
+                              _StemItem, _FragmentGroup, PeptideContactLabel, _NAMES,
                               _PillNodeItem, _HydrophobicBadgeItem, EXPORT_PAINT_TYPES,
-                              hydrophobic_ink, ribbon_colors, _is_dark,
-                              _dash_pattern, _draw_arrowhead)
+                              hydrophobic_ink, _is_dark, _dash_pattern, _draw_arrowhead)
 from .theme import (
-    PANEL_STYLE, PluginTheme, _legible, apply_dialog_theme,
+    PluginTheme, _legible, apply_dialog_theme,
     build_dialog_header, make_divider, make_section_title, uniform_form_fields,
 )
 
@@ -266,9 +264,7 @@ class DiagramRenderer:
         plan_ = self.snapshot.plan
         contacts = plan_.get('contacts', ())
         self._dark = _is_dark(self.owner)
-        self._has_hydrophobic_arc = any(c.get('hydrophobic_arc') for c in contacts)
         self._has_hydrophobic_conn = any(c.get('hydrophobic_connected') for c in contacts)
-        self._has_ribbon_3d = plan_.get('ribbon_style') == 'gradient_3d' and bool(plan_.get('trace'))
         self._has_spine = bool(plan_.get('spine'))
         self._has_topology = bool(plan_.get('topology_arcs'))
         self._has_trace_gaps = bool(plan_.get('trace_gaps')) or bool((plan_.get('spine') or {}).get('gaps'))
@@ -287,12 +283,6 @@ class DiagramRenderer:
             if x + needed > width - 16 and x > 16.:
                 x = 16.; y += metric.height() + 10
             self.legend_entries.append(('__spine__', sname, x, y)); x += needed
-        elif self._has_ribbon_3d:
-            rname = tr('多肽真实三维投影主链 (N→C)')
-            needed = metric.horizontalAdvance(rname) + 56
-            if x + needed > width - 16 and x > 16.:
-                x = 16.; y += metric.height() + 10
-            self.legend_entries.append(('__ribbon_3d__', rname, x, y)); x += needed
         if self._has_topology:
             tname = tr('链内二硫键 / 拓扑连接')
             needed = metric.horizontalAdvance(tname) + 56
@@ -358,17 +348,6 @@ class DiagramRenderer:
                 painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
                 painter.drawText(QtCore.QPointF(x + 31, y + 13), name)
                 continue
-            if kind == '__ribbon_3d__':
-                c0, c1, c2 = ribbon_colors(self._dark)
-                grad = QtGui.QLinearGradient(QtCore.QPointF(x, y + 8), QtCore.QPointF(x + 24, y + 8))
-                grad.setColorAt(0.0, QtGui.QColor(c0))
-                grad.setColorAt(1.0, QtGui.QColor(c2))
-                rpen = QtGui.QPen(QtGui.QBrush(grad), 3.4 * self.options.line_scale, QT.SolidLine, QT.RoundCap)
-                painter.setPen(rpen)
-                painter.drawLine(QtCore.QPointF(x + 1, y + 8), QtCore.QPointF(x + 23, y + 8))
-                painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
-                painter.drawText(QtCore.QPointF(x + 31, y + 13), name)
-                continue
             if kind == '__topology__':
                 tpen = QtGui.QPen(QtGui.QColor('#ebd58b' if self._dark else '#b45309'), 1.9 * self.options.line_scale, QT.SolidLine, QT.RoundCap)
                 painter.setPen(tpen)
@@ -384,24 +363,15 @@ class DiagramRenderer:
                 painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
                 painter.drawText(QtCore.QPointF(x + 31, y + 13), name)
                 continue
-            if kind == 'hydrophobic' and (self._has_hydrophobic_arc or self._has_hydrophobic_conn):
+            if kind == 'hydrophobic' and self._has_hydrophobic_conn:
                 gcol = hydrophobic_ink(self.owner)
-                if self._has_hydrophobic_arc:
-                    arc = QtGui.QPainterPath(QtCore.QPointF(x, y + 12))
-                    arc.quadTo(QtCore.QPointF(x + 11, y + 2), QtCore.QPointF(x + 22, y + 12))
-                    gpen = QtGui.QPen(gcol, 2.2 * self.options.line_scale, QT.DashLine, QT.RoundCap)
-                    gpen.setDashPattern([5.5, 3.0])
-                    painter.setPen(gpen)
-                    painter.setBrush(QT.NoBrush)
-                    painter.drawPath(arc)
-                else:
-                    gpen = QtGui.QPen(gcol, 1.8 * self.options.line_scale, QT.DashLine, QT.RoundCap)
-                    gpen.setDashPattern([3.2, 2.4])
-                    painter.setPen(gpen)
-                    painter.drawLine(QtCore.QPointF(x, y + 8), QtCore.QPointF(x + 15, y + 8))
-                    painter.setPen(QtGui.QPen(gcol, 1.5 * self.options.line_scale, QT.SolidLine, QT.RoundCap))
-                    for dy in (-3.5, 0.0, 3.5):
-                        painter.drawLine(QtCore.QPointF(x + 16, y + 8), QtCore.QPointF(x + 22, y + 8 + dy))
+                gpen = QtGui.QPen(gcol, 1.8 * self.options.line_scale, QT.DashLine, QT.RoundCap)
+                gpen.setDashPattern([3.2, 2.4])
+                painter.setPen(gpen)
+                painter.drawLine(QtCore.QPointF(x, y + 8), QtCore.QPointF(x + 15, y + 8))
+                painter.setPen(QtGui.QPen(gcol, 1.5 * self.options.line_scale, QT.SolidLine, QT.RoundCap))
+                for dy in (-3.5, 0.0, 3.5):
+                    painter.drawLine(QtCore.QPointF(x + 16, y + 8), QtCore.QPointF(x + 22, y + 8 + dy))
                 painter.setPen(QtGui.QColor(values['text'])); painter.setFont(self._font(12))
                 painter.drawText(QtCore.QPointF(x + 29, y + 13), name)
                 continue

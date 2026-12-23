@@ -12,7 +12,7 @@ from . import bridge
 from .bridge import _model_selection
 from .controls import TargetComboBox
 from .engine import _METALS, _WATER
-from .i18n import is_default_language, retranslate_widget_tree, tr
+from .i18n import tr
 from .theme import PluginTheme
 
 _NATIVE_GET_MODEL = cmd.get_model
