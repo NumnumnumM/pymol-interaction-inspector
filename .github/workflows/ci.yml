@@ -41,7 +41,16 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           II_DISABLE_SETTINGS_PERSISTENCE: "1"
-        run: python -X faulthandler -m unittest discover -s tests -v
+        run: |
+          set +e
+          python -X faulthandler -m unittest discover -s tests -v 2>&1 | tee pyqt5_ci.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            tail -n 35 pyqt5_ci.log | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+          fi
+          exit "$rc"
 
   build-package:
     name: Plugin ZIP Packaging Check
