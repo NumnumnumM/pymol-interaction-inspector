@@ -617,8 +617,8 @@ class DiagramExportDialog(QtWidgets.QDialog):
         for control in (self.background,):control.currentIndexChanged.connect(self.schedule_preview)
         self.crop.toggled.connect(self.schedule_preview)
         self.auto_height.toggled.connect(lambda checked:(self.height_spin.setEnabled(not checked),self.schedule_preview()))
+        install_control_style(self); install_fluent(self)
         self.set_theme(theme or graph.theme)
-        self._control_style=install_control_style(self); self._fluent=install_fluent(self)
         self.refresh_preview()
         install_live_i18n(self, self.refresh_preview)
 

@@ -181,9 +181,19 @@ class I18nPureQtHardeningTests(unittest.TestCase):
         self.addCleanup(i18n.set_language, i18n.DEFAULT_LANGUAGE, persist=False)
         i18n.set_language(i18n.DEFAULT_LANGUAGE, persist=False)
 
+    def _cleanup_widget(self, w):
+        try:
+            w.close()
+            w.deleteLater()
+        except RuntimeError:
+            pass
+        for _ in range(4):
+            self.app.processEvents()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
     def test_table_sorting_safe_retranslation_and_lossless_item_tooltip_roundtrip(self):
         container = QtWidgets.QWidget()
-        self.addCleanup(container.deleteLater)
+        self.addCleanup(self._cleanup_widget, container)
         layout = QtWidgets.QVBoxLayout(container)
 
         # QTableWidget with sorting enabled
@@ -271,7 +281,7 @@ class I18nPureQtHardeningTests(unittest.TestCase):
         self.assertGreaterEqual(i18n._LAYOUT_RETRANSLATE_DELAY_MS, 60)
         self.assertLessEqual(i18n._LAYOUT_RETRANSLATE_DELAY_MS, 80)
         w = QtWidgets.QWidget()
-        self.addCleanup(w.deleteLater)
+        self.addCleanup(self._cleanup_widget, w)
         i18n.install_live_i18n(w)
         i18n.set_language("en_US", persist=False)
         calls = []
@@ -297,6 +307,8 @@ class I18nPureQtHardeningTests(unittest.TestCase):
         gen.setDescription("")
         painter = QtGui.QPainter(gen)
         painter.end()
+        del painter
+        del gen
         raw_title = "Complex A & B <C> \"1\""
         raw_desc = "hydrogens & stereochemistry </title><script>alert(1)</script>"
         svg_bytes = apply_svg_metadata(buf.data(), title=raw_title, description=raw_desc)

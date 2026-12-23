@@ -267,9 +267,9 @@ class FingerprintDialog(QtWidgets.QDialog):
         bottom.addWidget(close)
         layout.addLayout(bottom)
         self.result_views.currentChanged.connect(self._view_changed)
+        install_control_style(self)
+        install_fluent(self)
         self.set_theme(self.theme)
-        self._control_style = install_control_style(self)
-        self._fluent = install_fluent(self)
         self.set_records(records)
         self._sync_splitter()
         from .i18n import install_live_i18n

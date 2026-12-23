@@ -205,9 +205,9 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         footer.addWidget(self.run_button)
         outer.addLayout(footer)
 
+        install_control_style(self)
+        install_fluent(self)
         self.set_theme(theme or PluginTheme(host_background()))
-        self._control_style = install_control_style(self)
-        self._fluent = install_fluent(self)
         self.refresh_candidates()
         self.search_edit.setFocus()
         from .i18n import install_live_i18n

@@ -253,9 +253,9 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
         footer.addWidget(self.export_button)
         outer.addLayout(footer)
 
+        install_control_style(self)
+        install_fluent(self)
         self.set_theme(theme or PluginTheme(host_background()))
-        self._control_style = install_control_style(self)
-        self._fluent = install_fluent(self)
         self._enable()
         from .i18n import install_live_i18n
         install_live_i18n(self)

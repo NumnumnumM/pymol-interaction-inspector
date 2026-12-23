@@ -540,8 +540,8 @@ class SceneExportDialog(QtWidgets.QDialog):
         self.size.currentIndexChanged.connect(self._update_dimensions)
         self.custom_size.valueChanged.connect(self._update_dimensions)
         self._update_dimensions()
-        self._control_style = install_control_style(self)
-        self._fluent = install_fluent(self)
+        install_control_style(self)
+        install_fluent(self)
         from .i18n import install_live_i18n
         install_live_i18n(self)
 

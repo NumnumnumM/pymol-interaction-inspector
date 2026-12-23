@@ -790,9 +790,9 @@ class EnsembleDialog(QtWidgets.QDialog):
         footer.addWidget(self.chart_export_button)
         outer.addLayout(footer)
 
+        install_control_style(self)
+        install_fluent(self)
         self.set_theme(base_theme)
-        self._control_style = install_control_style(self)
-        self._fluent = install_fluent(self)
         self._set_busy(False)
         from .i18n import install_live_i18n
         self.setProperty('_ii_explicit_i18n', True)

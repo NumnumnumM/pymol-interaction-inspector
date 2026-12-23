@@ -353,7 +353,7 @@ class _ControlStyleController(QtCore.QObject):
             self._widgets.add(widget)
             widget.setStyle(self.style)
 
-    def _attach_subtree(self, root):
+    def _attach_subtree(self, root, apply_style=True):
         if root is None or not self._active:
             return
         stack = [root]
@@ -361,7 +361,8 @@ class _ControlStyleController(QtCore.QObject):
             cur = stack.pop()
             if not isinstance(cur, QtWidgets.QWidget):
                 continue
-            self._apply(cur)
+            if apply_style:
+                self._apply(cur)
             if cur not in self._installed:
                 try:
                     cur.installEventFilter(self)
@@ -398,7 +399,7 @@ class _ControlStyleController(QtCore.QObject):
         if etype == QtCore.QEvent.ChildAdded:
             child = event.child()
             if isinstance(child, QtWidgets.QWidget) and self._belongs(watched):
-                self._attach_subtree(child)
+                self._attach_subtree(child, apply_style=False)
         elif etype == QtCore.QEvent.ParentChange:
             if watched is self.panel:
                 self._sync_dock_title()

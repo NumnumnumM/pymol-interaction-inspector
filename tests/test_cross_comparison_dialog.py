@@ -46,6 +46,7 @@ class ComparisonWidgetsAndDetailsDialogTests(unittest.TestCase):
         self.dialog.close()
         self.dialog.deleteLater()
         self.pump()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         self.assertEqual((self.first, self.second), self.source)
 
     def test_shared_table_item_and_states_helpers(self):

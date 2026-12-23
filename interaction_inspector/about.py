@@ -122,9 +122,9 @@ class AboutDialog(QtWidgets.QDialog):
         buttons.setStretch(2, 1)
         layout.addLayout(buttons)
         self.close_button.setFocus()
+        install_control_style(self)
+        install_fluent(self)
         self.apply_theme(theme or theme_module.PluginTheme(theme_module.host_background()))
-        self._control_style = install_control_style(self)
-        self._fluent = install_fluent(self)
         install_live_i18n(self)
 
     def _label(self, text, name=None):

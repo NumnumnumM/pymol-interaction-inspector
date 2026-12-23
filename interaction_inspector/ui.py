@@ -795,6 +795,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.residue_search.setEnabled(False)
         self.clean.setEnabled(False)
         self._set_evidence([])
+        install_control_style(self)
+        install_fluent(self)
         self.refresh_theme()
         self.display_timer = QtCore.QTimer(self)
         self.display_timer.setInterval(450)
@@ -807,8 +809,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.refresh_targets()
         self._show_results(False)
         self._sync_status()
-        self._control_style = install_control_style(self)
-        self._fluent = install_fluent(self)
         self._sync_workspace_selector()
 
         # Productivity keyboard shortcuts scoped to this dock widget

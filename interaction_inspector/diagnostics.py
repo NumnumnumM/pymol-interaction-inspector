@@ -69,9 +69,9 @@ class AtomFilterDialog(QtWidgets.QDialog):
         close.clicked.connect(self.close)
         layout.addWidget(close, 0, QtCore.Qt.AlignRight)
         resolved = theme or getattr(parent, "theme", None) or PluginTheme(host_background())
+        install_control_style(self)
+        install_fluent(self)
         self.set_theme(resolved)
-        self._control_style = install_control_style(self)
-        self._fluent = install_fluent(self)
         self.set_result(None)
         from .i18n import install_live_i18n
         install_live_i18n(self)

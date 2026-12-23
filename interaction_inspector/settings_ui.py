@@ -678,10 +678,10 @@ class SettingsMixin:
         done.setFocus()
 
         theme = getattr(self, "theme", None) or getattr(self, "_initial_theme", None)
+        install_control_style(dlg)
+        install_fluent(dlg)
         if theme is not None:
             apply_dialog_theme(dlg, theme)
-        self._settings_control_style = install_control_style(dlg)
-        self._settings_fluent = install_fluent(dlg)
         install_live_i18n(dlg)
 
     def _apply_settings_theme(self, theme):

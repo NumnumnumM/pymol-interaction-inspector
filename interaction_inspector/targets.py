@@ -731,11 +731,11 @@ class LigandTargetDialog(QtWidgets.QDialog):
         if theme is None:
             palette = parent.palette() if parent is not None else self.palette()
             theme = PluginTheme(palette.color(QtGui.QPalette.Window).name())
-        self.apply_theme(theme)
         from .controls import install_control_style
         from .fluent import install_fluent
-        self._control_style = install_control_style(self)
-        self._fluent = install_fluent(self)
+        install_control_style(self)
+        install_fluent(self)
+        self.apply_theme(theme)
         self._validate()
         from .i18n import install_live_i18n
         install_live_i18n(self)

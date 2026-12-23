@@ -80,7 +80,7 @@ class FluentController(QtCore.QObject):
         for menu in panel.findChildren(QtWidgets.QMenu):
             self._prepare_menu(menu)
 
-    def _attach_subtree(self, root):
+    def _attach_subtree(self, root, prepare_menus=True):
         if root is None or not self._active:
             return
         stack = [root]
@@ -91,7 +91,7 @@ class FluentController(QtCore.QObject):
             try:
                 cur.installEventFilter(self)
                 self._installed.add(cur)
-                if isinstance(cur, QtWidgets.QMenu):
+                if prepare_menus and isinstance(cur, QtWidgets.QMenu):
                     self._prepare_menu(cur)
                 elif isinstance(cur, (QtWidgets.QPushButton, QtWidgets.QToolButton)):
                     menu = cur.menu()
@@ -128,6 +128,12 @@ class FluentController(QtCore.QObject):
 
     def _deactivate(self):
         self._active = False
+        application = QtWidgets.QApplication.instance()
+        if application is not None:
+            try:
+                application.focusChanged.disconnect(self._focus_changed)
+            except (TypeError, RuntimeError):
+                pass
         for obj in list(self._installed):
             try:
                 obj.removeEventFilter(self)
@@ -191,7 +197,7 @@ class FluentController(QtCore.QObject):
             child = event.child()
             if isinstance(child, QtWidgets.QWidget) and not isinstance(child, _FocusRing):
                 if self.belongs(watched):
-                    self._attach_subtree(child)
+                    self._attach_subtree(child, prepare_menus=False)
             return False
         if not isinstance(watched, QtWidgets.QWidget) or isinstance(watched, _FocusRing):
             return False
