@@ -2,6 +2,23 @@
 
 本版本以 v2.5.2 为基础继续开发。
 
+## 2.20.0
+
+- **UI 运行时架构第一性原理重构（零逐控件事件过滤与 QSS 级联收敛）**：
+  - **彻底清除 962 个逐控件 Python `eventFilter`**：移除零动效冗余模块 `fluent.py` 及 `ChevronStyle` / `_ControlStyleController`，新增原生矢量自绘 `StyledCheckBox` 与统一 `make_menu()` 工厂；消除 Qt5 `QProxyStyle + QStyleSheetStyle` 析构崩溃面，控件事件派发提速 **8.6×**（`50k MouseMove` 由 `9.27×` 降至 `1.68×` 原生按钮）。
+  - **统一共享 UI 工具集与根级主题令牌**：新增纯标准库 `constants.py`、统一共享导出模块 `export_io.py`（`QSaveFile` 原子写盘、PNG／SVG／PDF／剪贴板）与 `dialog_kit.py`（`configure_dialog`、`apply_table_header_style`、`BarCellDelegate`、`TypeDotDelegate`、`ZoomPill`）；将单次主题切换从 **86 次 `setStyleSheet`（177.7 ms）** 收敛至 **7 次（58–77 ms）**，全面清理 6 处重复 `Fusion` 表头与嵌套 `QScrollArea`。
+  - **无 Qt 懒导入与零翻树实时双语**：`i18n.py` 延后导入 `qt_compat`，纯标准库导入提速 **15.2×**（`458.6 ms → 30.3 ms`）；词典正则按桶懒编译（冷加载 `37.2 ms → 5.9 ms`）；搜索框新增 `80 ms` 防抖并由动态构造器直调 `tr()`，消除连续输入时的 18 次整树重翻译；`line_icon()` 增加 LRU 缓存（提速 **280×**），`_ContactsTableModel` 单元格查询提速 **5.7×**。
+- **主侧栏与全量弹窗空间人体工学升级**：
+  - **窄停靠栏去噪与宽屏主从分栏**：压缩主侧栏顶部重复装饰条、收紧筛选按钮为 `30×30` 图标、统一 `24 px` 单行动态类型芯片、二维图／残基关系图底栏折叠为单行紧凑图例 + `?` 提示（440 px 停靠栏二维画布占比 `30.6% → 44.9%`，接触列表占比 `51.0% → 57.7%`）；窗口宽度 `≥ 760 px` 时自动切换水平主从分栏并顶对齐紧凑证据卡。
+  - **非模态设置与工作流减步**：以统一 `SettingsStore` 取代双状态机；`SettingsDialog` 改为单列 `QFormLayout` 非模态窗口并新增 **「应用并重新分析」** 一键按钮；支持单一受体＋配体自动预选、分析前直接启动多构象统计，并将离线 HTML 报告统一整合至底部 `导出` 菜单；清理 `LigandTargetDialog`、`review_dialog`、`selection_bar`、`scope_dialog` 等死代码。
+  - **二级弹窗零截断与去重叠**：`FingerprintDialog` 消除角标工具栏与标签页重叠、将「位点对应与核查」折叠为第 3 标签页并实现 10 列零横向滚动条完整显示；`EnsembleDialog` 支持构象范围栏与图表选项栏折叠及 2 行自适应三维热点图例；`InteractionMap` 接入实时双语并开放 PNG／SVG 导出入口。
+- **全部弹窗自动适配当前屏幕与防底部截断**：
+  - 在 `dialog_kit.py` 实现统一的 `screen_available_geometry()`、`fit_window_to_screen()` 与 `fit_on_show()`（兼容 PyQt5/PyQt6 与多屏／负坐标副屏），自动扣除系统任务栏与窗口标题栏裕度并动态限幅尺寸与 `minimumSize`，彻底解决 125%／150% DPI 笔记本屏幕下弹窗底部信息与操作按钮被顶出屏幕的问题。
+  - 为 `DiagramExportDialog` 左侧参数栏补充无框按需纵向 `QScrollArea`（最小高度需求 `564 px → 329 px`），逐一校验全部 10 个弹窗与独立停靠窗在 `1280×660`、`1536×824` 与 `1024×600` 下底栏 100% 完整可见。
+- **现网缺陷清零与质量门禁**：
+  - 修复 `Esc` 退出聚焦失效、`focus_ui` 英文模式下定位按钮回退中文、重置时 `QTimer` 泄漏、`evidenceHeight` 绕过持久化开关、透明度滑块拖动卡顿写盘、`BatchScreeningDialog` 泄漏 `_pkbase` 内部选区、英文模式 `62` 处裸 `&` 助记符错字（`_endpoint`/`_outline`）及 2D 图 `A Receptor` 缺空格与实景中文残留。
+  - 新增 `tests/test_ui_shell_overhaul.py` 与 `tests/test_dialog_screen_fit.py`；纯标准库 Python 与本地 PyMOL/PyQt5 离屏环境全量 **971 项**自动化单元测试 100% 通过。
+
 ## 2.19.0
 
 - **二维配体／多肽／抗体相互作用图第一性原理重构**：
