@@ -477,7 +477,7 @@ class _Preview(QtWidgets.QWidget):
         return cls._checker_brush
 
     def __init__(self):
-        super().__init__(); self.image=None; self.setMinimumSize(300,240)
+        super().__init__(); self.image=None; self.setMinimumSize(260,180)
         self.zoom=1.; self.pan=QtCore.QPointF(); self._last=None
         self.setCursor(QT.OpenHandCursor)
 
@@ -525,7 +525,7 @@ class DiagramExportDialog(QtWidgets.QDialog):
             '二维结构图出图预览',
             '图形快照 · ' + self.snapshot.source + ' · ' + self.snapshot.caption,
             size=(1100, 820),
-            min_size=(800, 600),
+            min_size=(680, 460),
             object_name='iiDiagramExport',
             margins=(16, 14, 16, 14),
             spacing=10,
@@ -538,9 +538,18 @@ class DiagramExportDialog(QtWidgets.QDialog):
         body=QtWidgets.QHBoxLayout()
         body.setSpacing(14)
         outer.addLayout(body,1)
+        self.controls_scroll=QtWidgets.QScrollArea(self)
+        self.controls_scroll.setObjectName('iiDiagramExportControlsScroll')
+        self.controls_scroll.viewport().setObjectName('iiDiagramExportControlsViewport')
+        self.controls_scroll.setWidgetResizable(True)
+        self.controls_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.controls_scroll.setHorizontalScrollBarPolicy(QT.ScrollBarAlwaysOff)
+        self.controls_scroll.setVerticalScrollBarPolicy(QT.ScrollBarAsNeeded)
+        self.controls_scroll.setFixedWidth(320)
         controls_card=QtWidgets.QFrame()
         controls_card.setObjectName('iiContextCard')
-        controls_card.setFixedWidth(316)
+        controls_card.setMinimumWidth(0)
+        self.controls_card=controls_card
         card_layout=QtWidgets.QVBoxLayout(controls_card)
         card_layout.setContentsMargins(14, 12, 14, 12)
         card_layout.setSpacing(10)
@@ -579,7 +588,8 @@ class DiagramExportDialog(QtWidgets.QDialog):
         align_form_labels(form, min_width=76)
         card_layout.addLayout(form)
         card_layout.addStretch(1)
-        body.addWidget(controls_card)
+        self.controls_scroll.setWidget(controls_card)
+        body.addWidget(self.controls_scroll)
         preview_panel=QtWidgets.QWidget();preview_layout=QtWidgets.QVBoxLayout(preview_panel);preview_layout.setContentsMargins(0,0,0,0)
         preview_layout.setSpacing(8)
         preview_bar=QtWidgets.QHBoxLayout()
@@ -591,7 +601,7 @@ class DiagramExportDialog(QtWidgets.QDialog):
         self.preview_widget=_Preview();fit_preview.clicked.connect(self.preview_widget.fit)
         preview_layout.addWidget(self.preview_widget,1);body.addWidget(preview_panel,1)
         bottom=QtWidgets.QHBoxLayout(); bottom.setSpacing(8)
-        self.message=QtWidgets.QLabel(); self.message.setObjectName('iiMuted'); self.message.setWordWrap(True)
+        self.message=QtWidgets.QLabel(); self.message.setObjectName('iiMuted'); self.message.setWordWrap(True); self.message.setMinimumWidth(0)
         bottom.addWidget(self.message,1)
         self.copy_button=QtWidgets.QPushButton('复制图片')
         self.copy_button.setObjectName('iiSecondaryBtn')
@@ -615,8 +625,15 @@ class DiagramExportDialog(QtWidgets.QDialog):
         scaffold.finalize()
 
     def set_theme(self, theme):
-        apply_dialog_theme(self, theme)
+        extra = (
+            'QScrollArea#iiDiagramExportControlsScroll, '
+            'QWidget#iiDiagramExportControlsViewport {background:%(base)s; border:0;}'
+        ) % theme.values
+        apply_dialog_theme(self, theme, extra_qss=extra)
         self.theme=theme
+        for surface in (self.controls_scroll, self.controls_scroll.viewport()):
+            surface.setPalette(theme.palette(surface.palette()))
+            surface.setAutoFillBackground(True)
 
     def _preset_changed(self,index):
         if not index:return

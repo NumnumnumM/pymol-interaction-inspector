@@ -7,7 +7,7 @@ from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .controls import DiagramBackButton, ActionButton
 from .diagram_edit_controls import DiagramEditControls
-from .dialog_kit import ZoomPill
+from .dialog_kit import ZoomPill, fit_on_show, fit_window_to_screen
 from .i18n import install_live_i18n, tr
 from .theme import apply_dialog_theme
 
@@ -269,10 +269,24 @@ class DiagramWindow(QtWidgets.QDialog):
         self.setWindowFlags(_QT.Window | _QT.WindowTitleHint | _QT.WindowSystemMenuHint |
                             _QT.WindowMinMaxButtonsHint | _QT.WindowCloseButtonHint)
         self.setWindowModality(_QT.NonModal)
-        screen = owner.screen() or QtWidgets.QApplication.primaryScreen()
-        area = screen.availableGeometry() if screen else QtCore.QRect(0, 0, 1440, 1000)
-        self.resize(min(1360, round(area.width()*.9)), min(960, round(area.height()*.9)))
-        self.setMinimumSize(min(640, area.width()), min(440, area.height()))
+        fit_window_to_screen(
+            self,
+            preferred_size=(1360, 960),
+            min_size=(640, 440),
+            parent=owner,
+            margin=(24, 48),
+            max_ratio=0.92,
+            center=True,
+        )
+        fit_on_show(
+            self,
+            preferred_size=(1360, 960),
+            min_size=(640, 440),
+            parent=owner,
+            margin=(24, 48),
+            max_ratio=0.92,
+            center=True,
+        )
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(9)

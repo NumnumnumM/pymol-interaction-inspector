@@ -1,5 +1,6 @@
 """Host the inspector beside the native PyMOL viewport; keep one panel per window."""
 
+from .dialog_kit import fit_on_show, fit_window_to_screen
 from .i18n import language_bus, tr
 from .qt_compat import QtCore, QtWidgets
 
@@ -202,6 +203,19 @@ def _make_dock(window, panel):
     dock.setWidget(panel)
     _add_title_bar(dock)
     panel.apply_dock_theme()
+
+    def _clamp_floating_dock(floating, _dock=dock, _win=window):
+        if floating:
+            QtCore.QTimer.singleShot(
+                0,
+                lambda: (
+                    fit_window_to_screen(_dock, parent=_win, center=False, only_if_overflow=True)
+                    if _dock.isFloating() and _dock.isVisible()
+                    else None
+                ),
+            )
+
+    dock.topLevelChanged.connect(_clamp_floating_dock)
     window.addDockWidget(QtCore.Qt.RightDockWidgetArea, dock)
 
     # Share the existing right side column with PyMOL's object list instead of
@@ -268,7 +282,8 @@ def present_panel(factory):
         _standalone.setWidget(factory())
         _add_title_bar(_standalone)
         _standalone.widget().apply_dock_theme()
-        _standalone.resize(440, 740)
+        fit_window_to_screen(_standalone, preferred_size=(440, 740), min_size=(320, 420), center=True)
+        fit_on_show(_standalone, preferred_size=(440, 740), min_size=(320, 420), center=True)
     else:
         _standalone.widget().refresh_targets()
         _standalone.widget().refresh_theme()

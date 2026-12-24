@@ -79,7 +79,7 @@ class FingerprintDialog(QtWidgets.QDialog):
             self,
             '配体接触对比',
             size=(1140, 820),
-            min_size=(760, 570),
+            min_size=(700, 460),
             object_name='iiFingerprint',
             margins=(16, 12, 16, 12),
             spacing=8,
@@ -290,6 +290,8 @@ class FingerprintDialog(QtWidgets.QDialog):
         layout.addWidget(self.splitter, 1)
 
         self.legend = _label('实色 符合判据　空心 候选　— 无接触　NA 不可比较', True)
+        self.legend.setMinimumWidth(0)
+        self.legend.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self.legend.setToolTip('实色为符合判据，空心为候选；— 仅表示可比较但无该类接触，NA 不作为接触丢失。')
         bottom = QtWidgets.QHBoxLayout()
         bottom.addWidget(self.legend, 1)
@@ -1188,13 +1190,13 @@ class FingerprintDialog(QtWidgets.QDialog):
     def _sync_splitter(self):
         if not hasattr(self, 'splitter'):
             return
-        horizontal = self.width() >= 1070 and self.height() >= 690
+        horizontal = self.width() >= 1020
         orientation = QtCore.Qt.Horizontal if horizontal else QtCore.Qt.Vertical
         if self.splitter.orientation() != orientation:
             self.splitter.setOrientation(orientation)
         self.evidence_pane.layout().setContentsMargins(10 if horizontal else 0, 0 if horizontal else 8, 0, 0)
         self.evidence_pane.setMinimumWidth(270 if horizontal else 0)
-        self.matrix_table.setMinimumHeight(125 if horizontal else 90)
+        self.matrix_table.setMinimumHeight(125 if horizontal else 46)
         self.splitter.setSizes([max(250, self.width() - 345), 310] if horizontal else [200, 120])
 
     def resizeEvent(self, event):

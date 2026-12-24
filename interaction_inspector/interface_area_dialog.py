@@ -165,6 +165,7 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
         self.message = QtWidgets.QLabel('沿用该次分析的替代构象和占有率策略；只描述几何埋藏，不是结合能。不包含水和无机金属。')
         self.message.setObjectName('iiMuted')
         self.message.setWordWrap(True)
+        self.message.setMinimumWidth(0)
         status_row.addWidget(self.message, 1)
         self.status_badge = QtWidgets.QLabel('待计算')
         self.status_badge.setObjectName('iiAreaBadge')

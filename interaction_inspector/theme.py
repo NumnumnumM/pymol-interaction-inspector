@@ -65,6 +65,7 @@ def build_dialog_header(title, subtitle="", *, dot=True):
         subtitle_label = QtWidgets.QLabel(subtitle)
         subtitle_label.setObjectName("iiMuted")
         subtitle_label.setWordWrap(True)
+        subtitle_label.setMinimumWidth(0)
         if not subtitle:
             subtitle_label.hide()
         header.addWidget(subtitle_label)

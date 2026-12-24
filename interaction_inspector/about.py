@@ -38,7 +38,6 @@ class AboutDialog(QtWidgets.QDialog):
 
     def __init__(self, parent=None, theme=None):
         super().__init__(parent)
-        self.setMinimumWidth(320)
         self.setAutoFillBackground(True)
         self._copy_reset = QtCore.QTimer(self)
         self._copy_reset.setSingleShot(True)
@@ -48,6 +47,7 @@ class AboutDialog(QtWidgets.QDialog):
             self,
             "关于 Interaction Inspector",
             size=(480, 360),
+            min_size=(320, 280),
             object_name="iiAbout",
             margins=(18, 16, 18, 16),
             spacing=10,

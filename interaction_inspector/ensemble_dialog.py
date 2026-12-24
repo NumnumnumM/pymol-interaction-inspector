@@ -258,7 +258,7 @@ class EnsembleDialog(QtWidgets.QDialog):
             self,
             '多构象接触统计',
             size=(1280, 860),
-            min_size=(720, 480),
+            min_size=(720, 460),
             object_name='iiEnsemble',
             margins=(16, 12, 16, 12),
             spacing=8,
@@ -788,7 +788,8 @@ class EnsembleDialog(QtWidgets.QDialog):
         hl.addStretch(1)
         hl_note = QtWidgets.QLabel('原受体已临时隐藏以消除重影，点「清除热力图」一键复原')
         hl_note.setObjectName('iiMuted')
-        hl.addWidget(hl_note)
+        hl_note.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        hl.addWidget(hl_note, 1)
         self.hotspot_legend_bar.hide()
         outer.addWidget(self.hotspot_legend_bar)
 

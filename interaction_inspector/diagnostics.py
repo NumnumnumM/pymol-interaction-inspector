@@ -25,6 +25,7 @@ class AtomFilterDialog(QtWidgets.QDialog):
             self,
             "原子过滤明细",
             size=(500, 450),
+            min_size=(360, 280),
             object_name="iiAtomFilter",
             margins=(16, 14, 16, 14),
             spacing=10,
@@ -67,6 +68,7 @@ class AtomFilterDialog(QtWidgets.QDialog):
         self.note.setObjectName("iiMuted")
         self.note.setTextFormat(QtCore.Qt.PlainText)
         self.note.setWordWrap(True)
+        self.note.setMinimumWidth(0)
         layout.addWidget(self.note)
         close = QtWidgets.QPushButton("关闭")
         close.setObjectName("iiSecondaryBtn")

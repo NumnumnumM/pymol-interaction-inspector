@@ -569,8 +569,8 @@ class TargetSelectionComboBox(TargetComboBox):
         """ % theme.values)
         self.search_edit.clear()
         self._filter_search('')
-        screen = self.screen() or QtWidgets.QApplication.primaryScreen()
-        area = screen.availableGeometry() if screen else QtCore.QRect(0, 0, 1440, 1000)
+        from .dialog_kit import screen_available_geometry
+        area = screen_available_geometry(self, self.window())
         width = min(max(self.width(), 320), max(160, area.width()-16))
         height = min(360, max(130, 76+min(8, max(1, self.count()))*32), max(120, area.height()-16))
         anchor = self.mapToGlobal(QtCore.QPoint(0, self.height()))

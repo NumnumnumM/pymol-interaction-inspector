@@ -213,6 +213,7 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         self.status_label = QtWidgets.QLabel("请选择受体并勾选至少 2 个待测配体或 Pose。")
         self.status_label.setObjectName("iiMuted")
         self.status_label.setWordWrap(True)
+        self.status_label.setMinimumWidth(0)
         footer.addWidget(self.status_label, 1)
         self.cancel_button = ActionButton("取消")
         self.cancel_button.setEnabled(False)

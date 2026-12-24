@@ -466,13 +466,13 @@ class SceneExportDialog(QtWidgets.QDialog):
             "导出三维视图（Ray PNG / .pml）",
             "保留当前视角与画面比例，不改动原 PyMOL 场景。",
             theme=resolved_theme,
+            min_size=(500, 300),
             object_name="iiSceneExport",
             margins=(16, 14, 16, 14),
             spacing=10,
             modal=False,
         )
         self.setWindowTitle("导出三维图片与脚本")
-        self.setMinimumWidth(500)
         layout = scaffold.layout
         form = QtWidgets.QFormLayout()
         form.setHorizontalSpacing(12)
@@ -516,6 +516,7 @@ class SceneExportDialog(QtWidgets.QDialog):
         self.status = QtWidgets.QLabel("准备就绪 · 支持离线 .pml 脚本批处理渲染。")
         self.status.setObjectName("iiMuted")
         self.status.setWordWrap(True)
+        self.status.setMinimumWidth(0)
         layout.addWidget(self.status)
         layout.addStretch(1)
         footer = QtWidgets.QHBoxLayout()

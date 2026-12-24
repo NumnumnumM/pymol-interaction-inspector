@@ -1,13 +1,439 @@
-"""Shared dialog scaffolding, menu/header factories, cell delegates, and zoom controls.
+"""Shared dialog scaffolding, screen-fitting engine, menu/header factories, cell delegates, and zoom controls.
 
-Zero per-widget event filters: dialogs register only top-level theme styling and
-``install_live_i18n(dialog)``.
+Zero per-widget event filters: dialogs register only top-level theme styling,
+a single top-level screen-fit show hook, and ``install_live_i18n(dialog)``.
 """
+
+import weakref
 
 from .constants import KINDS
 from .i18n import install_live_i18n, retranslate_widget_tree, tr
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .theme import PluginTheme, apply_dialog_theme, build_dialog_header
+
+
+_FALLBACK_SCREEN_RECT = (0, 0, 1440, 900)
+_OFFSCREEN_STUB_FALLBACK = (0, 0, 1920, 1040)
+_DEFAULT_FRAME_MARGINS = (8, 36, 8, 8)  # left, top (titlebar), right, bottom
+
+
+def _coerce_rect(rect):
+    if isinstance(rect, QtCore.QRect):
+        return QtCore.QRect(rect)
+    if isinstance(rect, (tuple, list)) and len(rect) == 4:
+        return QtCore.QRect(int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3]))
+    raise TypeError("available_rect must be a QRect or (x, y, width, height) tuple")
+
+
+def _screen_for_widget(widget, app, *, allow_widget_screen=False):
+    if widget is None or app is None:
+        return None
+    try:
+        win = widget.window()
+    except RuntimeError:
+        return None
+    if win is None:
+        return None
+    try:
+        handle = win.windowHandle() if hasattr(win, "windowHandle") else None
+        if handle is not None:
+            scr = handle.screen()
+            if scr is not None:
+                return scr
+        pos = QtWidgets.QWidget.pos(win)
+        if win.isVisible() or not pos.isNull():
+            if win.isWindow():
+                center = QtWidgets.QWidget.frameGeometry(win).center()
+            else:
+                center = win.mapToGlobal(QtWidgets.QWidget.rect(win).center())
+            if hasattr(app, "screenAt"):
+                scr = app.screenAt(center)
+                if scr is not None:
+                    return scr
+        if allow_widget_screen and hasattr(win, "screen") and (win.isVisible() or handle is not None):
+            scr = win.screen()
+            if scr is not None:
+                return scr
+    except RuntimeError:
+        return None
+    return None
+
+
+def screen_available_geometry(widget=None, parent=None, *, available_rect=None):
+    """Return the usable screen QRect (excluding taskbar/dock/menubar) for a dialog.
+
+    Deterministic screen lookup order (PyQt5 & PyQt6 compatible):
+    1. Explicit ``available_rect`` override (clean dependency injection for tests).
+    2. ``parent`` window's screen (``windowHandle().screen()`` or ``screenAt(center)``).
+    3. ``widget`` window's screen (``windowHandle().screen()`` or ``screenAt(center)``).
+    4. Screen under the mouse cursor (``QApplication.screenAt(QCursor.pos())``).
+    5. ``QApplication.primaryScreen()``, with a safe fallback when headless/no-screen.
+    """
+    if available_rect is not None:
+        return _coerce_rect(available_rect)
+
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        return QtCore.QRect(*_FALLBACK_SCREEN_RECT)
+
+    resolved_parent = parent
+    if resolved_parent is None and widget is not None:
+        try:
+            resolved_parent = widget.parentWidget()
+        except RuntimeError:
+            resolved_parent = None
+
+    screen = _screen_for_widget(resolved_parent, app, allow_widget_screen=True)
+    if screen is None:
+        screen = _screen_for_widget(widget, app, allow_widget_screen=False)
+    if screen is None and hasattr(app, "screenAt"):
+        try:
+            screen = app.screenAt(QtGui.QCursor.pos())
+        except Exception:
+            screen = None
+    if screen is None:
+        try:
+            screen = app.primaryScreen()
+        except Exception:
+            screen = None
+
+    if screen is None:
+        return QtCore.QRect(*_FALLBACK_SCREEN_RECT)
+
+    avail = screen.availableGeometry()
+    if avail is None or not avail.isValid() or avail.width() <= 0 or avail.height() <= 0:
+        return QtCore.QRect(*_FALLBACK_SCREEN_RECT)
+
+    # Qt's built-in headless offscreen QPA plugin synthesizes an unnamed 800x600 stub screen
+    # rather than a real display; fall back to a standard desktop rect unless explicitly injected.
+    try:
+        platform = str(app.platformName() or "").lower()
+    except Exception:
+        platform = ""
+    if (
+        platform in ("offscreen", "minimal", "minimalegl")
+        and isinstance(screen, QtGui.QScreen)
+        and not screen.name()
+        and screen.geometry() == QtCore.QRect(0, 0, 800, 600)
+        and avail == QtCore.QRect(0, 0, 800, 600)
+    ):
+        return QtCore.QRect(*_OFFSCREEN_STUB_FALLBACK)
+
+    return QtCore.QRect(avail)
+
+
+def _window_frame_margins(window):
+    """Estimate (left, top, right, bottom) OS window frame overhead in logical px."""
+    if window is None:
+        return _DEFAULT_FRAME_MARGINS
+    if window.windowFlags() & QtCore.Qt.FramelessWindowHint:
+        return (0, 0, 0, 0)
+    geom = QtWidgets.QWidget.geometry(window)
+    frame = QtWidgets.QWidget.frameGeometry(window)
+    left = max(0, geom.left() - frame.left())
+    top = max(0, geom.top() - frame.top())
+    right = max(0, frame.right() - geom.right())
+    bottom = max(0, frame.bottom() - geom.bottom())
+    if top > 0 or (top + bottom) > 0:
+        return (left, top, right, bottom)
+    return _DEFAULT_FRAME_MARGINS
+
+
+def fit_window_to_screen(
+    window,
+    *,
+    preferred_size=None,
+    min_size=None,
+    parent=None,
+    margin=(24, 48),
+    max_ratio=0.92,
+    center=True,
+    available_rect=None,
+    only_if_overflow=False,
+):
+    """Fit and clamp a top-level dialog or window cleanly inside the screen's availableGeometry().
+
+    - Uses ``QWidget`` base methods directly so subclasses that define attributes like ``self.size``
+      (e.g. ``SceneExportDialog``) never collide with ``QWidget.size()``.
+    - Accounts for OS window frame / titlebar height so both the titlebar and bottom footer
+      remain completely on-screen.
+    - Clamps ``minimumSize()`` against screen bounds so Qt never refuses to shrink on small
+      or high-DPI laptop screens (e.g. 150% DPI 1080p -> 1280x660 available).
+    - When ``only_if_overflow=True`` (re-showing an existing cached dialog), preserves any valid
+      user resize/position already inside the screen and only clamps when overflowing or off-screen.
+    """
+    if window is None:
+        return QtCore.QRect()
+
+    avail = screen_available_geometry(window, parent=parent, available_rect=available_rect)
+    frame_left, frame_top, frame_right, frame_bottom = _window_frame_margins(window)
+    frame_w = frame_left + frame_right
+    frame_h = frame_top + frame_bottom
+
+    if isinstance(margin, (tuple, list)):
+        mx, my = max(0, int(margin[0])), max(0, int(margin[1]))
+    else:
+        mx = my = max(0, int(margin))
+
+    hard_w = max(120, avail.width() - frame_w)
+    hard_h = max(120, avail.height() - frame_h)
+
+    avail_margin_w = max(120, avail.width() - frame_w - mx)
+    avail_margin_h = max(120, avail.height() - frame_h - my)
+    if max_ratio is not None and 0.0 < float(max_ratio) <= 1.0:
+        ratio_w = max(120, int(round(avail.width() * float(max_ratio))) - frame_w)
+        ratio_h = max(120, int(round(avail.height() * float(max_ratio))) - frame_h)
+        max_w = min(hard_w, avail_margin_w, ratio_w)
+        max_h = min(hard_h, avail_margin_h, ratio_h)
+    else:
+        max_w = min(hard_w, avail_margin_w)
+        max_h = min(hard_h, avail_margin_h)
+
+    cur_min = QtWidgets.QWidget.minimumSize(window)
+    if min_size is not None:
+        req_min_w, req_min_h = max(0, int(min_size[0])), max(0, int(min_size[1]))
+    else:
+        req_min_w, req_min_h = cur_min.width(), cur_min.height()
+
+    eff_min_w = min(req_min_w, max_w) if req_min_w > 0 else 0
+    eff_min_h = min(req_min_h, max_h) if req_min_h > 0 else 0
+    if min_size is not None or cur_min.width() > max_w or cur_min.height() > max_h:
+        window.setMinimumSize(eff_min_w, eff_min_h)
+
+    cur_sz = QtWidgets.QWidget.size(window)
+    cur_w, cur_h = cur_sz.width(), cur_sz.height()
+
+    if only_if_overflow:
+        overflow_w = cur_w > hard_w
+        overflow_h = cur_h > hard_h
+        if overflow_w or overflow_h:
+            target_w = max(eff_min_w, min(cur_w, max_w) if overflow_w else cur_w)
+            target_h = max(eff_min_h, min(cur_h, max_h) if overflow_h else cur_h)
+            window.resize(target_w, target_h)
+    else:
+        if preferred_size is not None:
+            pref_w, pref_h = int(preferred_size[0]), int(preferred_size[1])
+        elif window.testAttribute(QtCore.Qt.WA_Resized) and cur_w > 0 and cur_h > 0:
+            pref_w, pref_h = cur_w, cur_h
+        else:
+            lay = window.layout()
+            if lay is not None:
+                lay.activate()
+            sh = QtWidgets.QWidget.sizeHint(window)
+            pref_w = max(eff_min_w, sh.width() if sh.isValid() else cur_w)
+            pref_h = max(eff_min_h, sh.height() if sh.isValid() else cur_h)
+        target_w = max(eff_min_w, min(pref_w, max_w))
+        target_h = max(eff_min_h, min(pref_h, max_h))
+        window.resize(target_w, target_h)
+
+    actual_sz = QtWidgets.QWidget.size(window)
+    actual_w, actual_h = actual_sz.width(), actual_sz.height()
+    outer_w = actual_w + frame_w
+    outer_h = actual_h + frame_h
+
+    max_fx = avail.left() + max(0, avail.width() - outer_w)
+    max_fy = avail.top() + max(0, avail.height() - outer_h)
+
+    def _centered_origin():
+        resolved_parent = parent
+        if resolved_parent is None:
+            try:
+                resolved_parent = window.parentWidget()
+            except RuntimeError:
+                resolved_parent = None
+        anchor = None
+        if resolved_parent is not None:
+            try:
+                pwin = resolved_parent.window()
+                if pwin is not None and pwin.isVisible():
+                    pc = QtWidgets.QWidget.frameGeometry(pwin).center()
+                    if avail.contains(pc):
+                        anchor = pc
+            except RuntimeError:
+                anchor = None
+        if anchor is None:
+            anchor = avail.center()
+        return anchor.x() - outer_w // 2, anchor.y() - outer_h // 2
+
+    cur_pos = QtWidgets.QWidget.frameGeometry(window).topLeft()
+    if only_if_overflow:
+        in_bounds = (avail.left() <= cur_pos.x() <= max_fx) and (avail.top() <= cur_pos.y() <= max_fy)
+        if not in_bounds:
+            cur_frame = QtCore.QRect(cur_pos.x(), cur_pos.y(), outer_w, outer_h)
+            if not avail.intersects(cur_frame):
+                fx, fy = _centered_origin()
+            else:
+                fx, fy = cur_pos.x(), cur_pos.y()
+            fx = max(avail.left(), min(fx, max_fx))
+            fy = max(avail.top(), min(fy, max_fy))
+            window.move(fx, fy)
+        else:
+            fx, fy = cur_pos.x(), cur_pos.y()
+    else:
+        if center:
+            fx, fy = _centered_origin()
+        else:
+            fx, fy = cur_pos.x(), cur_pos.y()
+        fx = max(avail.left(), min(fx, max_fx))
+        fy = max(avail.top(), min(fy, max_fy))
+        window.move(fx, fy)
+
+    return QtCore.QRect(fx, fy, actual_w, actual_h)
+
+
+class _WindowScreenFitter(QtCore.QObject):
+    """Single top-level QEvent.Show filter ensuring a dialog always fits its active screen."""
+
+    def __init__(
+        self,
+        window,
+        *,
+        preferred_size=None,
+        min_size=None,
+        parent=None,
+        margin=(24, 48),
+        max_ratio=0.92,
+        center=True,
+        available_rect=None,
+    ):
+        super().__init__(window)
+        self._window_ref = weakref.ref(window)
+        self._parent_ref = weakref.ref(parent) if parent is not None else None
+        self.preferred_size = tuple(preferred_size) if preferred_size is not None else None
+        self.min_size = tuple(min_size) if min_size is not None else None
+        self.margin = margin
+        self.max_ratio = max_ratio
+        self.center = bool(center)
+        self.available_rect = available_rect
+        cur = QtWidgets.QWidget.size(window)
+        self._configured_size = (
+            (cur.width(), cur.height())
+            if window.testAttribute(QtCore.Qt.WA_Resized)
+            else self.preferred_size
+        )
+        self._shown_once = False
+        self._fitting = False
+
+    def configure(
+        self,
+        *,
+        preferred_size=None,
+        min_size=None,
+        parent=None,
+        margin=(24, 48),
+        max_ratio=0.92,
+        center=True,
+        available_rect=None,
+    ):
+        self.preferred_size = tuple(preferred_size) if preferred_size is not None else None
+        self.min_size = tuple(min_size) if min_size is not None else None
+        self._parent_ref = weakref.ref(parent) if parent is not None else None
+        self.margin = margin
+        self.max_ratio = max_ratio
+        self.center = bool(center)
+        self.available_rect = available_rect
+        win = self._window_ref()
+        if win is not None:
+            cur = QtWidgets.QWidget.size(win)
+            self._configured_size = (
+                (cur.width(), cur.height())
+                if win.testAttribute(QtCore.Qt.WA_Resized)
+                else self.preferred_size
+            )
+
+    def _resolve_override(self):
+        return self.available_rect() if callable(self.available_rect) else self.available_rect
+
+    def _resolve_parent(self, window):
+        if self._parent_ref is not None:
+            p = self._parent_ref()
+            if p is not None:
+                return p
+        try:
+            return window.parentWidget()
+        except RuntimeError:
+            return None
+
+    def fit_now(self, *, only_if_overflow=False, available_rect=None):
+        window = self._window_ref()
+        if window is None or self._fitting:
+            return QtCore.QRect()
+        if window.isMaximized() or window.isFullScreen():
+            return QtWidgets.QWidget.geometry(window)
+        override = available_rect if available_rect is not None else self._resolve_override()
+        self._fitting = True
+        try:
+            pref = self.preferred_size
+            if not only_if_overflow and pref is not None:
+                cur = QtWidgets.QWidget.size(window)
+                if (
+                    window.testAttribute(QtCore.Qt.WA_Resized)
+                    and self._configured_size is not None
+                    and (cur.width(), cur.height()) != self._configured_size
+                ):
+                    pref = (cur.width(), cur.height())
+            return fit_window_to_screen(
+                window,
+                preferred_size=None if only_if_overflow else pref,
+                min_size=self.min_size,
+                parent=self._resolve_parent(window),
+                margin=self.margin,
+                max_ratio=self.max_ratio,
+                center=False if only_if_overflow else self.center,
+                available_rect=override,
+                only_if_overflow=only_if_overflow,
+            )
+        finally:
+            self._fitting = False
+
+    def eventFilter(self, watched, event):
+        if event.type() == QtCore.QEvent.Show and watched is self._window_ref():
+            if not self._fitting and not watched.isMaximized() and not watched.isFullScreen():
+                if not self._shown_once and not event.spontaneous():
+                    self.fit_now(only_if_overflow=False)
+                    self._shown_once = True
+                else:
+                    self.fit_now(only_if_overflow=True)
+        return super().eventFilter(watched, event)
+
+
+def fit_on_show(
+    window,
+    *,
+    preferred_size=None,
+    min_size=None,
+    parent=None,
+    margin=(24, 48),
+    max_ratio=0.92,
+    center=True,
+    available_rect=None,
+):
+    """Install (or update) a single top-level QEvent.Show screen-fitting hook on ``window``."""
+    existing = getattr(window, "_ii_screen_fitter", None)
+    if isinstance(existing, _WindowScreenFitter):
+        existing.configure(
+            preferred_size=preferred_size,
+            min_size=min_size,
+            parent=parent,
+            margin=margin,
+            max_ratio=max_ratio,
+            center=center,
+            available_rect=available_rect,
+        )
+        return existing
+    fitter = _WindowScreenFitter(
+        window,
+        preferred_size=preferred_size,
+        min_size=min_size,
+        parent=parent,
+        margin=margin,
+        max_ratio=max_ratio,
+        center=center,
+        available_rect=available_rect,
+    )
+    window._ii_screen_fitter = fitter
+    window.installEventFilter(fitter)
+    return fitter
 
 
 def prepare_menu(menu, theme=None):
@@ -136,8 +562,12 @@ def configure_dialog(
     dot=True,
     build_header=True,
     on_language_change=None,
+    fit_screen=True,
+    margin=(24, 48),
+    max_ratio=0.92,
+    center=True,
 ):
-    """Apply uniform dialog chrome, theme, and top-level live i18n with zero per-widget filters."""
+    """Apply uniform dialog chrome, screen auto-fit, theme, and top-level live i18n."""
     dialog.setProperty("iiDialog", True)
     if object_name:
         dialog.setObjectName(object_name)
@@ -166,6 +596,16 @@ def configure_dialog(
     if theme is not None:
         dialog.theme = theme
         apply_dialog_theme(dialog, theme)
+    if fit_screen:
+        fit_on_show(
+            dialog,
+            preferred_size=size,
+            min_size=min_size,
+            parent=dialog.parentWidget(),
+            margin=margin,
+            max_ratio=max_ratio,
+            center=center,
+        )
     install_live_i18n(dialog, on_change=on_language_change)
     return DialogScaffold(dialog, layout, header, title_row, title_label, subtitle_label)
 
