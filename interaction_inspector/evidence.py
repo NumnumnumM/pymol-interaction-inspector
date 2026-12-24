@@ -290,11 +290,12 @@ class EvidenceSummary(QtWidgets.QWidget):
     def __init__(self, parent=None, theme=None):
         super().__init__(parent)
         self.setObjectName("evidenceSummary")
-        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Maximum)
         self._result, self._indices, self.current_index, self._text = None, [], None, ""
         box = QtWidgets.QVBoxLayout(self)
         box.setContentsMargins(0, 1, 0, 1)
         box.setSpacing(4)
+        box.setAlignment(QtCore.Qt.AlignTop)
         self.placeholder = QtWidgets.QLabel()
         self.placeholder.setObjectName("summaryCaption")
         self.placeholder.setWordWrap(True)

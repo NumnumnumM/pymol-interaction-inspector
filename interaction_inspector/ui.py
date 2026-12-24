@@ -732,6 +732,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.evidence_card.setObjectName("iiEvidenceZone")
         zone_layout.addWidget(self.evidence_card, 1)
         zone_layout.addStretch(0)
+        self._evidence_zone_layout = zone_layout
         evidence_layout = QtWidgets.QVBoxLayout(self.evidence_card)
         evidence_layout.setContentsMargins(10, 6, 10, 6)
         evidence_layout.setSpacing(5)
@@ -1371,7 +1372,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 return
 
             if wide:
-                self.evidence_card.setMaximumHeight(16777215)
                 self.evidence_zone.setMinimumHeight(0)
                 self.evidence_zone.setMaximumHeight(16777215)
                 split_w = max(self.width() - 24, self.split.width())
@@ -1381,6 +1381,20 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 target_sizes = [max(360, split_w - side_w), side_w]
                 if self.split.sizes() != target_sizes:
                     self.split.setSizes(target_sizes)
+                if self._evidence_collapsed:
+                    self._evidence_zone_layout.setStretch(0, 0)
+                    self._evidence_zone_layout.setStretch(1, 1)
+                    body = self.evidence_card.layout()
+                    width = max(220, side_w)
+                    content = body.heightForWidth(width) if body.hasHeightForWidth() else body.sizeHint().height()
+                    natural = max(self.evidence_title.sizeHint().height() + 28, content)
+                    if self.evidence_card.maximumHeight() != natural:
+                        self.evidence_card.setMaximumHeight(natural)
+                else:
+                    self._evidence_zone_layout.setStretch(0, 1)
+                    self._evidence_zone_layout.setStretch(1, 0)
+                    if self.evidence_card.maximumHeight() != 16777215:
+                        self.evidence_card.setMaximumHeight(16777215)
                 required = chrome_h + max(minimum_top, 200)
                 target_min = required if (vp_h > 0 and required > vp_h) else 0
                 if self.panel_content.minimumHeight() != target_min:
@@ -1388,6 +1402,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 return
 
             # Narrow vertical stack (< 760px)
+            self._evidence_zone_layout.setStretch(0, 1)
+            self._evidence_zone_layout.setStretch(1, 0)
             self.evidence_zone.setMinimumWidth(0)
             self.evidence_zone.setMaximumWidth(16777215)
 

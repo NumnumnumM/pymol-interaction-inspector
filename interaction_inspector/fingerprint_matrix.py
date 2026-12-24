@@ -334,14 +334,14 @@ class TypedFingerprintTable(_VirtualTableWidget):
 
     def fit_columns(self):
         header = self.horizontalHeader()
-        header.setMinimumSectionSize(72)
+        header.setMinimumSectionSize(56)
         fm = header.fontMetrics()
-        col0_w = max(126, fm.horizontalAdvance(tr('受体残基')) + 24)
+        col0_w = max(118, fm.horizontalAdvance(tr('受体残基')) + 16)
         self.setColumnWidth(0, col0_w)
-        col1_base = 96 if self._compact_system_labels else 190
-        self.setColumnWidth(1, col1_base if self._compact_system_labels else max(col1_base, fm.horizontalAdvance(tr('体系')) + 24))
-        type_widths = [max(72, fm.horizontalAdvance(tr(TYPE_NAMES[k])) + 20) for k in KINDS]
-        needs_custom = any(w > 72 for w in type_widths)
+        col1_base = 96 if self._compact_system_labels else 184
+        self.setColumnWidth(1, col1_base if self._compact_system_labels else max(col1_base, fm.horizontalAdvance(tr('体系')) + 20))
+        type_widths = [max(58, fm.horizontalAdvance(tr(TYPE_NAMES[k])) + 14) for k in KINDS]
+        needs_custom = any(w > 58 for w in type_widths)
         for offset, w in enumerate(type_widths):
             col = 2 + offset
             if needs_custom:
