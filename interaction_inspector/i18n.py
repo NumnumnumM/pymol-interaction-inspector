@@ -4,6 +4,9 @@ Default language is Simplified Chinese (``zh_CN``) so every existing API,
 snapshot, and test retains zero-overhead identity pass-through unless the user
 switches to another locale (e.g. ``en_US``). Additional locales can be added
 simply by placing a ``<code_name>.json`` catalog under ``locales/``.
+
+Qt bindings are imported lazily only when Qt widget helpers are invoked, keeping
+headless pure-Python imports completely free of PyQt5/PyQt6 overhead.
 """
 
 from functools import lru_cache
@@ -11,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import weakref
 
 try:
@@ -20,16 +24,16 @@ except ImportError:
     import sre_parse as _sre_parse
     import sre_constants as _sre_const
 
-try:
-    from .qt_compat import QtCore, QtGui, QtWidgets
-except ImportError:
-    QtCore = QtGui = QtWidgets = None
 
-_QObjectBase = QtCore.QObject if QtCore is not None else object
+QtCore = None
+QtGui = None
+QtWidgets = None
+_QT_ATTEMPTED = False
+_LIVE_BINDER_CLS = None
+_app_filter = None
+
 _ITEM_TEXT_ROLE_OFFSET = 41
 _ITEM_TIP_ROLE_OFFSET = 43
-_LAYOUT_RETRANSLATE_DELAY_MS = 60
-
 
 DEFAULT_LANGUAGE = "zh_CN"
 _LOCALES_DIR = Path(__file__).resolve().parent / "locales"
@@ -54,6 +58,29 @@ _current_lang = _ENV_LANG or None
 _catalogs = {}
 _bus = None
 _live_retranslate_depth = 0
+
+
+def _qt_already_loaded():
+    """Return True only if Qt bindings are already present in ``sys.modules``."""
+    if QtCore is not None:
+        return True
+    return any(
+        mod in sys.modules
+        for mod in ("PyQt5", "PyQt6", "PySide2", "PySide6", "pymol.Qt")
+    )
+
+
+def _ensure_qt():
+    """Lazily import Qt bindings on first UI call without penalizing headless imports."""
+    global _QT_ATTEMPTED, QtCore, QtGui, QtWidgets
+    if not _QT_ATTEMPTED:
+        _QT_ATTEMPTED = True
+        try:
+            from .qt_compat import QtCore as _c, QtGui as _g, QtWidgets as _w
+            QtCore, QtGui, QtWidgets = _c, _g, _w
+        except ImportError:
+            QtCore = QtGui = QtWidgets = None
+    return QtCore is not None and QtWidgets is not None
 
 
 class _WeakSignal:
@@ -202,29 +229,157 @@ def _extract_pattern_anchors(pat):
         return ()
 
 
+def _fast_bucket_anchor(pat):
+    """Extract a guaranteed top-level literal CJK substring without running sre_parse/re.compile."""
+    n = len(pat)
+    in_class = False
+    depth = 0
+    runs = []
+    cur = []
+    i = 0
+    while i < n:
+        ch = pat[i]
+        if ch == "\\":
+            if cur:
+                runs.append("".join(cur))
+                cur = []
+            i += 2
+            continue
+        if in_class:
+            if ch == "]":
+                in_class = False
+            i += 1
+            continue
+        if ch == "[":
+            if cur:
+                runs.append("".join(cur))
+                cur = []
+            in_class = True
+            i += 1
+            continue
+        if ch == "(":
+            if cur:
+                runs.append("".join(cur))
+                cur = []
+            depth += 1
+            i += 1
+            continue
+        if ch == ")":
+            if cur:
+                runs.append("".join(cur))
+                cur = []
+            depth = max(0, depth - 1)
+            i += 1
+            continue
+        if depth == 0:
+            if ch == "|":
+                return ""
+            if "\u4e00" <= ch <= "\u9fff":
+                nxt = pat[i + 1] if i + 1 < n else ""
+                if nxt in ("?", "*") or pat[i + 1:i + 3] in ("{0", "{,"):
+                    if cur:
+                        runs.append("".join(cur))
+                        cur = []
+                else:
+                    cur.append(ch)
+            else:
+                if cur:
+                    runs.append("".join(cur))
+                    cur = []
+        i += 1
+    if cur:
+        runs.append("".join(cur))
+    if not runs:
+        return ""
+    return max(runs, key=len)
+
+
+class _LazyPatternList:
+    """Sequence view over catalog patterns that compiles regexes and AST anchors lazily."""
+
+    __slots__ = ("_raw", "_compiled", "_anchors")
+
+    def __init__(self, raw_patterns):
+        self._raw = tuple(raw_patterns)
+        self._compiled = [None] * len(self._raw)
+        self._anchors = [None] * len(self._raw)
+
+    def __len__(self):
+        return len(self._raw)
+
+    def compile_at(self, idx):
+        rx = self._compiled[idx]
+        if rx is None:
+            pat = self._raw[idx][0]
+            try:
+                rx = re.compile(pat)
+            except re.error:
+                rx = False
+            self._compiled[idx] = rx
+        return rx if rx is not False else None
+
+    def entry_at(self, idx):
+        rx = self.compile_at(idx)
+        if rx is None:
+            return None
+        anc = self._anchors[idx]
+        if anc is None:
+            anc = _extract_pattern_anchors(self._raw[idx][0])
+            self._anchors[idx] = anc
+        return (rx, self._raw[idx][1], anc)
+
+    def __getitem__(self, idx):
+        if isinstance(idx, slice):
+            return [e for e in (self.entry_at(i) for i in range(*idx.indices(len(self._raw)))) if e is not None]
+        entry = self.entry_at(idx)
+        if entry is None:
+            raise ValueError("Invalid regex pattern at index {}".format(idx))
+        return entry
+
+    def __iter__(self):
+        for i in range(len(self._raw)):
+            entry = self.entry_at(i)
+            if entry is not None:
+                yield entry
+
+
 def _load_catalog(code):
     if code in _catalogs:
         return _catalogs[code]
     path = _LOCALES_DIR / (code + ".json")
     if not path.is_file():
-        empty = {"exact": {}, "patterns": [], "phrases": []}
+        empty = {
+            "exact": {},
+            "patterns": _LazyPatternList(()),
+            "pattern_buckets": {},
+            "wildcard_patterns": (),
+            "phrases": [],
+        }
         _catalogs[code] = empty
         return empty
     raw = json.loads(path.read_text(encoding="utf-8"))
     exact = dict(raw.get("exact") or {})
-    patterns = []
-    for pat, repl in raw.get("patterns") or ():
-        try:
-            rx = re.compile(pat)
-            anchors = _extract_pattern_anchors(pat)
-            patterns.append((rx, repl, anchors))
-        except re.error:
-            pass
+    raw_patterns = [(str(pat), str(repl)) for pat, repl in (raw.get("patterns") or ())]
+    lazy_patterns = _LazyPatternList(raw_patterns)
+    buckets = {}
+    wildcards = []
+    for idx, (pat, repl) in enumerate(raw_patterns):
+        anc = _fast_bucket_anchor(pat)
+        if anc:
+            buckets.setdefault(anc[0], []).append((idx, anc, repl))
+        else:
+            wildcards.append((idx, "", repl))
     phrases = sorted(
         [(str(k), str(v)) for k, v in (raw.get("phrases") or ()) if k],
         key=lambda item: -len(item[0]),
     )
-    compiled = {"exact": exact, "patterns": patterns, "phrases": phrases}
+    compiled = {
+        "exact": exact,
+        "patterns": lazy_patterns,
+        "pattern_buckets": buckets,
+        "wildcard_patterns": tuple(wildcards),
+        "phrases": phrases,
+    }
     _catalogs[code] = compiled
     return compiled
 
@@ -234,7 +389,7 @@ def get_language():
     global _current_lang
     if _current_lang is None:
         lang = DEFAULT_LANGUAGE
-        if QtCore is not None and _persistence_enabled():
+        if _qt_already_loaded() and _persistence_enabled() and _ensure_qt():
             try:
                 saved = QtCore.QSettings("PyMOL", "Interaction Inspector").value("language")
                 if saved and str(saved) in {c for c, _ in available_languages()}:
@@ -262,7 +417,7 @@ def set_language(code, *, persist=True):
         target = DEFAULT_LANGUAGE
     changed = (target != get_language())
     _current_lang = target
-    if persist and QtCore is not None and _persistence_enabled():
+    if persist and _qt_already_loaded() and _persistence_enabled() and _ensure_qt():
         try:
             QtCore.QSettings("PyMOL", "Interaction Inspector").setValue("language", target)
         except Exception:
@@ -301,6 +456,29 @@ def _normalize_en_punctuation(text):
     return text.strip()
 
 
+def _candidate_patterns(core, catalog):
+    buckets = catalog.get("pattern_buckets")
+    if buckets is None:
+        # Fallback for any synthetic catalog dict without buckets
+        return None
+    candidates = []
+    seen_chars = set()
+    for ch in core:
+        if "\u4e00" <= ch <= "\u9fff" and ch not in seen_chars:
+            seen_chars.add(ch)
+            bucket = buckets.get(ch)
+            if bucket:
+                for entry in bucket:
+                    if entry[1] in core:
+                        candidates.append(entry)
+    wildcards = catalog.get("wildcard_patterns")
+    if wildcards:
+        candidates.extend(wildcards)
+    if len(candidates) > 1:
+        candidates.sort(key=lambda item: item[0])
+    return candidates
+
+
 def _translate_segment(segment, catalog, _depth=0):
     if not segment or not _ZH_RE.search(segment):
         return segment
@@ -322,36 +500,58 @@ def _translate_segment(segment, catalog, _depth=0):
             inner = _translate_segment(jm.group(2), catalog, _depth + 1)
             return lead + jm.group(1) + inner + jm.group(3) + trail
 
-        # Handle trailing numeric measurement unit (e.g. '供体–受体距离 1.85 Å', '最近疏水原子间距（1 对接触原子） 3.90 Å')
+        # Handle trailing numeric measurement unit (e.g. '供体–受体距离 1.85 Å')
         um = _TRAIL_UNIT_RE.match(core)
         if um and _ZH_RE.search(um.group(1)):
             head_tr = _translate_segment(um.group(1), catalog, _depth + 1)
             if not _ZH_RE.search(head_tr):
                 return lead + head_tr + " " + um.group(2) + trail
 
-        for rx, repl, anchors in catalog["patterns"]:
-            if anchors:
-                if len(anchors) == 1:
-                    if anchors[0] not in core:
-                        continue
-                elif not any(a in core for a in anchors):
+        patterns_obj = catalog["patterns"]
+        candidates = _candidate_patterns(core, catalog)
+        if candidates is not None:
+            for idx, _anc, repl in candidates:
+                rx = patterns_obj.compile_at(idx)
+                if rx is None:
                     continue
-            m = rx.match(core)
-            if m:
-                def _sub(match, r=repl):
-                    # Recursively translate any capture group that still contains CJK
-                    groups = [
-                        _translate_segment(g, catalog, _depth + 1) if (g and _ZH_RE.search(g)) else (g or "")
-                        for g in match.groups()
-                    ]
-                    def _rep_ref(ref_m):
-                        idx = int(ref_m.group(1))
-                        return groups[idx - 1] if 1 <= idx <= len(groups) else ref_m.group(0)
-                    return _REF_RE.sub(_rep_ref, r)
-                out = rx.sub(_sub, core, count=1)
-                if _ZH_RE.search(out):
-                    out = _translate_segment(out, catalog, _depth + 1)
-                return lead + out + trail
+                m = rx.match(core)
+                if m:
+                    def _sub(match, r=repl):
+                        groups = [
+                            _translate_segment(g, catalog, _depth + 1) if (g and _ZH_RE.search(g)) else (g or "")
+                            for g in match.groups()
+                        ]
+                        def _rep_ref(ref_m):
+                            gidx = int(ref_m.group(1))
+                            return groups[gidx - 1] if 1 <= gidx <= len(groups) else ref_m.group(0)
+                        return _REF_RE.sub(_rep_ref, r)
+                    out = rx.sub(_sub, core, count=1)
+                    if _ZH_RE.search(out):
+                        out = _translate_segment(out, catalog, _depth + 1)
+                    return lead + out + trail
+        else:
+            for rx, repl, anchors in patterns_obj:
+                if anchors:
+                    if len(anchors) == 1:
+                        if anchors[0] not in core:
+                            continue
+                    elif not any(a in core for a in anchors):
+                        continue
+                m = rx.match(core)
+                if m:
+                    def _sub(match, r=repl):
+                        groups = [
+                            _translate_segment(g, catalog, _depth + 1) if (g and _ZH_RE.search(g)) else (g or "")
+                            for g in match.groups()
+                        ]
+                        def _rep_ref(ref_m):
+                            gidx = int(ref_m.group(1))
+                            return groups[gidx - 1] if 1 <= gidx <= len(groups) else ref_m.group(0)
+                        return _REF_RE.sub(_rep_ref, r)
+                    out = rx.sub(_sub, core, count=1)
+                    if _ZH_RE.search(out):
+                        out = _translate_segment(out, catalog, _depth + 1)
+                    return lead + out + trail
 
         # Split multi-sentence Chinese blocks on '。' (with or without following '；'/space)
         if _SENT_CHECK_RE.search(core):
@@ -484,7 +684,7 @@ def is_live_retranslating():
 
 
 # ---------------------------------------------------------------------------
-# Live Lossless Qt Widget-Tree Retranslator
+# Live Lossless Qt Widget-Tree Retranslator (Top-Level Only, Zero Per-Widget Filters)
 # ---------------------------------------------------------------------------
 def _sync_prop(obj, key, getter, setter):
     """Store canonical source string in Qt dynamic properties and apply ``tr()``."""
@@ -498,12 +698,9 @@ def _sync_prop(obj, key, getter, setter):
     last_key = "_ii_last_" + key
     saved_src = obj.property(src_key)
     last_applied = obj.property(last_key)
-    # If app code updated the widget text dynamically to a new string (e.g. a new count),
-    # refresh the canonical source before translating!
-    if saved_src is None or (current != last_applied and _ZH_RE.search(current)):
-        saved_src = current
-        obj.setProperty(src_key, saved_src)
-    elif saved_src is None:
+    # Refresh canonical source whenever app code updates the widget to a genuinely
+    # new string (whether Chinese or ASCII/numeric), avoiding clobbering ASCII updates.
+    if saved_src is None or (current != last_applied and current != saved_src):
         saved_src = current
         obj.setProperty(src_key, saved_src)
     rendered = tr(str(saved_src))
@@ -539,7 +736,7 @@ def _retranslate_menu(menu, visited_menus):
 
 
 def _retranslate_item_text(item, col, getter, setter, *, role_offset=_ITEM_TEXT_ROLE_OFFSET):
-    if item is None or QtCore is None:
+    if item is None or not _ensure_qt():
         return
     role_src = int(QtCore.Qt.UserRole) + role_offset
     role_last = int(QtCore.Qt.UserRole) + role_offset + 1
@@ -575,7 +772,7 @@ def _retranslate_item_tip(item, col, getter, setter):
 
 def retranslate_widget_tree(root, *, _visited_menus=None):
     """Idempotently translate a Qt widget subtree (and attached menus) into active language."""
-    if root is None or QtCore is None or QtWidgets is None:
+    if root is None or not _ensure_qt():
         return
     visited_menus = set() if _visited_menus is None else _visited_menus
     widgets = [root] + list(root.findChildren(QtWidgets.QWidget))
@@ -733,168 +930,67 @@ def retranslate_widget_tree(root, *, _visited_menus=None):
                 pass
 
 
-class _LiveI18nBinder(_QObjectBase):
-    """Bind a top-level widget/dialog subtree to live language changes without app-wide overhead."""
+def _get_live_binder_cls():
+    global _LIVE_BINDER_CLS
+    if _LIVE_BINDER_CLS is not None:
+        return _LIVE_BINDER_CLS
 
-    def __init__(self, widget, on_change=None):
-        super().__init__(widget)
-        self._widget_ref = weakref.ref(widget)
-        self._on_change = on_change
-        self._last_lang = DEFAULT_LANGUAGE
-        self._installed = weakref.WeakSet()
-        self._retranslating = False
-        self._attach_subtree(widget)
-        language_bus().changed.connect(self._handle_change)
+    class _LiveI18nBinder(QtCore.QObject):
+        """Top-level live language binder: 1 Show filter on root + language_bus signal only."""
 
-    def _install_one(self, obj):
-        if obj is None or obj in self._installed:
-            return
-        try:
-            if obj.property("_ii_skip_i18n"):
-                return
-            obj.installEventFilter(self)
-            self._installed.add(obj)
-        except Exception:
-            pass
-
-    def _attach_subtree(self, root):
-        if root is None or QtWidgets is None:
-            return
-        stack = [root]
-        while stack:
-            cur = stack.pop()
-            self._install_one(cur)
-            if isinstance(cur, (QtWidgets.QPushButton, QtWidgets.QToolButton)):
-                try:
-                    menu = cur.menu()
-                    if menu is not None:
-                        stack.append(menu)
-                except Exception:
-                    pass
-            try:
-                for ch in cur.children():
-                    if isinstance(ch, QtWidgets.QWidget):
-                        stack.append(ch)
-            except Exception:
-                pass
-
-    def _handle_change(self, lang):
-        global _live_retranslate_depth
-        w = self._widget_ref()
-        if w is None or self._retranslating:
-            return
-        self._retranslating = True
-        self._last_lang = lang
-        _live_retranslate_depth += 1
-        try:
-            if self._on_change is not None:
-                try:
-                    self._on_change()
-                except Exception:
-                    pass
-            retranslate_widget_tree(w)
-        finally:
-            _live_retranslate_depth -= 1
+        def __init__(self, widget, on_change=None):
+            super().__init__(widget)
+            self._widget_ref = weakref.ref(widget)
+            self._on_change = on_change
+            self._last_lang = DEFAULT_LANGUAGE
             self._retranslating = False
+            widget.installEventFilter(self)
+            language_bus().changed.connect(self._handle_change)
 
-    def eventFilter(self, watched, event):
-        if QtCore is None or QtWidgets is None:
-            return False
-        etype = event.type()
-        if etype == QtCore.QEvent.ChildAdded:
-            child = event.child()
-            if isinstance(child, QtWidgets.QWidget) and not child.property("_ii_skip_i18n"):
-                self._attach_subtree(child)
-            elif isinstance(watched, (QtWidgets.QPushButton, QtWidgets.QToolButton)):
-                try:
-                    menu = watched.menu()
-                    if menu is not None:
-                        self._attach_subtree(menu)
-                except Exception:
-                    pass
-            return False
-        if etype == QtCore.QEvent.Show:
+        def _handle_change(self, lang):
+            global _live_retranslate_depth
             w = self._widget_ref()
-            lang = get_language()
-            if watched is w:
+            if w is None or self._retranslating:
+                return
+            self._retranslating = True
+            self._last_lang = lang
+            _live_retranslate_depth += 1
+            try:
+                if self._on_change is not None:
+                    try:
+                        self._on_change()
+                    except Exception:
+                        pass
+                retranslate_widget_tree(w)
+            finally:
+                _live_retranslate_depth -= 1
+                self._retranslating = False
+
+        def eventFilter(self, watched, event):
+            if event.type() == QtCore.QEvent.Show and watched is self._widget_ref():
+                lang = get_language()
                 if lang != self._last_lang:
                     self._handle_change(lang)
-            elif lang != DEFAULT_LANGUAGE and not self._retranslating:
-                if isinstance(watched, (QtWidgets.QMenu, QtWidgets.QDialog, QtWidgets.QMessageBox)) or (
-                    isinstance(watched, QtWidgets.QFrame) and (watched.objectName() or "").startswith("ii")
-                ):
-                    try:
-                        if watched.property("_ii_shown_lang") != lang and not watched.property("_ii_skip_i18n"):
-                            watched.setProperty("_ii_shown_lang", lang)
-                            retranslate_widget_tree(watched)
-                    except RuntimeError:
-                        pass
-        elif etype == QtCore.QEvent.LayoutRequest:
-            w = self._widget_ref()
-            if watched is w and not is_default_language() and not self._retranslating and not w.property("_ii_explicit_i18n"):
-                _schedule_retranslate(w)
-        elif etype == QtCore.QEvent.ToolTip and not is_default_language():
-            if isinstance(watched, QtWidgets.QWidget):
-                try:
-                    tip = watched.toolTip()
-                    if tip and _ZH_RE.search(tip):
-                        _sync_prop(watched, "tip", watched.toolTip, watched.setToolTip)
-                    parent = watched.parentWidget()
-                    if isinstance(parent, QtWidgets.QAbstractItemView) and watched is parent.viewport():
-                        idx = parent.indexAt(event.pos())
-                        if idx.isValid():
-                            itip = idx.data(QtCore.Qt.ToolTipRole)
-                            if isinstance(itip, str) and _ZH_RE.search(itip):
-                                model = parent.model()
-                                role_src = int(QtCore.Qt.UserRole) + _ITEM_TIP_ROLE_OFFSET
-                                role_last = int(QtCore.Qt.UserRole) + _ITEM_TIP_ROLE_OFFSET + 1
-                                rendered = tr(itip)
-                                model.setData(idx, itip, role_src)
-                                model.setData(idx, rendered, role_last)
-                                model.setData(idx, rendered, QtCore.Qt.ToolTipRole)
-                except Exception:
-                    pass
-        return False
+            return False
 
-
-_app_filter = None
-_pending_retranslate = set()
-
-
-def _schedule_retranslate(widget):
-    if widget is None or QtCore is None or is_default_language():
-        return
-    wid = id(widget)
-    if wid in _pending_retranslate:
-        return
-    _pending_retranslate.add(wid)
-    ref = weakref.ref(widget)
-
-    def _run():
-        _pending_retranslate.discard(wid)
-        if is_default_language():
-            return
-        w = ref()
-        if w is not None:
-            try:
-                retranslate_widget_tree(w)
-            except RuntimeError:
-                pass
-
-    try:
-        QtCore.QTimer.singleShot(_LAYOUT_RETRANSLATE_DELAY_MS, _run)
-    except Exception:
-        _pending_retranslate.discard(wid)
+    _LIVE_BINDER_CLS = _LiveI18nBinder
+    return _LIVE_BINDER_CLS
 
 
 def install_live_i18n(widget, on_change=None):
-    """Attach live language auto-retranslation to ``widget``."""
-    if widget is None or QtCore is None or QtWidgets is None:
+    """Attach top-level live language switching to ``widget`` (zero per-widget child filters)."""
+    if widget is None or not _ensure_qt():
         return
     existing = getattr(widget, "_ii_i18n_binder_ref", None)
-    if existing is not None and existing() is not None:
+    binder = existing() if existing is not None else None
+    if binder is not None:
+        if on_change is not None:
+            binder._on_change = on_change
+        if get_language() != DEFAULT_LANGUAGE:
+            retranslate_widget_tree(widget)
         return
-    binder = _LiveI18nBinder(widget, on_change=on_change)
+    binder_cls = _get_live_binder_cls()
+    binder = binder_cls(widget, on_change=on_change)
     widget._ii_i18n_binder_ref = weakref.ref(binder)
     if get_language() != DEFAULT_LANGUAGE:
         retranslate_widget_tree(widget)

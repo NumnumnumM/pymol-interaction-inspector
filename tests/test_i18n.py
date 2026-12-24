@@ -54,6 +54,39 @@ class I18nCoreTests(unittest.TestCase):
         for pat, _repl in data["patterns"]:
             re.compile(pat)
 
+    def test_pure_python_i18n_import_does_not_load_qt(self):
+        import subprocess
+        import sys
+        out = subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "import interaction_inspector.i18n, sys; "
+                "assert 'PyQt5' not in sys.modules and 'PyQt6' not in sys.modules; "
+                "print('ok')",
+            ],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(out.strip(), "ok")
+
+    def test_en_us_catalog_has_no_unescaped_ampersands_and_fixes_spacing(self):
+        path = Path(i18n.__file__).resolve().parent / "locales" / "en_US.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([k for k, v in data["exact"].items() if "&" in v], [])
+        self.assertEqual([p for p, r in data["patterns"] if "&" in r], [])
+        self.assertEqual([k for k, v in data["phrases"] if "&" in v], [])
+        i18n.set_language("en_US", persist=False)
+        self.assertEqual(i18n.tr("A受体"), "A Receptor")
+        self.assertEqual(i18n.tr("B配体"), "B Ligand")
+        self.assertEqual(i18n.tr("← 返回"), "← Back")
+        self.assertNotIn("&", i18n.tr("显示类型图例与简洁端点说明"))
+        self.assertNotIn("&", i18n.tr("应用出版级光照与轮廓预设（可逆，不修改当前视图）"))
+        self.assertEqual(i18n.tr("应用并重新分析"), "Apply and Re-analyze")
+        self.assertEqual(i18n.tr("位点对应与核查"), "Site Mapping and Audit")
+        self.assertEqual(i18n.tr("图表选项"), "Chart Options")
+
     def test_tr_translates_exact_patterns_and_composed_segments_in_english(self):
         i18n.set_language("en_US", persist=False)
         self.assertTrue(i18n.is_english())
@@ -276,23 +309,49 @@ class I18nPureQtHardeningTests(unittest.TestCase):
         self.assertEqual(cell.text(), "42")
         self.assertEqual(cell.toolTip(), "chain A and resi 10")
 
-    def test_layout_request_throttle_coalesces_bursts(self):
+    def test_live_binder_uses_single_top_level_filter_and_skips_layout_request(self):
         from unittest.mock import patch
-        self.assertGreaterEqual(i18n._LAYOUT_RETRANSLATE_DELAY_MS, 60)
-        self.assertLessEqual(i18n._LAYOUT_RETRANSLATE_DELAY_MS, 80)
         w = QtWidgets.QWidget()
+        child = QtWidgets.QLabel("氢键", w)
         self.addCleanup(self._cleanup_widget, w)
         i18n.install_live_i18n(w)
         i18n.set_language("en_US", persist=False)
+        self.assertEqual(child.text(), "H-Bond")
         calls = []
         with patch.object(i18n, "retranslate_widget_tree", side_effect=lambda obj: calls.append(obj)):
-            for _ in range(10):
-                i18n._schedule_retranslate(w)
-            t0 = time.monotonic()
-            while not calls and time.monotonic() - t0 < 1.0:
-                self.app.processEvents()
-                time.sleep(0.01)
-        self.assertEqual(len(calls), 1)
+            for _ in range(5):
+                self.app.sendEvent(w, QtCore.QEvent(QtCore.QEvent.LayoutRequest))
+            self.app.processEvents()
+        self.assertEqual(calls, [])
+
+    def test_sync_prop_preserves_ascii_updates_in_english_mode(self):
+        lbl = QtWidgets.QLabel("暂无接触")
+        self.addCleanup(self._cleanup_widget, lbl)
+        i18n.set_language("en_US", persist=False)
+        i18n.retranslate_widget_tree(lbl)
+        self.assertFalse(_ZH_RE.search(lbl.text()))
+        # App code dynamically replaces the label with an ASCII/numeric value
+        lbl.setText("42")
+        i18n.retranslate_widget_tree(lbl)
+        self.assertEqual(lbl.text(), "42")
+        # Updating back to a new Chinese string still translates cleanly
+        lbl.setText("氢键")
+        i18n.retranslate_widget_tree(lbl)
+        self.assertEqual(lbl.text(), "H-Bond")
+
+    def test_virtual_table_model_refresh_i18n_clears_sticky_tooltips(self):
+        from interaction_inspector.ui_widgets import _ContactsTableModel
+        model = _ContactsTableModel(["A ↔ B", "类型", "距离 / Å"])
+        model.set_rows([(["A:ASP1 ↔ L:LIG1", "氢键", "2.85"], "氢键供体与受体", "#4CC9DC", 0)])
+        idx = model.index(0, 1)
+        i18n.set_language("en_US", persist=False)
+        en_tip = model.data(idx, QtCore.Qt.ToolTipRole)
+        self.assertFalse(_ZH_RE.search(en_tip))
+        # Simulate external cached override in _extra (old hover-hook failure mode)
+        model.setData(idx, en_tip, QtCore.Qt.ToolTipRole)
+        i18n.set_language("zh_CN", persist=False)
+        model.refresh_i18n()
+        self.assertEqual(model.data(idx, QtCore.Qt.ToolTipRole), "氢键供体与受体")
 
     def test_qsvggenerator_with_apply_svg_metadata_escapes_xml_once(self):
         from xml.etree import ElementTree as ET
@@ -384,7 +443,7 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
         self.assertEqual(i18n.get_language(), "en_US")
         self.assertTrue(insp._language_actions["en_US"].isChecked())
         self.assertEqual(insp.windowTitle(), "Interaction Inspector")
-        self.assertEqual(insp.settings_dialog.windowTitle(), "Analysis & Display Settings")
+        self.assertEqual(insp.settings_dialog.windowTitle(), "Analysis and Display Settings")
         self.assertEqual(insp.tools_tool_button.text(), "Tools")
         self.assertEqual(insp.language_menu.title(), "语言 / Language")
 

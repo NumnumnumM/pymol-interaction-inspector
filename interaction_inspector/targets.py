@@ -483,11 +483,11 @@ class TargetSelectionComboBox(TargetComboBox):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
         self.search_edit = QtWidgets.QLineEdit(popup)
-        self.search_edit.setAccessibleName('搜索分析目标')
-        self.search_edit.setPlaceholderText('搜索对象、链或配体，如 UNL')
+        self.search_edit.setAccessibleName(tr('搜索分析目标'))
+        self.search_edit.setPlaceholderText(tr('搜索对象、链或配体，如 UNL'))
         self.search_edit.setClearButtonEnabled(True)
         self.search_list = QtWidgets.QListWidget(popup)
-        self.search_list.setAccessibleName('匹配的分析目标')
+        self.search_list.setAccessibleName(tr('匹配的分析目标'))
         self.search_list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.search_message = QtWidgets.QLabel(popup)
         self.search_message.setWordWrap(True)
@@ -553,6 +553,9 @@ class TargetSelectionComboBox(TargetComboBox):
     def showPopup(self):
         if self._search_popup is None:
             self._make_search_popup()
+        self.search_edit.setAccessibleName(tr('搜索分析目标'))
+        self.search_edit.setPlaceholderText(tr('搜索对象、链或配体，如 UNL'))
+        self.search_list.setAccessibleName(tr('匹配的分析目标'))
         popup = self._search_popup
         theme = PluginTheme(self.palette().color(QtGui.QPalette.Window).name())
         popup.setPalette(theme.palette(popup.palette()))

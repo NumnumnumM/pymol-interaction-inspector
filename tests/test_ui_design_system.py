@@ -58,6 +58,11 @@ class DesignTokenStaticTests(unittest.TestCase):
             "make_divider",
             "align_form_labels",
             "apply_dialog_theme",
+            "control_height",
+            "compact_height",
+            'iiDialog="true"',
+            "#iiDiagramBack",
+            "#iiZoomPill",
         ):
             self.assertIn(selector, theme_text)
 
@@ -125,6 +130,18 @@ class UiDesignSystemGeometryTests(unittest.TestCase):
                 h, expected, delta=tolerance,
                 msg=f"{context}: control {label} height={h}px != {expected}px ({heights})",
             )
+
+    def test_metric_height_helpers_preserve_parity_and_scale_with_font(self):
+        from interaction_inspector import theme as theme_mod
+        from interaction_inspector.qt_compat import QtGui
+        self.assertEqual(theme_mod.CONTROL_HEIGHT, 30)
+        self.assertEqual(theme_mod.COMPACT_HEIGHT, 24)
+        self.assertEqual(theme_mod.control_height(), 30)
+        self.assertEqual(theme_mod.compact_height(), 24)
+        large = QtGui.QFont("Segoe UI")
+        large.setPixelSize(24)
+        self.assertGreater(theme_mod.control_height(large), 30)
+        self.assertGreater(theme_mod.compact_height(large), 24)
 
     def test_diagram_export_controls_share_exact_height_and_left_edge(self):
         panel = self.show_widget(Inspector(), (420, 760))

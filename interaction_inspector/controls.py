@@ -1,6 +1,6 @@
-"""Plugin-local, scale-independent line indicators for native Qt controls."""
+"""Plugin-local, scale-independent vector controls and cached line icons."""
 
-import weakref
+from functools import lru_cache
 
 from .qt_compat import QtCore, QtGui, QtWidgets
 
@@ -30,14 +30,123 @@ def paint_chevron(painter, rect, direction, color):
 
 
 def _indicator_color(option, enabled=True, role=QtGui.QPalette.ButtonText):
-    color = option.palette.color(QtGui.QPalette.Active if enabled else QtGui.QPalette.Disabled,role)
-    if not enabled and color == option.palette.color(QtGui.QPalette.Active,role):
+    color = option.palette.color(QtGui.QPalette.Active if enabled else QtGui.QPalette.Disabled, role)
+    if not enabled and color == option.palette.color(QtGui.QPalette.Active, role):
         # A parent's `color:` QSS can flatten every palette group to the same
         # ink. Keep unavailable steps visibly disabled in that case as well.
         background = option.palette.color(QtGui.QPalette.Base)
-        color = QtGui.QColor(*(round(a+(b-a)*.45)
-                              for a,b in zip(color.getRgb()[:3],background.getRgb()[:3])))
+        color = QtGui.QColor(*(round(a + (b - a) * .45)
+                              for a, b in zip(color.getRgb()[:3], background.getRgb()[:3])))
     return color
+
+
+class StyledCheckBox(QtWidgets.QCheckBox):
+    """HiDPI vector checkbox painted directly with palette/theme colors (zero QProxyStyle, zero assets)."""
+
+    _BOX_SIZE = 16
+    _SPACING = 8
+
+    def sizeHint(self):
+        fm = self.fontMetrics()
+        text = self.text()
+        text_w = fm.size(QtCore.Qt.TextShowMnemonic, text).width() if text else 0
+        width = self._BOX_SIZE + (self._SPACING + text_w if text else 0) + 4
+        height = max(self._BOX_SIZE + 4, fm.height() + 4)
+        return QtCore.QSize(width, height)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def _label_flags(self):
+        flags = QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter | QtCore.Qt.TextShowMnemonic
+        if not self.style().styleHint(QtWidgets.QStyle.SH_UnderlineShortcut, None, self):
+            flags |= QtCore.Qt.TextHideMnemonic
+        return flags
+
+    def paintEvent(self, event):
+        option = QtWidgets.QStyleOptionButton()
+        self.initStyleOption(option)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+
+        rect = QtCore.QRectF(self.rect())
+        side = float(self._BOX_SIZE)
+        rtl = self.layoutDirection() == QtCore.Qt.RightToLeft
+        box_x = rect.right() - side - 1.0 if rtl else rect.left() + 1.0
+        box_y = rect.center().y() - side / 2.0
+        box = QtCore.QRectF(box_x, box_y, side, side)
+
+        checked = bool(option.state & QtWidgets.QStyle.State_On)
+        indeterminate = bool(option.state & QtWidgets.QStyle.State_NoChange)
+        enabled = self.isEnabled()
+        hovered = bool(option.state & QtWidgets.QStyle.State_MouseOver)
+        base_color = option.palette.color(QtGui.QPalette.Window)
+        dark = base_color.lightness() < 128
+        primary = QtGui.QColor("#3394f0" if hovered else "#1f85e5") if dark else QtGui.QColor("#0550ae" if hovered else "#0969da")
+        if not enabled:
+            primary = _indicator_color(option, enabled=False)
+
+        if checked or indeterminate:
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(primary)
+            painter.drawRoundedRect(box, 4.0, 4.0)
+            check_pen = QtGui.QPen(QtGui.QColor("#ffffff"), 1.8)
+            check_pen.setCapStyle(QtCore.Qt.RoundCap)
+            check_pen.setJoinStyle(QtCore.Qt.RoundJoin)
+            painter.setPen(check_pen)
+            if indeterminate:
+                cy = box.center().y()
+                painter.drawLine(
+                    QtCore.QPointF(box.left() + side * 0.25, cy),
+                    QtCore.QPointF(box.right() - side * 0.25, cy),
+                )
+            else:
+                pts = QtGui.QPolygonF([
+                    QtCore.QPointF(box.left() + side * 0.24, box.top() + side * 0.52),
+                    QtCore.QPointF(box.left() + side * 0.43, box.top() + side * 0.72),
+                    QtCore.QPointF(box.left() + side * 0.78, box.top() + side * 0.30),
+                ])
+                painter.drawPolyline(pts)
+        else:
+            fill = option.palette.color(QtGui.QPalette.AlternateBase if enabled else QtGui.QPalette.Window)
+            if hovered and enabled:
+                border = primary
+            else:
+                text_c = option.palette.color(
+                    QtGui.QPalette.Active if enabled else QtGui.QPalette.Disabled,
+                    QtGui.QPalette.WindowText,
+                )
+                weight = 0.34 if enabled else 0.22
+                border = QtGui.QColor(
+                    round(base_color.red() + (text_c.red() - base_color.red()) * weight),
+                    round(base_color.green() + (text_c.green() - base_color.green()) * weight),
+                    round(base_color.blue() + (text_c.blue() - base_color.blue()) * weight),
+                )
+            painter.setPen(QtGui.QPen(border, 1.2))
+            painter.setBrush(fill)
+            painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0)
+
+        text = self.text()
+        if text:
+            text_color = _indicator_color(option, enabled=enabled, role=QtGui.QPalette.WindowText)
+            painter.setPen(text_color)
+            painter.setFont(self.font())
+            if rtl:
+                text_rect = QtCore.QRectF(rect.left(), rect.top(), max(0.0, box.left() - self._SPACING - rect.left()), rect.height())
+            else:
+                text_x = box.right() + self._SPACING
+                text_rect = QtCore.QRectF(text_x, rect.top(), max(0.0, rect.right() - text_x), rect.height())
+            painter.drawText(text_rect, self._label_flags(), text)
+
+        if option.state & QtWidgets.QStyle.State_HasFocus:
+            focus_pen = QtGui.QPen(option.palette.color(QtGui.QPalette.Highlight), 1.0)
+            painter.setPen(focus_pen)
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.drawRoundedRect(box.adjusted(-1.5, -1.5, 1.5, 1.5), 5.0, 5.0)
+        painter.end()
 
 
 class TargetComboBox(QtWidgets.QComboBox):
@@ -59,30 +168,23 @@ class TargetComboBox(QtWidgets.QComboBox):
         self.initStyleOption(option)
         rect = self.style().subControlRect(QtWidgets.QStyle.CC_ComboBox, option,
                                           QtWidgets.QStyle.SC_ComboBoxArrow, self)
-        # QStyleSheetStyle can paint its own native arrow without forwarding
-        # PE_IndicatorArrowDown to ChevronStyle. Suppress only that subcontrol;
-        # Qt still owns the frame, label, popup hit area and editable line edit.
         option.subControls &= ~QtWidgets.QStyle.SC_ComboBoxArrow
         painter = QtWidgets.QStylePainter(self)
         painter.drawComplexControl(QtWidgets.QStyle.CC_ComboBox, option)
         painter.drawControl(QtWidgets.QStyle.CE_ComboBoxLabel, option)
-        paint_chevron(painter, rect, "down", _indicator_color(option,self.isEnabled()))
+        paint_chevron(painter, rect, "down", _indicator_color(option, self.isEnabled()))
 
 
 class _ChevronSpinBoxMixin:
-    """Paint line indicators independently of native and nested QSS arrows.
-
-    The native spin box keeps its original subcontrol geometry and all input
-    handling. Only the arrow painting is shared with the target selectors.
-    """
+    """Paint line indicators independently of native and nested QSS arrows."""
 
     def indicator_rects(self):
         option = QtWidgets.QStyleOptionSpinBox()
         self.initStyleOption(option)
         return {direction: self.style().subControlRect(QtWidgets.QStyle.CC_SpinBox,
                     option, control, self)
-                for direction, control in (('up',QtWidgets.QStyle.SC_SpinBoxUp),
-                                           ('down',QtWidgets.QStyle.SC_SpinBoxDown))}
+                for direction, control in (("up", QtWidgets.QStyle.SC_SpinBoxUp),
+                                           ("down", QtWidgets.QStyle.SC_SpinBoxDown))}
 
     def paintEvent(self, event):
         option = QtWidgets.QStyleOptionSpinBox()
@@ -93,10 +195,10 @@ class _ChevronSpinBoxMixin:
         painter.drawComplexControl(QtWidgets.QStyle.CC_SpinBox, option)
         if self.buttonSymbols() == QtWidgets.QAbstractSpinBox.NoButtons:
             return
-        for direction, flag in (('up',QtWidgets.QAbstractSpinBox.StepUpEnabled),
-                                ('down',QtWidgets.QAbstractSpinBox.StepDownEnabled)):
+        for direction, flag in (("up", QtWidgets.QAbstractSpinBox.StepUpEnabled),
+                                ("down", QtWidgets.QAbstractSpinBox.StepDownEnabled)):
             paint_chevron(painter, rects[direction], direction,
-                          _indicator_color(option,bool(self.isEnabled() and option.stepEnabled & flag)))
+                          _indicator_color(option, bool(self.isEnabled() and option.stepEnabled & flag)))
 
 
 class ChevronSpinBox(_ChevronSpinBoxMixin, QtWidgets.QSpinBox):
@@ -108,16 +210,12 @@ class ChevronDoubleSpinBox(_ChevronSpinBoxMixin, QtWidgets.QDoubleSpinBox):
 
 
 class ActionButton(QtWidgets.QPushButton):
-    """Keep the complete action label centered, including an optional menu mark.
-
-    Qt's push-button label reserves platform-dependent menu-indicator space.
-    Painting only the label here keeps the same spacing at every display scale,
-    while QPushButton still owns activation, menus, accessibility and focus.
-    """
+    """Keep the complete action label centered, including an optional menu mark."""
 
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
         self.setProperty("hideMenuIndicator", True)
+        self._tinted_icon_cache = {}
 
     def _label_flags(self):
         flags = QtCore.Qt.AlignCenter | QtCore.Qt.TextShowMnemonic
@@ -141,7 +239,7 @@ class ActionButton(QtWidgets.QPushButton):
         result = {"content": QtCore.QRectF(x, center.y() - height / 2, width, height)}
         if has_icon:
             result["icon"] = QtCore.QRectF(x, center.y() - icon_size.height() / 2,
-                                          icon_size.width(), icon_size.height())
+                                           icon_size.width(), icon_size.height())
             x += icon_size.width() + icon_gap
         if has_text:
             result["text"] = QtCore.QRectF(x, center.y() - text_height / 2, text_width, text_height)
@@ -154,6 +252,32 @@ class ActionButton(QtWidgets.QPushButton):
                     rect = result[key]
                     rect.moveLeft(self.width() - rect.right())
         return result
+
+    def _tinted_pixmap(self, size, color, ratio, mode, state):
+        key = (
+            self.icon().cacheKey(),
+            size.width(),
+            size.height(),
+            color.rgba(),
+            round(float(ratio), 3),
+            int(mode),
+            int(state),
+        )
+        cached = self._tinted_icon_cache.get(key)
+        if cached is not None:
+            return cached
+        symbol = QtGui.QPixmap(max(1, round(size.width() * ratio)), max(1, round(size.height() * ratio)))
+        symbol.setDevicePixelRatio(ratio)
+        symbol.fill(QtCore.Qt.transparent)
+        ink = QtGui.QPainter(symbol)
+        self.icon().paint(ink, QtCore.QRect(QtCore.QPoint(), size), QtCore.Qt.AlignCenter, mode, state)
+        ink.setCompositionMode(QtGui.QPainter.CompositionMode_SourceIn)
+        ink.fillRect(QtCore.QRect(QtCore.QPoint(), size), color)
+        ink.end()
+        if len(self._tinted_icon_cache) >= 8:
+            self._tinted_icon_cache.clear()
+        self._tinted_icon_cache[key] = symbol
+        return symbol
 
     def paintEvent(self, event):
         option = QtWidgets.QStyleOptionButton()
@@ -171,18 +295,8 @@ class ActionButton(QtWidgets.QPushButton):
             mode = QtGui.QIcon.Normal if self.isEnabled() else QtGui.QIcon.Disabled
             state = QtGui.QIcon.On if self.isChecked() else QtGui.QIcon.Off
             if self.property("monochromeIcon"):
-                # Recolor a symbolic icon together with its text and chevron;
-                # the disabled QIcon generator otherwise uses a different gray.
                 ratio = self.devicePixelRatioF()
-                size = self.iconSize()
-                symbol = QtGui.QPixmap(round(size.width() * ratio), round(size.height() * ratio))
-                symbol.setDevicePixelRatio(ratio)
-                symbol.fill(QtCore.Qt.transparent)
-                ink = QtGui.QPainter(symbol)
-                self.icon().paint(ink, QtCore.QRect(QtCore.QPoint(), size), QtCore.Qt.AlignCenter, mode, state)
-                ink.setCompositionMode(QtGui.QPainter.CompositionMode_SourceIn)
-                ink.fillRect(QtCore.QRect(QtCore.QPoint(), size), color)
-                ink.end()
+                symbol = self._tinted_pixmap(self.iconSize(), color, ratio, mode, state)
                 painter.drawPixmap(rects["icon"].topLeft(), symbol)
             else:
                 self.icon().paint(painter, rects["icon"].toRect(), QtCore.Qt.AlignCenter, mode, state)
@@ -198,235 +312,13 @@ class ActionButton(QtWidgets.QPushButton):
             self.style().drawPrimitive(QtWidgets.QStyle.PE_FrameFocusRect, focus, painter, self)
 
 
-class ChevronStyle(QtWidgets.QProxyStyle):
-    """Own a platform-style clone and replace only directional indicators."""
-
-    _arrows = {
-        QtWidgets.QStyle.PE_IndicatorArrowDown: "down",
-        QtWidgets.QStyle.PE_IndicatorArrowUp: "up",
-        QtWidgets.QStyle.PE_IndicatorArrowLeft: "left",
-        QtWidgets.QStyle.PE_IndicatorArrowRight: "right",
-        QtWidgets.QStyle.PE_IndicatorSpinDown: "down",
-        QtWidgets.QStyle.PE_IndicatorSpinUp: "up",
-    }
-
-    def __init__(self, parent=None):
-        # Use an owned Qt style instead of consulting the application style lazily.
-        super().__init__(QtWidgets.QStyleFactory.create("Fusion"))
-        self.setParent(parent)
-
-    def pixelMetric(self, metric, option=None, widget=None):
-        if metric == QtWidgets.QStyle.PM_MenuButtonIndicator:
-            return 14
-        if metric in (QtWidgets.QStyle.PM_SmallIconSize,
-                      QtWidgets.QStyle.PM_IndicatorWidth,
-                      QtWidgets.QStyle.PM_IndicatorHeight):
-            return 16
-        return super().pixelMetric(metric, option, widget)
-
-    def _color(self, option, widget, selected=False):
-        group = QtGui.QPalette.Active if option.state & QtWidgets.QStyle.State_Enabled else QtGui.QPalette.Disabled
-        role = QtGui.QPalette.HighlightedText if selected else QtGui.QPalette.ButtonText
-        if isinstance(widget, QtWidgets.QMenu):
-            role = QtGui.QPalette.HighlightedText if selected else QtGui.QPalette.WindowText
-        return option.palette.color(group, role)
-
-    def drawPrimitive(self, element, option, painter, widget=None):
-        if element in (QtWidgets.QStyle.PE_IndicatorCheckBox,
-                       QtWidgets.QStyle.PE_IndicatorItemViewItemCheck):
-            rect = QtCore.QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -0.5)
-            side = min(rect.width(), rect.height())
-            box = QtCore.QRectF(rect.center().x() - side / 2.0,
-                                rect.center().y() - side / 2.0, side, side)
-            checked = bool(option.state & QtWidgets.QStyle.State_On)
-            indeterminate = bool(option.state & QtWidgets.QStyle.State_NoChange)
-            enabled = bool(option.state & QtWidgets.QStyle.State_Enabled)
-            hovered = bool(option.state & QtWidgets.QStyle.State_MouseOver)
-            base_color = option.palette.color(QtGui.QPalette.Window)
-            dark = base_color.lightness() < 128
-            primary = QtGui.QColor("#3394f0" if hovered else "#1f85e5") if dark else QtGui.QColor("#0550ae" if hovered else "#0969da")
-            if not enabled:
-                primary = option.palette.color(QtGui.QPalette.Disabled, QtGui.QPalette.ButtonText)
-            painter.save()
-            painter.setRenderHint(QtGui.QPainter.Antialiasing)
-            if checked or indeterminate:
-                painter.setPen(QtCore.Qt.NoPen)
-                painter.setBrush(primary)
-                painter.drawRoundedRect(box, 4.0, 4.0)
-                check_pen = QtGui.QPen(QtGui.QColor("#ffffff"), 1.8)
-                check_pen.setCapStyle(QtCore.Qt.RoundCap)
-                check_pen.setJoinStyle(QtCore.Qt.RoundJoin)
-                painter.setPen(check_pen)
-                if indeterminate:
-                    cy = box.center().y()
-                    painter.drawLine(QtCore.QPointF(box.left() + side * 0.25, cy),
-                                     QtCore.QPointF(box.right() - side * 0.25, cy))
-                else:
-                    pts = QtGui.QPolygonF([
-                        QtCore.QPointF(box.left() + side * 0.24, box.top() + side * 0.52),
-                        QtCore.QPointF(box.left() + side * 0.43, box.top() + side * 0.72),
-                        QtCore.QPointF(box.left() + side * 0.78, box.top() + side * 0.30),
-                    ])
-                    painter.drawPolyline(pts)
-            else:
-                fill = option.palette.color(QtGui.QPalette.AlternateBase if enabled else QtGui.QPalette.Window)
-                if hovered and enabled:
-                    border = primary
-                else:
-                    text_c = option.palette.color(
-                        QtGui.QPalette.Active if enabled else QtGui.QPalette.Disabled,
-                        QtGui.QPalette.WindowText,
-                    )
-                    weight = 0.34 if enabled else 0.22
-                    border = QtGui.QColor(
-                        round(base_color.red() + (text_c.red() - base_color.red()) * weight),
-                        round(base_color.green() + (text_c.green() - base_color.green()) * weight),
-                        round(base_color.blue() + (text_c.blue() - base_color.blue()) * weight),
-                    )
-                painter.setPen(QtGui.QPen(border, 1.2))
-                painter.setBrush(fill)
-                painter.drawRoundedRect(box, 4.0, 4.0)
-            painter.restore()
-            return
-        direction = self._arrows.get(element)
-        if direction is not None:
-            if widget is not None and widget.property("hideMenuIndicator"):
-                return
-            selected = bool(option.state & QtWidgets.QStyle.State_Selected)
-            rect = QtCore.QRectF(option.rect)
-            if isinstance(widget, QtWidgets.QToolButton) and widget.menu() is not None:
-                rect.moveCenter(QtCore.QPointF(rect.center().x(), QtCore.QRectF(widget.rect()).center().y()))
-            paint_chevron(painter, rect, direction, self._color(option, widget, selected))
-            return
-        super().drawPrimitive(element, option, painter, widget)
-
-    def drawControl(self, element, option, painter, widget=None):
-        # The native Windows menu renderer can draw its submenu triangle without
-        # calling PE_IndicatorArrowRight, so reserve and paint that mark explicitly.
-        if element == QtWidgets.QStyle.CE_MenuItem and option.menuItemType == QtWidgets.QStyleOptionMenuItem.SubMenu:
-            label = QtWidgets.QStyleOptionMenuItem(option)
-            label.menuItemType = QtWidgets.QStyleOptionMenuItem.Normal
-            super().drawControl(element, label, painter, widget)
-            indicator = QtCore.QRect(option.rect.right() - 20, option.rect.center().y() - 7, 14, 14)
-            direction = "right"
-            if option.direction == QtCore.Qt.RightToLeft:
-                indicator.moveLeft(option.rect.left() + 6)
-                direction = "left"
-            selected = bool(option.state & QtWidgets.QStyle.State_Selected)
-            paint_chevron(painter, indicator, direction, self._color(option, widget, selected))
-            return
-        super().drawControl(element, option, painter, widget)
+def install_control_style(widget, theme=None):
+    """Transitional Stage A no-op stub; Stage B removes remaining call sites."""
+    return None
 
 
-class _ControlStyleController(QtCore.QObject):
-    def __init__(self, panel):
-        super().__init__(panel)
-        self.panel = panel
-        application = QtWidgets.QApplication.instance()
-        # Dock-title controls can outlive the panel. Their style must do so too.
-        style = getattr(application, "_interaction_inspector_control_style", None)
-        if style is None:
-            style = ChevronStyle(application)
-            application._interaction_inspector_control_style = style
-        self.style = style
-        self._widgets = weakref.WeakSet()
-        self._installed = weakref.WeakSet()
-        self._active = True
-        panel.destroyed.connect(self._cleanup)
-        self._attach_subtree(panel)
-        self._sync_dock_title()
-
-    def _belongs(self, widget):
-        parent = self.panel.parentWidget()
-        title = parent.titleBarWidget() if isinstance(parent, QtWidgets.QDockWidget) else None
-        current = widget
-        while current is not None:
-            if current is self.panel or current is title:
-                return True
-            current = current.parentWidget()
-        return False
-
-    def _apply(self, widget):
-        controls = (QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox,
-                    QtWidgets.QMenu, QtWidgets.QLineEdit)
-        if isinstance(widget, controls) and widget not in self._widgets:
-            self._widgets.add(widget)
-            widget.setStyle(self.style)
-
-    def _attach_subtree(self, root, apply_style=True):
-        if root is None or not self._active:
-            return
-        stack = [root]
-        while stack:
-            cur = stack.pop()
-            if not isinstance(cur, QtWidgets.QWidget):
-                continue
-            if apply_style:
-                self._apply(cur)
-            if cur not in self._installed:
-                try:
-                    cur.installEventFilter(self)
-                    self._installed.add(cur)
-                except RuntimeError:
-                    continue
-            if isinstance(cur, (QtWidgets.QPushButton, QtWidgets.QToolButton)):
-                try:
-                    menu = cur.menu()
-                    if menu is not None:
-                        stack.append(menu)
-                except RuntimeError:
-                    pass
-            try:
-                for ch in cur.children():
-                    if isinstance(ch, QtWidgets.QWidget):
-                        stack.append(ch)
-            except RuntimeError:
-                pass
-
-    def _sync_dock_title(self):
-        try:
-            parent = self.panel.parentWidget()
-        except RuntimeError:
-            return
-        title = parent.titleBarWidget() if isinstance(parent, QtWidgets.QDockWidget) else None
-        if title is not None:
-            self._attach_subtree(title)
-
-    def eventFilter(self, watched, event):
-        if not self._active:
-            return False
-        etype = event.type()
-        if etype == QtCore.QEvent.ChildAdded:
-            child = event.child()
-            if isinstance(child, QtWidgets.QWidget) and self._belongs(watched):
-                self._attach_subtree(child, apply_style=False)
-        elif etype == QtCore.QEvent.ParentChange:
-            if watched is self.panel:
-                self._sync_dock_title()
-            elif isinstance(watched, QtWidgets.QWidget) and self._belongs(watched):
-                self._attach_subtree(watched)
-        elif etype in (QtCore.QEvent.Polish, QtCore.QEvent.Show):
-            if isinstance(watched, QtWidgets.QWidget) and self._belongs(watched):
-                self._apply(watched)
-        return False
-
-    def _cleanup(self):
-        self._active = False
-        for obj in list(self._installed):
-            try:
-                obj.removeEventFilter(self)
-            except RuntimeError:
-                pass
-        self._installed.clear()
-        self._widgets.clear()
-
-
-def install_control_style(panel):
-    return _ControlStyleController(panel)
-
-
-def line_icon(name, color, size=16):
-    """Draw small return/export pictograms at common display scales."""
+@lru_cache(maxsize=128)
+def _line_icon_cached(name, color, size):
     icon = QtGui.QIcon()
     for ratio in (1, 1.5, 2, 3):
         pixmap = QtGui.QPixmap(round(size * ratio), round(size * ratio))
@@ -584,6 +476,16 @@ def line_icon(name, color, size=16):
     return icon
 
 
+def line_icon(name, color, size=16):
+    """Draw (and LRU-cache) small return/export pictograms at common display scales."""
+    color_key = color.name(QtGui.QColor.HexArgb) if isinstance(color, QtGui.QColor) else str(color)
+    return _line_icon_cached(str(name), color_key, int(size))
+
+
+line_icon.cache_info = _line_icon_cached.cache_info
+line_icon.cache_clear = _line_icon_cached.cache_clear
+
+
 class DiagramBackButton(ActionButton):
     """The same explicit overview action in the dock and diagram window."""
 
@@ -600,11 +502,3 @@ class DiagramBackButton(ActionButton):
 
     def apply_theme(self, theme):
         self.setIcon(line_icon("back", theme.values["select_ink"]))
-        self.setStyleSheet("""
-          QPushButton#iiDiagramBack {background:%(selected)s;color:%(select_ink)s;
-            border:1px solid %(accent)s;border-radius:6px;padding:0 10px;
-            min-height:24px;max-height:24px;font-size:12px;font-weight:600;}
-          QPushButton#iiDiagramBack:hover {background:%(hover)s;}
-          QPushButton#iiDiagramBack:pressed {background:%(surface)s;}
-          QPushButton#iiDiagramBack:focus {border-color:%(focus)s;}
-        """ % theme.values)

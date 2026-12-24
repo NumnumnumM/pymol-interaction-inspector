@@ -1,22 +1,19 @@
 """Reusable table, caption, status, and row-navigation widgets for Inspector."""
 
-import re
 from html import escape
 
-from .i18n import trf
+from .constants import (
+    KINDS,
+    KIND_ORDER,
+    _LABEL_PREFIXES,
+    _MODEL_CHAIN,
+    _TOKEN,
+    _matches_residue,
+    _short_residue,
+    _strip_role_prefix,
+)
+from .i18n import is_default_language, tr, trf
 from .qt_compat import QtCore, QtGui, QtWidgets
-
-
-KINDS = {
-    "hbond": ("氢键", "#4CC9DC"),
-    "hydrophobic": ("疏水接触", "#EAA94C"),
-    "salt_bridge": ("盐桥", "#C18AD9"),
-    "pi_stacking": ("π–π 堆积", "#5889D8"),
-    "cation_pi": ("阳离子–π", "#C45D78"),
-    "water_bridge": ("水桥", "#329F85"),
-    "halogen_bond": ("卤键", "#E56B4E"),
-    "metal_coordination": ("金属配位", "#7FB038"),
-}
 
 
 def _table(columns, *, resize_to_contents=True):
@@ -244,12 +241,10 @@ class _VirtualTableModel(QtCore.QAbstractTableModel):
     def headerData(self, section, orientation, role=QtCore.Qt.DisplayRole):
         if orientation == QtCore.Qt.Horizontal and 0 <= section < len(self._headers):
             if role == QtCore.Qt.DisplayRole:
-                from .i18n import tr
                 return tr(self._headers[section])
             if role == QtCore.Qt.ToolTipRole:
                 tip = self._header_tips.get(section)
                 if tip:
-                    from .i18n import tr
                     return tr(tip)
             if role == QtCore.Qt.TextAlignmentRole:
                 return self._header_alignments.get(section)
@@ -285,6 +280,7 @@ class _VirtualTableModel(QtCore.QAbstractTableModel):
             self.dataChanged.emit(self.index(0, 0), self.index(rows - 1, cols - 1))
 
     def refresh_i18n(self):
+        self._extra.clear()
         cols = self._column_count()
         rows = self._row_count()
         if cols > 0:
@@ -523,11 +519,9 @@ class _ContactsTableModel(_VirtualTableModel):
         cells, tooltip, color, source_index, num_key = self._rows[row]
         ncols = len(cells)
         if role == QtCore.Qt.DisplayRole:
-            from .i18n import tr
             val = cells[col]
             return val if col == 0 else tr(val)
         if role == QtCore.Qt.ToolTipRole:
-            from .i18n import tr
             tip = tooltip() if callable(tooltip) else tooltip
             return tr(tip)
         if role == QtCore.Qt.UserRole + 1 and col == 0:
@@ -583,9 +577,13 @@ class VirtualContactsTable(_VirtualTableWidget):
         self._apply_default_widths()
 
     def _apply_default_widths(self):
-        widths = {1: 102, 2: 122, 3: 158, 4: 66}
+        cols = self.columnCount()
+        if cols == 3:
+            widths = {1: 98, 2: 72}
+        else:
+            widths = {1: 102, 2: 122, 3: 158, 4: 66}
         for col, w in widths.items():
-            if col < self.columnCount():
+            if col < cols:
                 self.setColumnWidth(col, w)
 
     def fit_columns_once(self):
@@ -597,7 +595,10 @@ class VirtualContactsTable(_VirtualTableWidget):
         hdr_metrics = self.horizontalHeader().fontMetrics()
         sample_n = min(48, m.rowCount())
         cols = m.columnCount()
-        caps = {1: (88, 136), 2: (104, 152), 3: (110, 210), 4: (58, 92)}
+        if cols == 3:
+            caps = {1: (84, 132), 2: (66, 84)}
+        else:
+            caps = {1: (88, 136), 2: (104, 152), 3: (110, 210), 4: (58, 92)}
         for c in range(1, cols):
             lo, hi = caps.get(c, (70, 180))
             htxt = str(m.headerData(c, QtCore.Qt.Horizontal, QtCore.Qt.DisplayRole) or "")
@@ -710,42 +711,6 @@ def _fill(table, rows, theme=None):
         table.blockSignals(False)
 
 
-def _short_residue(value):
-    _model, _segi, chain, residue = value.rsplit("/", 3)
-    return (chain + ":" if chain != "-" else "") + residue.replace(" ", "")
-
-
-def _matches_residue(value, query):
-    """Match a chain, residue name, residue number (including insertion code), or combination."""
-    _model, _segi, chain, residue = value.casefold().rsplit("/", 3)
-    resn, _, resi = residue.rpartition(" ")
-    prefix, separator, term = query.partition(":")
-    if separator:
-        if prefix != chain:
-            return False
-        if not term:
-            return True
-    else:
-        term = prefix
-        if term == chain:
-            return True
-    return term in (resn, resi, resn + resi)
-
-
-_TOKEN = r'(?:"([^"\\]*)"|([\w.-]+))'
-_MODEL_CHAIN = re.compile(r'(?:model\s+)?' + _TOKEN + r'\s+and\s+chain\s+' + _TOKEN, re.I)
-
-
-_LABEL_PREFIXES = ("蛋白链 · ", "配体 · ", "命名选区 · ", "整个对象 · ", "整条链 · ")
-
-
-def _strip_role_prefix(text):
-    for prefix in _LABEL_PREFIXES:
-        if text.startswith(prefix):
-            return text[len(prefix):]
-    return text
-
-
 class _ElidedBannerButton(QtWidgets.QPushButton):
     """Clickable status/warning pill that cleanly elides on narrow docks instead of clipping."""
 
@@ -828,11 +793,10 @@ class _ResultCaption(QtWidgets.QLabel):
     def _fit(self):
         if not self.parts:
             return
-        from .i18n import tr
         metrics = self.fontMetrics()
         words = [tr(word) for word, _ in self.parts]
         title_font = QtGui.QFont(self.font())
-        title_font.setPixelSize(14)
+        title_font.setPixelSize(13)
         title_font.setWeight(QtGui.QFont.DemiBold)
         fonts = [QtGui.QFontMetrics(title_font) if role == "text" else metrics for _, role in self.parts]
         budget = self.width() - metrics.horizontalAdvance(" ") * (len(words) - 1) - 2
@@ -872,7 +836,6 @@ class _StatusLabel(QtWidgets.QLabel):
         self.setMinimumWidth(0)
 
     def setText(self, text):
-        from .i18n import is_default_language, tr
         if isinstance(text, str):
             self.setProperty("_ii_src_text", text)
             self.setProperty("_ii_src_tip", text)

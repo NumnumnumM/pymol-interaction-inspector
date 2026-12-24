@@ -7,6 +7,7 @@ try:
 except ImportError:
     def get_qtwindow():
         return None
+from .constants import KINDS
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 
@@ -17,7 +18,30 @@ FONT_BODY = 13      # body text, form labels, inputs, standard buttons, section 
 FONT_TITLE = 15     # window / dialog / panel titles
 FONT_METRIC = 18    # KPI figures and primary evidence metrics
 CONTROL_HEIGHT = 30 # standard QComboBox / QSpinBox / QLineEdit / QPushButton
-COMPACT_HEIGHT = 26 # compact toolbar / inline action controls
+COMPACT_HEIGHT = 24 # compact toolbar / chip / inline action controls
+
+
+def _measure_font_height(font, pixel_size):
+    """Return integer line height for ``font`` (or the plugin's UI font at ``pixel_size``)."""
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        return int(pixel_size)
+    if font is None:
+        resolved = QtGui.QFont("Segoe UI")
+        resolved.setPixelSize(int(pixel_size))
+    else:
+        resolved = font
+    return int(QtGui.QFontMetrics(resolved).height())
+
+
+def control_height(font=None):
+    """Metric-derived height for standard inputs/buttons (30px floor at 100% DPI)."""
+    return max(CONTROL_HEIGHT, _measure_font_height(font, FONT_BODY) + 10)
+
+
+def compact_height(font=None):
+    """Metric-derived height for compact chips/toolbar buttons (24px floor at 100% DPI)."""
+    return max(COMPACT_HEIGHT, _measure_font_height(font, FONT_SMALL) + 6)
 
 
 def build_dialog_header(title, subtitle="", *, dot=True):
@@ -148,7 +172,7 @@ def _legible(color, backgrounds):
 
 
 class PluginTheme:
-    def __init__(self, base):
+    def __init__(self, base, font=None):
         self.background = base
         dark = _luminance(base) < .179
         opposite = "#ffffff" if dark else "#000000"
@@ -182,7 +206,13 @@ class PluginTheme:
         border = _mix(base, opposite, .17 if dark else .18)
         border_strong = _mix(base, opposite, .29 if dark else .30)
         divider = _mix(base, opposite, .12 if dark else .13)
+        ctl_h = control_height(font)
+        cmp_h = compact_height(font)
+        ctl_inner = max(20, ctl_h - 2)
+        cmp_inner = max(18, cmp_h - 2)
         self.dark = dark
+        self.control_height = ctl_h
+        self.compact_height = cmp_h
         self.values = dict(
             base=base, surface=surface, canvas=canvas, raised=raised, hover=hover, pressed=pressed,
             text=text, muted=muted, mint=mint, accent=accent,
@@ -199,10 +229,26 @@ class PluginTheme:
             action_fill=primary,
             disabled_ink=_mix(text, base, .40),
             chrome="#e0e4e7",  # native dock glyphs are dark on Windows
+            font_micro=FONT_MICRO,
+            font_small=FONT_SMALL,
+            font_body=FONT_BODY,
+            font_title=FONT_TITLE,
+            font_metric=FONT_METRIC,
+            control_h=ctl_h,
+            control_inner_h=ctl_inner,
+            compact_h=cmp_h,
+            compact_inner_h=cmp_inner,
+            spin_btn_h=max(12, ctl_inner // 2),
+            spin_btn_compact_h=max(10, cmp_inner // 2),
         )
         self.table_grounds = (base, surface, canvas)
         self._category_colors = {}
         self._category_tints = {}
+        for kind, (_label, hex_color) in KINDS.items():
+            ink, bg, bd = self.category_tint(hex_color)
+            self.values["kind_" + kind + "_ink"] = ink
+            self.values["kind_" + kind + "_bg"] = bg
+            self.values["kind_" + kind + "_border"] = bd
 
     def category(self, color):
         if color not in self._category_colors:
@@ -230,26 +276,49 @@ class PluginTheme:
         return palette
 
 
+def _build_kind_chip_rules():
+    lines = []
+    for kind in KINDS:
+        lines.append(
+            'QPushButton#iiKind[kind="{k}"] {{'
+            'border:1px solid $kind_{k}_border; background:$kind_{k}_bg; color:$kind_{k}_ink;'
+            '}}\n'
+            'QPushButton#iiKind[kind="{k}"]:hover {{'
+            'background:$hover; border-color:$kind_{k}_ink;'
+            '}}\n'
+            'QPushButton#iiKind[kind="{k}"][excluded="true"] {{'
+            'background:transparent; border:1px solid $divider; color:$muted;'
+            '}}\n'
+            'QPushButton#iiTypeChip[kind="{k}"]:checked, '
+            'QPushButton#iiCmpTypeChip[kind="{k}"]:checked {{'
+            'color:$kind_{k}_ink; background:$kind_{k}_bg; border:1px solid $kind_{k}_border;'
+            '}}'.format(k=kind)
+        )
+    return "\n".join(lines)
+
+
 PANEL_STYLE = Template("""
 QWidget {
     font-family:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-    font-size:13px;
+    font-size:${font_body}px;
 }
 QWidget#iiPanel, QWidget#iiPanelContent, QScrollArea#iiPanelScroll,
-QDialog#iiDialog, QWidget#iiDialog, QDialog#iiSettings, QDialog#iiReview {
+QDialog#iiDialog, QWidget#iiDialog, QDialog[iiDialog="true"], QWidget[iiDialog="true"],
+QDialog#iiSettings, QDialog#iiReview, QDialog#iiDiagramWindow, QDialog#iiAbout,
+QWidget#iiLigandDiagram, QWidget#iiInteractionMap {
     background:$base; color:$text;
 }
 QLabel {color:$text; background:transparent;}
-QLabel#iiHeading, QLabel#iiPanelTitle {font-size:15px; font-weight:600; color:$text;}
-QLabel#iiSectionTitle {font-size:13px; font-weight:600; color:$text; padding:2px 0 0 0;}
+QLabel#iiHeading, QLabel#iiPanelTitle {font-size:${font_title}px; font-weight:600; color:$text;}
+QLabel#iiSectionTitle {font-size:${font_body}px; font-weight:600; color:$text; padding:2px 0 0 0;}
 QWidget#iiEmptyState {background:transparent;}
-QLabel#iiEmptyHeading {font-size:18px; font-weight:600; color:$text;}
+QLabel#iiEmptyHeading {font-size:${font_metric}px; font-weight:600; color:$text;}
 QLabel#iiStepNumber {
-    font-size:11px; font-weight:700; color:$accent;
+    font-size:${font_micro}px; font-weight:700; color:$accent;
     background:$side_b_bg; border:1px solid $side_b_border;
     border-radius:11px; min-width:22px; max-width:22px; min-height:22px; max-height:22px;
 }
-QLabel#iiStepTitle {font-size:13px; font-weight:600; color:$text;}
+QLabel#iiStepTitle {font-size:${font_body}px; font-weight:600; color:$text;}
 QFrame#iiTargetCard {
     background:$surface; border:1px solid $border; border-radius:8px;
 }
@@ -259,14 +328,14 @@ QFrame#iiContextCard, QFrame#iiCard, QFrame#iiKpiCard {
 QFrame#iiDivider, QFrame#iiSectionDivider {
     background:$divider; border:0; min-height:1px; max-height:1px;
 }
-QLabel#iiKpiLabel, QLabel#iiKpiSub {font-size:11px; color:$muted; font-weight:500;}
-QLabel#iiKpiValue_ok {font-size:18px; font-weight:700; color:$ok;}
-QLabel#iiKpiValue_accent {font-size:18px; font-weight:700; color:$accent;}
-QLabel#iiKpiValue_side_a {font-size:18px; font-weight:700; color:$side_a;}
-QLabel#iiKpiValue_side_b {font-size:18px; font-weight:700; color:$side_b;}
-QLabel#iiKpiValue_text {font-size:18px; font-weight:700; color:$text;}
+QLabel#iiKpiLabel, QLabel#iiKpiSub {font-size:${font_micro}px; color:$muted; font-weight:500;}
+QLabel#iiKpiValue_ok {font-size:${font_metric}px; font-weight:700; color:$ok;}
+QLabel#iiKpiValue_accent {font-size:${font_metric}px; font-weight:700; color:$accent;}
+QLabel#iiKpiValue_side_a {font-size:${font_metric}px; font-weight:700; color:$side_a;}
+QLabel#iiKpiValue_side_b {font-size:${font_metric}px; font-weight:700; color:$side_b;}
+QLabel#iiKpiValue_text {font-size:${font_metric}px; font-weight:700; color:$text;}
 QLabel#iiWsBadge {
-    font-size:11px; font-weight:600; color:$accent;
+    font-size:${font_micro}px; font-weight:600; color:$accent;
     background:$accent_bg; border:1px solid $accent_border;
     border-radius:4px; padding:1px 6px;
 }
@@ -283,15 +352,15 @@ QPushButton#iiHeaderIcon:pressed, QPushButton#iiMoreButton:pressed {background:$
 QPushButton#iiHeaderIcon::menu-indicator, QPushButton#iiMoreButton::menu-indicator {width:0; height:0;}
 QPushButton, QToolButton {
     background:transparent; color:$text; border:1px solid transparent;
-    border-radius:6px; padding:0 10px; font-size:13px;
+    border-radius:6px; padding:0 10px; font-size:${font_body}px;
 }
 QPushButton:hover, QToolButton:hover {background:$hover;}
 QPushButton:pressed, QToolButton:pressed {background:$pressed;}
 QPushButton:disabled, QToolButton:disabled {color:$disabled_ink;}
 QDialog QPushButton, QPushButton#iiSecondaryBtn {
     background:$raised; color:$text; border:1px solid $border;
-    border-radius:6px; min-height:28px; max-height:28px; padding:0 12px;
-    font-size:13px; font-weight:500;
+    border-radius:6px; min-height:${control_inner_h}px; max-height:${control_inner_h}px; padding:0 12px;
+    font-size:${font_body}px; font-weight:500;
 }
 QDialog QPushButton:hover, QPushButton#iiSecondaryBtn:hover {
     background:$hover; border-color:$border_strong;
@@ -301,13 +370,13 @@ QDialog QPushButton:disabled, QPushButton#iiSecondaryBtn:disabled {
     color:$disabled_ink; background:$surface; border-color:$divider;
 }
 QPushButton#iiSecondaryBtn[compact="true"], QDialog QPushButton[compact="true"] {
-    min-height:24px; max-height:24px; padding:0 9px; font-size:12px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 9px; font-size:${font_small}px;
 }
 QPushButton#iiRun, QPushButton#iiExport,
 QDialog QPushButton#iiRun, QDialog QPushButton#iiExport {
-    font-size:13px; font-weight:600; color:$button_ink;
+    font-size:${font_body}px; font-weight:600; color:$button_ink;
     background:$action_fill; border:1px solid transparent;
-    border-radius:6px; min-height:28px; max-height:28px; padding:0 14px;
+    border-radius:6px; min-height:${control_inner_h}px; max-height:${control_inner_h}px; padding:0 14px;
 }
 QPushButton#iiRun:hover, QPushButton#iiExport:hover,
 QDialog QPushButton#iiRun:hover, QDialog QPushButton#iiExport:hover {background:$primary_hover;}
@@ -320,8 +389,8 @@ QDialog QPushButton#iiRun:disabled, QDialog QPushButton#iiExport:disabled {
 QPushButton#iiExport::menu-indicator, QPushButton#iiToolPill::menu-indicator {width:0; height:0;}
 QPushButton#iiWarnPill {
     background:$surface; color:$muted; border:1px solid $divider;
-    border-radius:6px; min-height:24px; max-height:24px; padding:0 8px;
-    font-size:12px; font-weight:600;
+    border-radius:6px; min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_small}px; font-weight:600;
 }
 QPushButton#iiWarnPill[hasWarnings="true"] {
     background:$warn_bg; color:$warn; border:1px solid $warn_border;
@@ -334,11 +403,11 @@ QFrame#iiFooterBar {
 }
 QPushButton#iiToolPill {
     background:$raised; color:$text; border:1px solid $border;
-    border-radius:6px; min-height:28px; max-height:28px; padding:0 10px;
-    font-size:13px; font-weight:500;
+    border-radius:6px; min-height:${control_inner_h}px; max-height:${control_inner_h}px; padding:0 10px;
+    font-size:${font_body}px; font-weight:500;
 }
 QPushButton#iiToolPill[compact="true"] {
-    min-height:24px; max-height:24px; padding:0 8px; font-size:12px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px; font-size:${font_small}px;
 }
 QPushButton#iiToolPill:hover {background:$hover; border-color:$accent_border; color:$text;}
 QPushButton#iiToolPill:pressed {background:$pressed;}
@@ -346,28 +415,35 @@ QPushButton#iiToolPill:disabled {color:$disabled_ink; background:$base; border-c
 QProgressBar {background:$raised; border:0; border-radius:2px;}
 QProgressBar::chunk {background:$primary; border-radius:2px;}
 QStackedWidget#iiStatusArea QPushButton#iiTextAction, QPushButton#iiStatusAction {
-    font-size:12px; min-height:24px; max-height:24px; padding:0 8px; color:$muted; border-radius:5px;
+    font-size:${font_small}px; min-height:${compact_inner_h}px; max-height:${compact_inner_h}px;
+    padding:0 8px; color:$muted; border:1px solid transparent; border-radius:5px;
 }
 QPushButton#iiContextAction {
-    font-size:12px; font-weight:500; min-height:24px; max-height:24px; padding:0 8px; color:$accent;
+    font-size:${font_small}px; font-weight:500;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px;
+    padding:0 8px; color:$accent;
     background:$accent_bg; border:1px solid transparent; border-radius:5px;
 }
 QPushButton#iiStatusAction:hover, QPushButton#iiContextAction:hover {
     color:$text; background:$hover; border-color:$accent_border;
 }
 QToolButton#iiFilterButton {
-    font-size:13px; color:$text; background:$surface; border:1px solid $border;
-    border-radius:6px; min-height:28px; max-height:28px; padding:0 24px 0 10px;
+    font-size:${font_body}px; color:$text; background:$surface; border:1px solid $border;
+    border-radius:6px; min-height:${control_inner_h}px; max-height:${control_inner_h}px; padding:0 24px 0 10px;
 }
+QToolButton#iiFilterButton[iconOnly="true"] {
+    padding:0px; min-width:${control_inner_h}px; max-width:${control_inner_h}px;
+}
+QToolButton#iiFilterButton[iconOnly="true"]::menu-indicator {width:0; height:0; image:none;}
 QToolButton#iiFilterButton:hover {background:$hover; border-color:$border_strong;}
 QToolButton#iiFilterButton:disabled {color:$disabled_ink; background:$base; border-color:$divider;}
 QToolButton#iiFilterButton::menu-indicator {
     subcontrol-origin:padding; subcontrol-position:right center; right:7px; width:10px; height:8px;
 }
-QLabel#iiMuted {color:$muted; font-size:12px;}
+QLabel#iiMuted {color:$muted; font-size:${font_small}px;}
 QLabel#iiA, QLabel#iiB {
-    font-size:12px; font-weight:600; border-radius:6px;
-    min-height:28px; max-height:28px; padding:0 8px;
+    font-size:${font_small}px; font-weight:600; border-radius:6px;
+    min-height:${control_inner_h}px; max-height:${control_inner_h}px; padding:0 8px;
 }
 QLabel#iiA {color:$side_a; background:$side_a_bg; border:1px solid $side_a_border;}
 QLabel#iiB {color:$side_b; background:$side_b_bg; border:1px solid $side_b_border;}
@@ -376,36 +452,288 @@ QWidget#iiEvidenceZone {
 }
 QPushButton#iiReturnView {
     background:$accent_bg; color:$accent; border:1px solid $accent_border;
-    border-radius:6px; min-height:24px; max-height:24px; padding:0 9px;
-    font-size:12px; font-weight:600;
+    border-radius:6px; min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 9px;
+    font-size:${font_small}px; font-weight:600;
 }
 QPushButton#iiReturnView:hover {background:$selected; color:$select_ink; border-color:$accent;}
 QPushButton#iiReturnView:disabled {background:$surface; color:$disabled_ink; border-color:$divider;}
 QPushButton#iiDisclosure {
-    color:$muted; min-height:24px; max-height:24px; padding:0 8px;
-    font-size:12px; border-radius:5px;
+    color:$muted; border:1px solid transparent;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_small}px; border-radius:5px;
 }
 QPushButton#iiDisclosure:hover {color:$text; background:$hover;}
 QPushButton#iiDisclosure::menu-indicator {width:0; height:0;}
 QPushButton#iiTextAction, QToolButton#iiTextAction {
-    color:$muted; min-height:24px; max-height:24px; padding:0 8px;
-    font-size:12px; border-radius:5px;
+    color:$muted; border:1px solid transparent;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_small}px; border-radius:5px;
 }
 QPushButton#iiTextAction:hover, QToolButton#iiTextAction:hover {color:$text; background:$hover;}
 QPushButton#iiTextAction:checked {background:$selected; color:$select_ink;}
-QToolButton#iiViewButton {color:$muted; min-height:24px; max-height:24px; padding:0 16px 0 8px; font-size:12px;}
+QToolButton#iiViewButton {
+    color:$muted; border:1px solid transparent;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px;
+    padding:0 16px 0 8px; font-size:${font_small}px;
+}
 QTabWidget#iiResultPages::pane {border:0; background:$base;}
-QPushButton#iiKind {text-align:left; padding:3px 8px; color:$muted; background:$base; border-radius:5px;}
-QPushButton#iiKind:checked {background:$raised; color:$text;}
-QPushButton#iiKind:hover {background:$hover;}
-QPushButton#iiEvidenceFilter {background:$base; color:$text; padding:2px 6px; border-radius:4px; font-size:12px;}
+
+/* CompactCards filter strip & popup menu (unified compact_inner_h -> exact 24px parity) */
+QPushButton#iiKind, QPushButton#iiKindAll, QToolButton#iiKindMore {
+    border:1px solid $divider; border-radius:11px; background:$surface;
+    color:$text; padding:0 8px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px;
+    font-size:${font_small}px; font-weight:500;
+}
+QPushButton#iiKind:hover, QPushButton#iiKindAll:hover, QToolButton#iiKindMore:hover {
+    background:$hover; border-color:$border_strong;
+}
+QToolButton#iiKindMore {
+    border:1px dashed $border; color:$muted; padding:0 7px;
+}
+QToolButton#iiKindMore:hover {background:$hover; color:$text; border-color:$border_strong;}
+QToolButton#iiKindMore::menu-indicator {image:none; width:0; height:0;}
+QPushButton#iiKind[excluded="true"] {
+    background:transparent; border:1px solid $divider; color:$muted;
+}
+QPushButton#iiKindAll:checked {
+    background:$accent_bg; border-color:$accent_border; color:$text; font-weight:600;
+}
+QWidget#iiTypeMenu {background:transparent; color:$text;}
+QLabel#iiTypeMenuHeading {color:$muted; padding:4px 4px 8px; font-size:${font_small}px; font-weight:600;}
+QWidget#iiTypeMenu QPushButton#iiKindAll {
+    text-align:left; padding:0 8px; border-radius:5px; border:0; background:transparent;
+    min-height:${control_inner_h}px; max-height:${control_inner_h}px;
+}
+QWidget#iiTypeMenu QPushButton#iiKindAll:checked {background:$selected; color:$select_ink;}
+QPushButton#iiMenuKind {
+    text-align:left; border:0; border-radius:4px; background:transparent;
+    color:$text; padding:0 6px; font-size:${font_body}px; font-weight:400;
+}
+QPushButton#iiMenuKind:hover {background:$hover;}
+QPushButton#iiMenuKind[excluded="true"] {color:$muted;}
+QPushButton#iiEvidenceFilter {
+    background:$base; color:$text; border:0; padding:2px 6px; border-radius:4px; font-size:${font_small}px;
+}
 QPushButton#iiEvidenceFilter:hover, QToolButton#iiScope:hover {background:$hover;}
-QPushButton#iiEvidenceFilter:checked {background:$selected; color:$select_ink;}
-QToolButton#iiScope {background:$surface; color:$accent; padding:2px 6px; border-radius:4px; font-size:12px;}
+QPushButton#iiEvidenceFilter:checked {background:$selected; color:$select_ink; font-weight:600;}
+QToolButton#iiScope {
+    background:$surface; color:$accent; border:0; padding:2px 6px; border-radius:4px; font-size:${font_small}px;
+}
+
+/* EvidencePanel roles (eliminates per-label setStyleSheet storms) */
+QWidget#evidencePanel, QWidget#evidenceBody, QScrollArea#evidenceScroll, QWidget#evidenceViewport {
+    background:transparent; color:$text;
+}
+QWidget#evidencePanel QLabel {background:transparent; color:$text; border:0; padding:0; font-size:${font_body}px;}
+QWidget#evidencePanel QLabel#evidenceTitle {font-size:${font_title}px; font-weight:600; color:$text;}
+QWidget#evidencePanel QLabel#evidenceValue {font-size:${font_metric}px; font-weight:600; color:$text;}
+QWidget#evidencePanel QLabel#evidenceKind,
+QWidget#evidencePanel QLabel#evidenceCaption,
+QWidget#evidencePanel QLabel#evidenceAtoms {color:$muted; font-size:${font_small}px; font-weight:400;}
+QWidget#evidencePanel QLabel#evidenceEndpoint {font-size:${font_body}px; font-weight:600; color:$text;}
+QWidget#evidencePanel[compact="true"] QLabel#evidenceValue {font-size:${font_title}px; font-weight:600;}
+QWidget#evidencePanel[compact="true"] QLabel#evidenceValue[primaryMetric="true"] {font-size:${font_metric}px; font-weight:600;}
+QWidget#evidencePanel[compact="true"] QLabel#evidenceValue[missingMetric="true"] {color:$muted; font-size:${font_body}px; font-weight:400;}
+QWidget#evidencePanel QToolButton {
+    background:transparent; color:$text; border:1px solid transparent; border-radius:6px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 9px;
+    font-size:${font_small}px; font-weight:500;
+}
+QWidget#evidencePanel QToolButton:hover {background:$hover; border-color:$border; color:$text;}
+QWidget#evidencePanel[compact="true"] QToolButton {color:$muted; padding:0 8px;}
+QWidget#evidencePanel[compact="true"] QToolButton:hover {color:$text;}
+QLabel#iiEvidenceTitle {color:$text; font-size:${font_body}px; font-weight:600;}
+
+/* DiagramBackButton, LigandDiagram, DiagramWindow, InteractionMap & ZoomPill */
+QPushButton#iiDiagramBack,
+QWidget#iiLigandDiagram QPushButton#iiDiagramBack,
+QDialog#iiDiagramWindow QPushButton#iiDiagramBack {
+    background:$selected; color:$select_ink;
+    border:1px solid $accent; border-radius:6px; padding:0 10px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px;
+    font-size:${font_small}px; font-weight:600;
+}
+QPushButton#iiDiagramBack:hover,
+QWidget#iiLigandDiagram QPushButton#iiDiagramBack:hover,
+QDialog#iiDiagramWindow QPushButton#iiDiagramBack:hover {background:$hover;}
+QPushButton#iiDiagramBack:pressed,
+QWidget#iiLigandDiagram QPushButton#iiDiagramBack:pressed,
+QDialog#iiDiagramWindow QPushButton#iiDiagramBack:pressed {background:$surface;}
+QPushButton#iiDiagramBack:focus,
+QWidget#iiLigandDiagram QPushButton#iiDiagramBack:focus,
+QDialog#iiDiagramWindow QPushButton#iiDiagramBack:focus {border-color:$focus;}
+QWidget#iiLigandDiagram QLabel, QWidget#iiInteractionMap QLabel {
+    background:transparent; color:$muted; font-size:${font_small}px;
+}
+QWidget#iiLigandDiagram QLabel#iiDiagramViewLabel {color:$text; font-size:${font_small}px; font-weight:600;}
+QWidget#iiLigandDiagram QLabel#iiDiagramDisclaimer,
+QLabel#iiDiagramHint {color:$muted; font-size:${font_small}px;}
+QWidget#iiLigandDiagram QLabel#iiDiagramDisclaimer {font-size:${font_micro}px;}
+QWidget#iiLigandDiagram QPushButton, QWidget#iiInteractionMap QPushButton {
+    background:$surface; color:$text; border:1px solid $border;
+    border-radius:6px; font-size:${font_small}px; padding:0 8px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px;
+}
+QWidget#iiLigandDiagram QPushButton:hover, QWidget#iiInteractionMap QPushButton:hover {
+    background:$hover; border-color:$accent;
+}
+QWidget#iiLigandDiagram QPushButton:disabled, QWidget#iiInteractionMap QPushButton:disabled {
+    color:$disabled_ink; background:$base; border-color:$divider;
+}
+QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow {
+    background:$accent_bg; color:$accent; border:1px solid $accent_border;
+    border-radius:6px; padding:0 9px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; font-weight:600;
+}
+QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow:hover {
+    background:$selected; color:$select_ink; border-color:$accent;
+}
+QWidget#iiLigandDiagram QPushButton#iiLayerPill {
+    border-radius:11px; padding:0 7px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; font-size:${font_micro}px;
+}
+QWidget#iiLigandDiagram QPushButton#iiLayerPill:checked {
+    background:$selected; color:$select_ink; border-color:$accent; font-weight:600;
+}
+QWidget#iiLigandDiagram QComboBox {
+    font-size:${font_small}px; padding:0 8px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; border-radius:6px;
+}
+QWidget#iiLigandDiagram QComboBox[selectorChrome="true"] {padding:0 26px 0 8px;}
+QWidget#iiLigandDiagram QGraphicsView, QDialog#iiDiagramWindow QGraphicsView {
+    background:$canvas; color:$text; border:1px solid $divider; border-radius:8px;
+}
+QWidget#iiInteractionMap QGraphicsView {background:$base; border:0;}
+QDialog#iiDiagramWindow QGraphicsView > QWidget {background:$canvas;}
+QFrame#iiZoomOverlay, QFrame#iiZoomPill {
+    background:$surface; border:1px solid $border; border-radius:8px;
+}
+QFrame#iiZoomOverlay QPushButton#iiZoomStep,
+QFrame#iiZoomPill QPushButton#iiZoomStep,
+QFrame#iiZoomPill QPushButton#iiZoomBtn,
+QWidget#iiLigandDiagram QPushButton#iiZoomStep,
+QWidget#iiInteractionMap QPushButton#iiZoomBtn {
+    background:transparent; color:$text; border:0; border-radius:5px;
+    padding:0px; min-height:22px; max-height:22px; min-width:22px;
+    font-size:${font_body}px; font-weight:600;
+}
+QFrame#iiZoomOverlay QPushButton#iiZoomFit,
+QFrame#iiZoomPill QPushButton#iiZoomFit,
+QWidget#iiLigandDiagram QPushButton#iiZoomFit,
+QWidget#iiInteractionMap QPushButton#iiZoomFit {
+    background:transparent; color:$text; border:0; border-left:1px solid $divider;
+    border-radius:0px; padding:0 7px; min-height:22px; max-height:22px;
+    font-size:${font_small}px; font-weight:500;
+}
+QFrame#iiZoomOverlay QPushButton#iiZoomStep:hover,
+QFrame#iiZoomOverlay QPushButton#iiZoomFit:hover,
+QFrame#iiZoomPill QPushButton#iiZoomStep:hover,
+QFrame#iiZoomPill QPushButton#iiZoomBtn:hover,
+QFrame#iiZoomPill QPushButton#iiZoomFit:hover {background:$hover; border-color:transparent;}
+QLabel#iiZoomReadout, QLabel#iiZoomPct {
+    color:$muted; font-size:${font_micro}px; font-weight:600; padding:0 3px;
+}
+
+/* EnsembleDialog, FingerprintDialog, InterfaceAreaDialog, BatchScreeningDialog & AboutDialog */
+QWidget#iiReportOptions {background:$base; border-left:1px solid $border;}
+QWidget#iiReportOptionsViewport, QWidget#iiReportPreviewViewport, QWidget#iiReportTimeOptions {
+    background:$base; color:$text;
+}
+QFrame#iiGlobalFilterBar {background:$surface; border:1px solid $border; border-radius:8px;}
+QLineEdit#iiSearchEdit {
+    background:$base; color:$text; border:1px solid $border; border-radius:6px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_small}px;
+}
+QLineEdit#iiSearchEdit:focus {border-color:$accent;}
+QPushButton#iiTypeChip, QPushButton#iiCmpTypeChip {
+    background:$base; color:$muted; border:1px solid $divider; border-radius:11px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_micro}px; font-weight:600;
+}
+QPushButton#iiTypeChip:hover, QPushButton#iiCmpTypeChip:hover {
+    border-color:$border_strong; color:$text;
+}
+QPushButton#iiTypeChip:disabled, QPushButton#iiCmpTypeChip:disabled {
+    background:$base; color:$disabled_ink; border-color:$divider;
+}
+QPushButton#iiSubTabPill {
+    background:$surface; color:$muted; border:1px solid $border; border-radius:12px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 10px;
+    font-size:${font_small}px; font-weight:500;
+}
+QPushButton#iiSubTabPill:checked {
+    background:$selected; color:$select_ink; border-color:$accent; font-weight:600;
+}
+QFrame#iiDistanceCard {background:$surface; border:1px solid $border; border-radius:8px;}
+QLabel#iiDistPair {font-size:${font_small}px; font-weight:600; color:$text;}
+QFrame#iiMiniStat {background:$base; border:1px solid $divider; border-radius:6px;}
+QLabel#iiMiniStatLabel {font-size:${font_micro}px; color:$muted;}
+QLabel#iiMiniStatValue {font-size:${font_micro}px; font-weight:600; color:$text;}
+QPushButton#iiDistAction {
+    background:$raised; color:$text; border:1px solid $border; border-radius:6px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_small}px; font-weight:500;
+}
+QPushButton#iiDistAction:hover {background:$hover; border-color:$accent_border;}
+QPushButton#iiDistAction:disabled {background:$base; color:$disabled_ink; border-color:$divider;}
+QListWidget#iiFingerprintSystems {
+    background:$surface; color:$text; border:1px solid $border; border-radius:6px; padding:2px;
+}
+QListWidget#iiFingerprintSystems::item {padding:4px 8px; border-radius:4px;}
+QListWidget#iiFingerprintSystems::item:selected {background:$selected; color:$select_ink;}
+QPushButton#iiComparisonQuiet {
+    background:transparent; border:1px solid transparent; border-radius:6px;
+    color:$muted; font-size:${font_small}px; font-weight:500;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+}
+QPushButton#iiComparisonQuiet:hover {background:$hover; border-color:$border; color:$text;}
+QPushButton#iiComparisonQuiet:disabled {background:transparent; border-color:transparent; color:$disabled_ink;}
+QPushButton#iiComparisonQuiet:checked {background:$selected; border-color:$accent; color:$select_ink;}
+QPushButton#iiCmpKpi_ok {
+    background:$surface; color:$ok; border:1px solid $divider; border-radius:11px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_micro}px; font-weight:600;
+}
+QPushButton#iiCmpKpi_side_a {
+    background:$side_a_bg; color:$side_a; border:1px solid $side_a_border; border-radius:11px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_micro}px; font-weight:600;
+}
+QPushButton#iiCmpKpi_side_b {
+    background:$side_b_bg; color:$side_b; border:1px solid $side_b_border; border-radius:11px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_micro}px; font-weight:600;
+}
+QPushButton#iiCmpKpi_warn {
+    background:$warn_bg; color:$warn; border:1px solid $warn_border; border-radius:11px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+    font-size:${font_micro}px; font-weight:600;
+}
+QStackedWidget#iiComparisonViewTools, QWidget#iiComparisonViewTools {background:transparent;}
+QLabel#iiAreaBadge {color:$ok; font-size:${font_small}px; font-weight:600;}
+QLabel#iiAreaSummary {
+    background:$surface; color:$text; border:1px solid $border;
+    border-radius:8px; padding:8px 12px; font-weight:500;
+}
+QListWidget#iiBatchList {
+    background:$base; alternate-background-color:$surface; color:$text;
+    border:1px solid $border; border-radius:8px; padding:4px; outline:0;
+}
+QListWidget#iiBatchList::item {padding:6px 8px; border-radius:5px;}
+QListWidget#iiBatchList::item:hover {background:$hover;}
+QListWidget#iiBatchList::item:selected {background:$selected; color:$select_ink;}
+QLabel#iiAboutTitle {font-size:${font_title}px; font-weight:600; color:$text;}
+QLabel#iiAboutCaption {color:$muted; font-size:${font_small}px; font-weight:500;}
+QLabel#iiAboutMeta {color:$text; font-size:${font_body}px;}
+
+""" + _build_kind_chip_rules() + """
+
 QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {
     background:$surface; color:$text; border:1px solid $border;
-    border-radius:6px; min-height:28px; max-height:28px; padding:0 10px;
-    font-size:13px;
+    border-radius:6px; min-height:${control_inner_h}px; max-height:${control_inner_h}px; padding:0 10px;
+    font-size:${font_body}px;
     selection-background-color:$selected; selection-color:$select_ink;
 }
 QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover, QLineEdit:hover {
@@ -429,12 +757,12 @@ QComboBox[selectorChrome="true"]::down-arrow {image:none; width:0; height:0;}
 QSpinBox, QDoubleSpinBox {padding:0 24px 0 10px;}
 QSpinBox::up-button, QDoubleSpinBox::up-button {
     subcontrol-origin:border; subcontrol-position:top right;
-    width:22px; height:14px; border:0; background:transparent;
+    width:22px; height:${spin_btn_h}px; border:0; background:transparent;
     border-top-right-radius:6px;
 }
 QSpinBox::down-button, QDoubleSpinBox::down-button {
     subcontrol-origin:border; subcontrol-position:bottom right;
-    width:22px; height:14px; border:0; background:transparent;
+    width:22px; height:${spin_btn_h}px; border:0; background:transparent;
     border-bottom-right-radius:6px;
 }
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
@@ -443,14 +771,14 @@ QSpinBox::up-arrow, QDoubleSpinBox::up-arrow,
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {image:none; width:0; height:0;}
 QComboBox[compact="true"], QDoubleSpinBox[compact="true"],
 QSpinBox[compact="true"], QLineEdit[compact="true"] {
-    min-height:24px; max-height:24px; font-size:12px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; font-size:${font_small}px;
 }
 QComboBox[compact="true"][selectorChrome="true"] {padding:0 26px 0 8px;}
-QSpinBox[compact="true"]::up-button, QDoubleSpinBox[compact="true"]::up-button {height:12px;}
-QSpinBox[compact="true"]::down-button, QDoubleSpinBox[compact="true"]::down-button {height:12px;}
+QSpinBox[compact="true"]::up-button, QDoubleSpinBox[compact="true"]::up-button {height:${spin_btn_compact_h}px;}
+QSpinBox[compact="true"]::down-button, QDoubleSpinBox[compact="true"]::down-button {height:${spin_btn_compact_h}px;}
 QLineEdit#iiResidueSearch {
     background:$surface; border:1px solid $border; border-radius:6px;
-    min-height:28px; max-height:28px; padding:0 10px;
+    min-height:${control_inner_h}px; max-height:${control_inner_h}px; padding:0 10px;
 }
 QLineEdit#iiResidueSearch:focus {border-color:$focus;}
 QLineEdit#iiResidueSearch QToolButton {background:transparent; border:0; padding:0; min-height:0; max-height:16777215;}
@@ -458,10 +786,10 @@ QComboBox QAbstractItemView {
     background:$surface; color:$text; border:1px solid $border; outline:0;
     selection-background-color:$selected; selection-color:$select_ink;
 }
-QCheckBox {color:$text; spacing:8px; background:transparent; font-size:13px;}
+QCheckBox {color:$text; spacing:8px; background:transparent; font-size:${font_body}px;}
 QMenu {
     background:$surface; color:$text; border:1px solid $border;
-    border-radius:0; padding:5px; font-size:13px;
+    border-radius:0; padding:5px; font-size:${font_body}px;
     selection-background-color:$selected; selection-color:$select_ink;
 }
 QMenu::item {padding:6px 14px; border-radius:5px; border-left:3px solid transparent;}
@@ -497,7 +825,7 @@ QListWidget#iiReviewList::item {
 }
 QListWidget#iiReviewList::item:selected {background:$selected; color:$select_ink;}
 QHeaderView, QHeaderView::section {
-    font:600 12px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+    font:600 ${font_small}px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
 }
 QHeaderView {background:$raised; color:$muted;}
 QHeaderView::section {
@@ -511,7 +839,7 @@ QTableCornerButton::section {background:$raised; border:0;}
 QTabWidget::pane {border:1px solid $divider; border-radius:6px; background:$base;}
 QTabBar::tab {
     padding:6px 12px; color:$muted; background:transparent;
-    font-size:13px; border:none; border-bottom:2px solid transparent; border-radius:0;
+    font-size:${font_body}px; border:none; border-bottom:2px solid transparent; border-radius:0;
 }
 QTabBar::tab:selected {color:$accent; font-weight:600; border-bottom:2px solid $accent;}
 QTabBar::tab:hover:!selected {background:$hover; color:$text;}
@@ -527,10 +855,9 @@ QScrollBar::handle:horizontal {background:$border; min-width:26px; border-radius
 QScrollBar::handle:horizontal:hover {background:$border_strong;}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {width:0; border:0;}
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {background:transparent;}
-QLabel#iiEvidenceTitle {color:$text; font-size:13px; font-weight:600;}
 QToolTip {
     color:$text; background:$raised; border:1px solid $border_strong;
-    border-radius:6px; padding:5px 9px; font-size:12px;
+    border-radius:6px; padding:5px 9px; font-size:${font_small}px;
 }
 """)
 
@@ -542,12 +869,12 @@ QLabel#iiBrandDot {
 }
 QLabel#iiDockCaption {
     background:transparent; color:$text;
-    font:600 13px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+    font:600 ${font_body}px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
 }
 QWidget#iiDockTitle QPushButton {
     background:transparent; color:$muted; border:0;
     border-radius:6px; padding:0px;
-    font:13px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+    font:${font_body}px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
 }
 QWidget#iiDockTitle QPushButton:hover {background:$hover; color:$text;}
 QWidget#iiDockTitle QPushButton::menu-indicator {width:0px;}
@@ -563,20 +890,37 @@ EVIDENCE_STYLE = Template("""
 QWidget#evidencePanel, QWidget#evidenceBody, QScrollArea#evidenceScroll {background:$surface;}
 QLabel {
     background:transparent; color:$text; border:0; padding:0;
-    font:13px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+    font:${font_body}px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
 }
-QLabel#evidenceTitle, QLabel#evidenceValue {font-size:15px; font-weight:600;}
-QLabel#evidenceKind {color:$accent; font-size:12px; font-weight:600;}
-QLabel#evidenceCaption {color:$muted; font-size:12px;}
+QLabel#evidenceTitle, QLabel#evidenceValue {font-size:${font_title}px; font-weight:600;}
+QLabel#evidenceKind {color:$accent; font-size:${font_small}px; font-weight:600;}
+QLabel#evidenceCaption {color:$muted; font-size:${font_small}px;}
 QToolButton {
-    font:12px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+    font:${font_small}px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
     color:$text; background:$raised; border:1px solid $border;
-    border-radius:6px; min-height:24px; max-height:24px; padding:0 9px;
+    border-radius:6px; min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 9px;
 }
 QToolButton:hover {background:$hover; border-color:$border_strong;}
 QComboBox {
-    font:12px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+    font:${font_small}px "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
     color:$text; background:$raised; border:1px solid $border;
-    border-radius:6px; min-height:24px; max-height:24px; padding:0 26px 0 8px;
+    border-radius:6px; min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 26px 0 8px;
 }
 """)
+
+_DIALOG_KIT_EXPORTS = frozenset((
+    "make_menu",
+    "prepare_menu",
+    "apply_table_header_style",
+    "configure_dialog",
+    "BarCellDelegate",
+    "TypeDotDelegate",
+    "ZoomPill",
+))
+
+
+def __getattr__(name):
+    if name in _DIALOG_KIT_EXPORTS:
+        from . import dialog_kit
+        return getattr(dialog_kit, name)
+    raise AttributeError("module {!r} has no attribute {!r}".format(__name__, name))

@@ -380,6 +380,9 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
                 self.table.setItem(i, j, item)
         self.table.resizeColumnsToContents()
         self.table.setColumnWidth(5, max(136, self.table.columnWidth(5)))
+        from .i18n import is_default_language, retranslate_widget_tree
+        if not is_default_language():
+            retranslate_widget_tree(self)
 
     def _failed(self, message):
         if not self._closing:
@@ -388,6 +391,9 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
             self.status_badge.setText('计算失败')
             for val in self.kpi_values.values():
                 val.setText('—')
+            from .i18n import is_default_language, retranslate_widget_tree
+            if not is_default_language():
+                retranslate_widget_tree(self)
 
     def _done(self):
         job, self._job = self._job, None

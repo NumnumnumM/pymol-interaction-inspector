@@ -123,10 +123,9 @@ class ChevronControlTests(unittest.TestCase):
         unchanged = self.show(QtWidgets.QComboBox())
         app_style, original_style = self.app.style(), unchanged.style()
         controller = controls.install_control_style(host)
-        # Created after installation, then reparented into the instrumented tree.
+        self.assertIsNone(controller)
         spin = controls.ChevronDoubleSpinBox()
         spin.setParent(host); spin.show(); self.events()
-        self.assertIn(spin,controller._widgets)
         self.assertIs(self.app.style(),app_style)
         self.assertIs(unchanged.style(),original_style)
         for theme in (PluginTheme('#333333'),PluginTheme('#f0f0f0')):
@@ -140,6 +139,53 @@ class ChevronControlTests(unittest.TestCase):
             self.assertTrue(any(style.objectName() == 'fusion' for style in header.findChildren(QtWidgets.QStyle)))
             self.assertEqual(header.viewport().palette().color(QtGui.QPalette.Window).name(),theme.values['raised'])
             self.assertIs(self.app.style(),app_style)
+
+    def test_styled_checkbox_renders_in_dark_and_light_without_proxy_style(self):
+        self.assertFalse(hasattr(controls, 'ChevronStyle'))
+        for base in ('#2b2e34', '#f2f4f7'):
+            theme = PluginTheme(base)
+            cb = self.show(controls.StyledCheckBox('Show legend'))
+            cb.setPalette(theme.palette(cb.palette()))
+            cb.setStyleSheet(PANEL_STYLE.substitute(theme.values))
+            self.assertGreater(cb.sizeHint().width(), 24)
+            self.assertGreaterEqual(cb.sizeHint().height(), 20)
+            unchecked_img = cb.grab().toImage()
+            self.assertFalse(unchecked_img.isNull())
+            cb.setChecked(True)
+            checked_img = cb.grab().toImage()
+            self.assertFalse(checked_img.isNull())
+            self.assertNotEqual(unchecked_img, checked_img)
+            cb.setTristate(True)
+            cb.setCheckState(QtCore.Qt.PartiallyChecked)
+            partial_img = cb.grab().toImage()
+            self.assertFalse(partial_img.isNull())
+            self.assertNotEqual(partial_img, checked_img)
+
+    def test_line_icon_cache_action_button_tint_cache_and_diagram_back_no_inline_qss(self):
+        controls.line_icon.cache_clear()
+        icon1 = controls.line_icon('export', '#5eb8ff', 16)
+        icon2 = controls.line_icon('export', '#5eb8ff', 16)
+        icon3 = controls.line_icon('export', QtGui.QColor('#5eb8ff'), 16)
+        self.assertFalse(icon1.isNull())
+        self.assertFalse(icon2.isNull())
+        self.assertFalse(icon3.isNull())
+        self.assertGreaterEqual(controls.line_icon.cache_info().hits, 1)
+
+        btn = self.show(controls.ActionButton('Export'))
+        btn.setProperty('monochromeIcon', True)
+        btn.setIcon(icon1)
+        btn.setIconSize(QtCore.QSize(14, 14))
+        btn.grab()
+        self.assertEqual(len(btn._tinted_icon_cache), 1)
+        first_pm = next(iter(btn._tinted_icon_cache.values()))
+        btn.grab()
+        self.assertEqual(len(btn._tinted_icon_cache), 1)
+        self.assertIs(next(iter(btn._tinted_icon_cache.values())), first_pm)
+
+        back = self.show(controls.DiagramBackButton())
+        back.apply_theme(PluginTheme('#2b2e34'))
+        self.assertEqual(back.styleSheet(), '')
+        self.assertFalse(back.icon().isNull())
 
 
 if __name__ == '__main__': unittest.main()

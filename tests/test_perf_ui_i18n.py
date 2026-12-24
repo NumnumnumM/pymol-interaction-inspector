@@ -131,6 +131,43 @@ class I18nCorePerfTests(unittest.TestCase):
         after = i18n._translate_cached.cache_info().currsize
         self.assertGreaterEqual(after, before)
 
+    def test_cold_catalog_load_is_lazy_and_fast(self):
+        i18n.set_language("en_US", persist=False)
+        i18n._catalogs.clear()
+        i18n._translate_cached.cache_clear()
+        t0 = time.perf_counter()
+        catalog = i18n._load_catalog("en_US")
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertLess(elapsed_ms, 25.0, f"Cold _load_catalog('en_US') took {elapsed_ms:.1f} ms")
+        # No regex should be eagerly compiled at load time
+        compiled_now = sum(1 for rx in catalog["patterns"]._compiled if rx is not None)
+        self.assertEqual(compiled_now, 0)
+        # Translating one pattern compiles only the touched candidate(s)
+        self.assertEqual(i18n.tr("已用 1.2 秒"), "Elapsed 1.2 s")
+        compiled_after = sum(1 for rx in catalog["patterns"]._compiled if rx is not None)
+        self.assertGreaterEqual(compiled_after, 1)
+        self.assertLess(compiled_after, 10)
+
+    def test_constants_module_is_qt_free(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        out = subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "from interaction_inspector import constants; import sys; "
+                "assert 'PyQt5' not in sys.modules and 'PyQt6' not in sys.modules; "
+                "assert len(constants.KINDS) == 8; "
+                "assert constants._short_residue('m/-/A/ASP 9') == 'A:ASP9'; "
+                "print('ok')",
+            ],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(out.strip(), "ok")
+
     def test_all_compiled_patterns_preserve_anchor_matches(self):
         catalog = i18n._load_catalog("en_US")
         self.assertGreater(len(catalog["patterns"]), 100)
@@ -184,6 +221,9 @@ class UiAndEventPerfTests(unittest.TestCase):
         self.app.processEvents()
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         self.assertLess(elapsed_ms, 50.0, f"Contacts 3000-row tab switch took {elapsed_ms:.1f} ms")
+        # 3-column VirtualContactsTable keeps distance column compact (66-84px)
+        self.assertGreaterEqual(insp.contacts.columnWidth(2), 66)
+        self.assertLessEqual(insp.contacts.columnWidth(2), 84)
 
         # Numeric sort must still work and keep source_index intact
         insp.contacts.sortItems(2, QtCore.Qt.DescendingOrder)
