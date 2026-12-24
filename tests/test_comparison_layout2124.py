@@ -70,23 +70,22 @@ class ComparisonLayoutTests(unittest.TestCase):
 
     def assert_view_tools_fit(self):
         d = self.dialog
-        tools = self.in_parent(d.view_tools, d.result_views)
-        tabs = self.in_parent(d.result_views.tabBar(), d.result_views)
-        self.assertFalse(tools.intersects(tabs), (tools, tabs))
-        # Native QTabWidget centers its corner widget across the one-pixel
-        # pane boundary. Its controls and arrow still need to remain in view.
-        self.assertTrue(d.result_views.rect().adjusted(0, -1, 0, 1).contains(tools), tools)
+        left_pane = d.splitter.widget(0)
+        tools = self.in_parent(d.view_tools, left_pane)
+        views = self.in_parent(d.result_views, left_pane)
+        self.assertFalse(tools.intersects(views), (tools, views))
+        self.assertTrue(left_pane.rect().contains(tools), tools)
         details = d.result_views.currentIndex() == 1
         search = d.details_panel.search if details else d.search
         selector = d.details_panel.filter if details else d.filter
         for widget in (search, selector):
             self.assertTrue(widget.isVisible())
-            rectangle = self.in_parent(widget, d.result_views)
-            self.assertTrue(d.result_views.rect().adjusted(0, -1, 0, 1).contains(rectangle), rectangle)
+            rectangle = self.in_parent(widget, left_pane)
+            self.assertTrue(left_pane.rect().contains(rectangle), rectangle)
         arrow = selector.indicator_rect()
-        rectangle = QtCore.QRect(selector.mapTo(d.result_views, arrow.topLeft()), arrow.size())
+        rectangle = QtCore.QRect(selector.mapTo(left_pane, arrow.topLeft()), arrow.size())
         self.assertFalse(rectangle.isEmpty())
-        self.assertTrue(d.result_views.rect().contains(rectangle), rectangle)
+        self.assertTrue(left_pane.rect().contains(rectangle), rectangle)
 
     def test_matrix_uses_short_system_keys_with_complete_identity_and_exact_source(self):
         d = self.dialog
@@ -172,15 +171,9 @@ class ComparisonLayoutTests(unittest.TestCase):
                         for widget in (d.measure, d.locate_button):
                             if not widget.isVisible():
                                 continue
-                            d.evidence_scroll.ensureWidgetVisible(widget, 0, 0)
-                            self.pump()
-                            viewport = d.evidence_scroll.viewport()
-                            self.assertTrue(viewport.rect().contains(self.in_parent(widget, viewport)),
-                                            (widget.objectName(), self.in_parent(widget, viewport), viewport.rect()))
+                            self.assertTrue(d.evidence_pane.rect().contains(self.in_parent(widget, d.evidence_pane)),
+                                            (widget.objectName(), self.in_parent(widget, d.evidence_pane), d.evidence_pane.rect()))
                         if os.environ.get('II_LAYOUT_QA_CAPTURE') == '1' and not expanded:
-                            # Reachability checks deliberately scroll to the
-                            # locate button; capture the ordinary initial view.
-                            d.evidence_scroll.verticalScrollBar().setValue(0)
                             self.pump()
                             folder = Path(__file__).resolve().parents[2]/'qa/layout2124'
                             folder.mkdir(parents=True, exist_ok=True)

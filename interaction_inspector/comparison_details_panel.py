@@ -2,10 +2,11 @@
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .controls import TargetComboBox
+from .dialog_kit import TypeDotDelegate, apply_table_header_style
 from .fingerprint import TYPE_NAMES
-from .fingerprint_matrix import COLORS, DISTANCE_LABELS, QuietFocusDelegate
+from .fingerprint_matrix import COLORS, DISTANCE_LABELS, _KeyboardFocusTracker
 from .residue_mapping import residue_label
-from .theme import PANEL_STYLE, _legible
+from .theme import _legible, apply_dialog_theme
 from .ui_widgets import _VirtualTableModel, _VirtualTableWidget, _color_brush
 
 
@@ -15,97 +16,29 @@ _CHANGE_ROLE = QtCore.Qt.UserRole + 1
 _TYPE_ROLE = QtCore.Qt.UserRole + 2
 
 
-class _DetailBadgeDelegate(QuietFocusDelegate):
-    """Paint crisp change-status pills (col 0) and semantic type dots (col 3)."""
+def _detail_kind_color(kind, theme):
+    v = theme.values
+    dot_hex = COLORS.get(kind)
+    if dot_hex:
+        return _legible(dot_hex, (v['base'], v['surface'], v['selected']))
+    return v['accent']
 
-    def paint(self, painter, option, index):
-        col = index.column()
-        theme = self.theme_getter()
-        if col not in (0, 3) or theme is None:
-            super().paint(painter, option, index)
-            return
-        v = theme.values
-        opt = QtWidgets.QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        text = opt.text
-        opt.text = ''
-        opt.state &= ~QtWidgets.QStyle.State_HasFocus
-        style = opt.widget.style() if opt.widget is not None else QtWidgets.QApplication.style()
-        style.drawControl(QtWidgets.QStyle.CE_ItemViewItem, opt, painter, opt.widget)
 
-        painter.save()
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        selected = bool(option.state & QtWidgets.QStyle.State_Selected)
-        rect = option.rect.adjusted(6, 4, -6, -4)
-        if col == 0:
-            change = index.data(_CHANGE_ROLE)
-            if change == 'shared':
-                fg, bg, bd = v['ok'], v['base'], v['ok']
-            elif change == 'lost':
-                fg, bg, bd = v['side_a'], v['side_a_bg'], v['side_a_border']
-            elif change == 'new':
-                fg, bg, bd = v['side_b'], v['side_b_bg'], v['side_b_border']
-            else:
-                fg, bg, bd = v['warn'], v['warn_bg'], v['warn_border']
-            pill_h = min(22, rect.height())
-            pill = QtCore.QRectF(rect.left(), rect.center().y() - pill_h / 2.0,
-                                 max(48.0, min(rect.width(), 84.0)), pill_h)
-            bg_c = QtGui.QColor(bg)
-            if change == 'shared':
-                bg_c = QtGui.QColor(v['ok']); bg_c.setAlpha(34 if theme.dark else 24)
-            bd_c = QtGui.QColor(bd)
-            if change == 'shared':
-                bd_c.setAlpha(120 if theme.dark else 95)
-            painter.setPen(QtGui.QPen(bd_c, 1.0))
-            painter.setBrush(bg_c)
-            painter.drawRoundedRect(pill, 5.0, 5.0)
-            font = QtGui.QFont(option.font)
-            font.setWeight(QtGui.QFont.DemiBold)
-            font.setPixelSize(11)
-            painter.setFont(font)
-            painter.setPen(QtGui.QColor(v['select_ink'] if selected else fg))
-            from .i18n import tr
-            painter.drawText(pill, QtCore.Qt.AlignCenter, tr(text))
-        elif col == 3:
-            from .i18n import tr
-            kind = index.data(_TYPE_ROLE)
-            lines = text.split('\n', 1)
-            dot_hex = COLORS.get(kind)
-            inner = option.rect.adjusted(8, 0, -6, 0)
-            left_x = inner.left()
-            cy = inner.center().y()
-            if dot_hex:
-                dot_c = QtGui.QColor(_legible(dot_hex, (v['base'], v['surface'], v['selected'])))
-                painter.setPen(QtCore.Qt.NoPen)
-                painter.setBrush(dot_c)
-                painter.drawEllipse(QtCore.QPointF(left_x + 4.0, cy), 3.8, 3.8)
-                left_x += 13
-            font_top = QtGui.QFont(option.font)
-            font_top.setWeight(QtGui.QFont.DemiBold)
-            painter.setFont(font_top)
-            painter.setPen(QtGui.QColor(v['select_ink'] if selected else v['text']))
-            top_label = tr(lines[0])
-            w1 = QtGui.QFontMetrics(font_top).horizontalAdvance(top_label)
-            painter.drawText(QtCore.QRect(left_x, inner.top(), max(0, inner.right() - left_x), inner.height()),
-                             QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter | QtCore.Qt.TextSingleLine, top_label)
-            if len(lines) > 1:
-                suffix = ' · ' + tr('候选' if '候选' in lines[1] else '符合' if '符合' in lines[1] else lines[1])
-                font_sub = QtGui.QFont(option.font)
-                font_sub.setPixelSize(11)
-                painter.setFont(font_sub)
-                sub_color = v['warn'] if '候选' in lines[1] else v['muted']
-                painter.setPen(QtGui.QColor(v['select_ink'] if selected else sub_color))
-                sx = left_x + w1 + 2
-                avail = max(0, inner.right() - sx)
-                if avail > 12:
-                    elided = QtGui.QFontMetrics(font_sub).elidedText(suffix, QtCore.Qt.ElideRight, avail)
-                    painter.drawText(QtCore.QRect(sx, inner.top(), avail, inner.height()),
-                                     QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter | QtCore.Qt.TextSingleLine, elided)
-        if self.tracker.keyboard and option.state & QtWidgets.QStyle.State_HasFocus:
-            painter.setPen(QtGui.QPen(QtGui.QColor(v['focus']), 1))
-            painter.setBrush(QtCore.Qt.NoBrush)
-            painter.drawRect(QtCore.QRectF(option.rect).adjusted(.5, .5, -.5, -.5))
-        painter.restore()
+class _DetailBadgeDelegate(TypeDotDelegate):
+    """Compatibility wrapper painting change-status pills (col 0) and type dots (col 3)."""
+
+    def __init__(self, table, theme_getter):
+        self.tracker = _KeyboardFocusTracker(table)
+        super().__init__(
+            table,
+            kind_role=_TYPE_ROLE,
+            color_fn=_detail_kind_color,
+            theme_getter=theme_getter,
+            dot_column=3,
+            pill_column=0,
+            pill_role=_CHANGE_ROLE,
+            focus_tracker=self.tracker,
+        )
 
 
 def _label(text=''):
@@ -259,19 +192,8 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         self._allowed_kinds = None
         self._embedded = False
         self.setMinimumSize(0, 90)
-        outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        self.scroll = QtWidgets.QScrollArea()
-        self.scroll.setObjectName('iiComparisonDetailsScroll')
-        self.scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.scroll.setMinimumSize(0, 90)
-        outer.addWidget(self.scroll)
-        self.content = QtWidgets.QWidget()
-        self.scroll.setWidget(self.content)
-        layout = QtWidgets.QVBoxLayout(self.content)
-        layout.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
+        self.content = self
+        layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 4, 0, 0)
         layout.setSpacing(6)
 
@@ -344,27 +266,15 @@ class ComparisonDetailsPanel(QtWidgets.QWidget):
         self._embedded = bool(embedded)
         for widget in (self.scope_note, self.pair_caption, self.summary):
             widget.setVisible(not self._embedded)
-        self.content.layout().setContentsMargins(0, 0 if self._embedded else 4, 0, 0)
-        self.content.layout().invalidate()
-        self.content.layout().activate()
-        self.scroll.verticalScrollBar().setValue(0)
+        self.layout().setContentsMargins(0, 0 if self._embedded else 4, 0, 0)
+        self.layout().invalidate()
+        self.layout().activate()
 
     def set_theme(self, theme):
         self.theme = theme
-        style = PANEL_STYLE.substitute(theme.values) + (
-            'QScrollArea#iiComparisonDetailsScroll {background:' + theme.values['base'] + ';border:0;}')
-        self.setPalette(theme.palette(self.palette()))
-        self.setStyleSheet(style)
-        for widget in (self.scroll, self.scroll.viewport(), self.content, self.table, self.table.viewport()):
-            widget.setPalette(theme.palette(widget.palette()))
-            widget.setAutoFillBackground(True)
-        header = self.table.horizontalHeader()
-        palette = theme.palette(header.palette())
-        for role in (QtGui.QPalette.Window, QtGui.QPalette.Base):
-            palette.setColor(role, QtGui.QColor(theme.values['raised']))
-        header.setPalette(palette)
-        header.viewport().setPalette(palette)
-        header.viewport().setAutoFillBackground(True)
+        apply_dialog_theme(self, theme)
+        apply_table_header_style(self.table, theme, row_height=44, background_key='raised', hide_vertical=True, no_frame=False)
+        self.table.viewport().setPalette(theme.palette(self.table.viewport().palette()))
         self._color_items()
         self.table.viewport().update()
 

@@ -19,15 +19,19 @@ _ROWS = (
 class AtomFilterDialog(QtWidgets.QDialog):
     def __init__(self, parent=None, theme=None):
         super().__init__(parent)
-        from .controls import install_control_style
-        from .fluent import install_fluent
+        from .dialog_kit import configure_dialog
         from .theme import PluginTheme, build_dialog_header, host_background
-        self.setObjectName("iiSettings")
-        self.setWindowTitle("原子过滤明细")
-        self.resize(500, 450)
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
+        scaffold = configure_dialog(
+            self,
+            "原子过滤明细",
+            size=(500, 450),
+            object_name="iiAtomFilter",
+            margins=(16, 14, 16, 14),
+            spacing=10,
+            modal=False,
+            build_header=False,
+        )
+        layout = scaffold.layout
         header, self.context, _sub = build_dialog_header("尚无分析结果", "")
         self.context.setTextFormat(QtCore.Qt.PlainText)
         layout.addLayout(header)
@@ -69,17 +73,16 @@ class AtomFilterDialog(QtWidgets.QDialog):
         close.clicked.connect(self.close)
         layout.addWidget(close, 0, QtCore.Qt.AlignRight)
         resolved = theme or getattr(parent, "theme", None) or PluginTheme(host_background())
-        install_control_style(self)
-        install_fluent(self)
         self.set_theme(resolved)
         self.set_result(None)
-        from .i18n import install_live_i18n
-        install_live_i18n(self)
+        scaffold.finalize()
 
     def set_theme(self, theme):
+        from .dialog_kit import apply_table_header_style
         from .theme import apply_dialog_theme
         self.theme = theme
         apply_dialog_theme(self, theme)
+        apply_table_header_style(self.table, theme, row_height=28, hide_vertical=True, no_frame=False)
 
     def set_result(self, result):
         result = result or {}

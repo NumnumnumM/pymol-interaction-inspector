@@ -127,7 +127,7 @@ class UnifiedMenuTests(unittest.TestCase):
         self.assertEqual(set(owner._tool_dialogs), {'fingerprint'})
         dialog = owner._tool_dialogs['fingerprint']
         self.assertIsNotNone(dialog.matrix)
-        self.assertEqual(dialog.result_views.count(), 2)
+        self.assertEqual(dialog.result_views.count(), 3)
 
     def test_old_entry_routes_reuse_one_window_and_keep_the_current_selections(self):
         if self.native():

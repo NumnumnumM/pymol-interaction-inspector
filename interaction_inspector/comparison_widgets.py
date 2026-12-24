@@ -1,5 +1,6 @@
 """Shared table and correspondence-status UI helpers for ligand comparison views."""
 
+from .dialog_kit import apply_table_header_style
 from .qt_compat import QtWidgets
 
 
@@ -30,12 +31,7 @@ def _table(headers):
     table.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
     table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
     header = table.horizontalHeader()
-    # The native Windows style paints unused header space white even when
-    # the host palette and section QSS are dark. A locally owned Fusion
-    # style respects the plugin palette without altering the host app.
-    header_style = QtWidgets.QStyleFactory.create('Fusion')
-    header_style.setParent(header)
-    header.setStyle(header_style)
+    apply_table_header_style(table, row_height=32, hide_vertical=True, no_frame=False)
     header.setStretchLastSection(True)
     return table
 

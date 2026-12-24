@@ -8,9 +8,8 @@ from .qt_compat import QtCore, QtGui, QtWidgets
 
 from . import __url__
 from . import theme as theme_module
-from .controls import install_control_style
-from .fluent import install_fluent
-from .i18n import install_live_i18n, tr
+from .dialog_kit import configure_dialog
+from .i18n import tr
 
 
 REPOSITORY_URL = __url__
@@ -39,20 +38,24 @@ class AboutDialog(QtWidgets.QDialog):
 
     def __init__(self, parent=None, theme=None):
         super().__init__(parent)
-        self.setObjectName("iiAbout")
-        self.setWindowTitle("关于 Interaction Inspector")
-        self.setWindowModality(QtCore.Qt.NonModal)
-        self.setModal(False)
         self.setMinimumWidth(320)
-        self.resize(480, 360)
         self.setAutoFillBackground(True)
         self._copy_reset = QtCore.QTimer(self)
         self._copy_reset.setSingleShot(True)
         self._copy_reset.timeout.connect(lambda: self.copy_button.setText(tr("复制信息")))
 
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
+        scaffold = configure_dialog(
+            self,
+            "关于 Interaction Inspector",
+            size=(480, 360),
+            object_name="iiAbout",
+            margins=(18, 16, 18, 16),
+            spacing=10,
+            modal=False,
+            build_header=False,
+        )
+        self.setWindowModality(QtCore.Qt.NonModal)
+        layout = scaffold.layout
 
         self.title_label = self._label("Interaction Inspector", "iiAboutTitle")
         self.subtitle_label = self._label("相互作用分析", "iiAboutSubtitle")
@@ -122,10 +125,8 @@ class AboutDialog(QtWidgets.QDialog):
         buttons.setStretch(2, 1)
         layout.addLayout(buttons)
         self.close_button.setFocus()
-        install_control_style(self)
-        install_fluent(self)
         self.apply_theme(theme or theme_module.PluginTheme(theme_module.host_background()))
-        install_live_i18n(self)
+        scaffold.finalize()
 
     def _label(self, text, name=None):
         label = QtWidgets.QLabel(text, self)

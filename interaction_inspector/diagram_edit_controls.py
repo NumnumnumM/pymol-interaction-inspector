@@ -1,4 +1,5 @@
 """Shared, compact mode controls for the dock and the independent diagram."""
+from .i18n import tr
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 
@@ -86,7 +87,7 @@ class DiagramEditControls(QtWidgets.QWidget):
         if self.compact_toolbar:
             self.setVisible(show_tools)
         selected = getattr(owner, '_selected_fragments', set())
-        self.selection.setText('已选 {} · Ctrl＋点击多选'.format(len(selected)) if editing else '')
+        self.selection.setText(tr('已选 {} · Ctrl＋点击多选'.format(len(selected))) if editing else '')
         for key, action in (
             ('undo', owner.undo_action),
             ('redo', owner.redo_action),
@@ -95,10 +96,10 @@ class DiagramEditControls(QtWidgets.QWidget):
         ):
             button = self.buttons[key]
             button.setEnabled(action.isEnabled())
-            button.setToolTip(action.text())
+            button.setToolTip(tr(action.text()))
         editor = owner._editor
         all_locked = bool(selected and editor and selected <= editor.locked)
-        self.buttons['lock'].setText('解锁' if all_locked else '锁定')
+        self.buttons['lock'].setText(tr('解锁' if all_locked else '锁定'))
         theme = owner.theme
         if theme and getattr(self, '_theme_token', None) != tuple(sorted(theme.values.items())):
             self._theme_token = tuple(sorted(theme.values.items()))
@@ -107,7 +108,7 @@ class DiagramEditControls(QtWidgets.QWidget):
                 QFrame#iiModeSwitch {background:%(canvas)s; border:1px solid %(border)s; border-radius:6px;}
                 QPushButton#iiModeLeft, QPushButton#iiModeRight {
                     padding:0 8px; min-height:22px; max-height:22px; border:0; border-radius:4px;
-                    background:transparent; color:%(muted)s; font-size:12px; font-weight:500;
+                    background:transparent; color:%(muted)s; font-size:%(font_small)spx; font-weight:500;
                 }
                 QPushButton#iiModeLeft:checked, QPushButton#iiModeRight:checked {
                     background:%(primary)s; color:%(button_ink)s; font-weight:600;
@@ -125,18 +126,18 @@ class DiagramEditControls(QtWidgets.QWidget):
                     background:%(accent_bg)s; border:1px solid %(accent_border)s; border-radius:7px;
                 }
                 QPushButton#iiEditAction {
-                    padding:0 8px; min-height:24px; max-height:24px; border:1px solid %(border)s;
-                    border-radius:5px; background:%(surface)s; color:%(text)s; font-size:12px;
+                    padding:0 8px; min-height:%(compact_inner_h)spx; max-height:%(compact_inner_h)spx; border:1px solid %(border)s;
+                    border-radius:5px; background:%(surface)s; color:%(text)s; font-size:%(font_small)spx;
                 }
                 QPushButton#iiEditAction:hover {background:%(hover)s; border-color:%(accent)s;}
                 QPushButton#iiEditAction:disabled {color:%(disabled_ink)s; background:%(base)s; border-color:%(divider)s;}
                 QPushButton#iiEditPrimary {
-                    padding:0 9px; min-height:24px; max-height:24px; border:1px solid %(accent_border)s;
-                    border-radius:5px; background:%(selected)s; color:%(select_ink)s; font-size:12px; font-weight:600;
+                    padding:0 9px; min-height:%(compact_inner_h)spx; max-height:%(compact_inner_h)spx; border:1px solid %(accent_border)s;
+                    border-radius:5px; background:%(selected)s; color:%(select_ink)s; font-size:%(font_small)spx; font-weight:600;
                 }
                 QPushButton#iiEditPrimary:hover {background:%(hover)s; border-color:%(accent)s;}
                 QPushButton#iiEditPrimary:disabled {color:%(disabled_ink)s; background:%(base)s; border-color:%(divider)s;}
-                QLabel#iiEditSelection {color:%(accent)s; background:transparent; font-size:11px;}
+                QLabel#iiEditSelection {color:%(accent)s; background:transparent; font-size:%(font_micro)spx;}
             ''' % v
             self.setStyleSheet(strip_style)
             self.tools.setStyleSheet(strip_style)

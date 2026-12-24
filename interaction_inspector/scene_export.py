@@ -453,24 +453,27 @@ def export_scene_pml(result, path, long_edge=2048, background="white", *,
 
 class SceneExportDialog(QtWidgets.QDialog):
     """A compact current-camera export sheet; no scene changes until Save."""
-    def __init__(self, result, parent=None, visible_indices=None):
+    def __init__(self, result, parent=None, visible_indices=None, theme=None):
         super().__init__(parent)
-        from .controls import TargetComboBox, ChevronSpinBox, install_control_style
-        from .fluent import install_fluent
-        from .theme import build_dialog_header, uniform_form_fields
-        self.setObjectName("iiSettings")
+        from .controls import ChevronSpinBox, StyledCheckBox, TargetComboBox
+        from .dialog_kit import configure_dialog
+        from .theme import PluginTheme, host_background, uniform_form_fields
         self.theme = None
         self.result, self.visible_indices = result, visible_indices
-        self.setWindowTitle("导出三维图片与脚本")
-        self.setMinimumWidth(460)
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
-        head, _heading, _intro = build_dialog_header(
+        resolved_theme = theme or getattr(parent, "theme", None) or PluginTheme(host_background())
+        scaffold = configure_dialog(
+            self,
             "导出三维视图（Ray PNG / .pml）",
             "保留当前视角与画面比例，不改动原 PyMOL 场景。",
+            theme=resolved_theme,
+            object_name="iiSceneExport",
+            margins=(16, 14, 16, 14),
+            spacing=10,
+            modal=False,
         )
-        layout.addLayout(head)
+        self.setWindowTitle("导出三维图片与脚本")
+        self.setMinimumWidth(460)
+        layout = scaffold.layout
         form = QtWidgets.QFormLayout()
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(8)
@@ -499,10 +502,10 @@ class SceneExportDialog(QtWidgets.QDialog):
         self.title_edit.setMaxLength(200)
         self.title_edit.setPlaceholderText("可选")
         form.addRow("图片标题", self.title_edit)
-        self.legend = QtWidgets.QCheckBox("显示类型图例与简洁端点说明")
+        self.legend = StyledCheckBox("显示类型图例与简洁端点说明")
         self.legend.setChecked(True)
         form.addRow("", self.legend)
-        self.publication_preset = QtWidgets.QCheckBox("应用出版级光照与轮廓预设（可逆，不修改当前视图）")
+        self.publication_preset = StyledCheckBox("应用出版级光照与轮廓预设（可逆，不修改当前视图）")
         self.publication_preset.setToolTip(
             "导出时临时应用柔和环境光、去雾、关闭生硬阴影与 ray_trace_mode=1 细腻轮廓；导出结束后自动完整恢复原场景。"
         )
@@ -540,10 +543,7 @@ class SceneExportDialog(QtWidgets.QDialog):
         self.size.currentIndexChanged.connect(self._update_dimensions)
         self.custom_size.valueChanged.connect(self._update_dimensions)
         self._update_dimensions()
-        install_control_style(self)
-        install_fluent(self)
-        from .i18n import install_live_i18n
-        install_live_i18n(self)
+        scaffold.finalize()
 
     def set_theme(self, theme):
         from .theme import apply_dialog_theme
@@ -604,11 +604,10 @@ class SceneExportDialog(QtWidgets.QDialog):
                     legend=self.legend.isChecked(), title=self.title_edit.text(),
                     visible_indices=indices, publication_preset=self.publication_preset.isChecked(),
                 )
+                from .export_io import copy_pixmap_to_clipboard
                 image = QtGui.QImage(str(tmp))
-                clipboard = QtWidgets.QApplication.clipboard()
-                if image.isNull() or clipboard is None:
+                if not copy_pixmap_to_clipboard(image):
                     raise RuntimeError("无法读取渲染图像写入剪贴板。")
-                clipboard.setImage(image)
                 self.status.setText("已复制到剪贴板 · {} × {} px".format(width, height))
                 return True
         except Exception as error:

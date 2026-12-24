@@ -5,6 +5,8 @@ original residue, system and interaction type so evidence can be retrieved
 without inferring biological equivalence from colors or empty marks.
 """
 from .i18n import tr
+from .dialog_kit import apply_table_header_style
+from .i18n import tr
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .fingerprint import KINDS, TYPE_NAMES
@@ -318,21 +320,35 @@ class TypedFingerprintTable(_VirtualTableWidget):
         self.verticalHeader().setDefaultSectionSize(34)
         header = self.horizontalHeader()
         header.setMinimumHeight(36)
-        header.setMinimumSectionSize(72)
         header.setStretchLastSection(False)
-        # Native Windows header styling otherwise paints unused space white.
-        header_style = QtWidgets.QStyleFactory.create('Fusion')
-        header_style.setParent(header)
-        header.setStyle(header_style)
+        apply_table_header_style(self, theme, row_height=34, background_key='raised', hide_vertical=True, no_frame=False)
+        self.verticalHeader().setMinimumSectionSize(30)
         header.setSectionResizeMode(0, QtWidgets.QHeaderView.Interactive)
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.Interactive)
-        self.setColumnWidth(0, 118)
-        self.setColumnWidth(1, 190)
         for column in range(2, 2 + len(KINDS)):
             header.setSectionResizeMode(column, QtWidgets.QHeaderView.Stretch)
         self.delegate = _TypeDelegate(self)
         self.setItemDelegate(self.delegate)
         self.set_theme(theme)
+        self.fit_columns()
+
+    def fit_columns(self):
+        header = self.horizontalHeader()
+        header.setMinimumSectionSize(72)
+        fm = header.fontMetrics()
+        col0_w = max(126, fm.horizontalAdvance(tr('受体残基')) + 24)
+        self.setColumnWidth(0, col0_w)
+        col1_base = 96 if self._compact_system_labels else 190
+        self.setColumnWidth(1, col1_base if self._compact_system_labels else max(col1_base, fm.horizontalAdvance(tr('体系')) + 24))
+        type_widths = [max(72, fm.horizontalAdvance(tr(TYPE_NAMES[k])) + 20) for k in KINDS]
+        needs_custom = any(w > 72 for w in type_widths)
+        for offset, w in enumerate(type_widths):
+            col = 2 + offset
+            if needs_custom:
+                header.setSectionResizeMode(col, QtWidgets.QHeaderView.Interactive)
+                self.setColumnWidth(col, w)
+            else:
+                header.setSectionResizeMode(col, QtWidgets.QHeaderView.Stretch)
 
     def set_theme(self, theme):
         self.theme = theme
@@ -340,23 +356,16 @@ class TypedFingerprintTable(_VirtualTableWidget):
         grounds = tuple(theme.values[key] for key in ('base', 'surface', 'raised', 'selected'))
         self.kind_colors = {kind: _legible(color, grounds) for kind, color in COLORS.items()}
         self.model().set_kind_colors(self.kind_colors)
-        self.setPalette(theme.palette(self.palette()))
-        self.viewport().setPalette(theme.palette(self.viewport().palette()))
-        self.viewport().setAutoFillBackground(True)
-        header = self.horizontalHeader()
-        palette = theme.palette(header.palette())
-        for role in (QtGui.QPalette.Window, QtGui.QPalette.Base):
-            palette.setColor(role, QtGui.QColor(theme.values['raised']))
-        header.setPalette(palette)
-        header.viewport().setPalette(palette)
-        header.viewport().setAutoFillBackground(True)
+        apply_table_header_style(self, theme, row_height=34, background_key='raised', hide_vertical=True, no_frame=False)
+        self.verticalHeader().setMinimumSectionSize(30)
+        self.fit_columns()
         self.viewport().update()
         self.horizontalHeader().viewport().update()
 
     def set_compact_system_labels(self, compact=True):
         """Use stable source ordinals in dense views; keep full tooltips."""
         self._compact_system_labels = bool(compact)
-        self.setColumnWidth(1, 96 if compact else 190)
+        self.fit_columns()
         self.model().set_compact_system_labels(compact)
         self.viewport().update()
 

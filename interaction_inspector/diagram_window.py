@@ -7,6 +7,9 @@ from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .controls import DiagramBackButton, ActionButton
 from .diagram_edit_controls import DiagramEditControls
+from .dialog_kit import ZoomPill
+from .i18n import install_live_i18n, tr
+from .theme import apply_dialog_theme
 
 
 _QT = QtCore.Qt
@@ -54,12 +57,12 @@ class DiagramProgress(QtWidgets.QWidget):
             widget.setPalette(theme.palette(widget.palette()))
         self.setStyleSheet('''
           QWidget#iiDiagramProgress {background:%(base)s; border:0;}
-          QLabel#iiDiagramProgressStage {color:%(text)s; background:transparent; font-size:12px; font-weight:500;}
-          QLabel#iiDiagramProgressElapsed {color:%(muted)s; background:transparent; font-size:12px;}
+          QLabel#iiDiagramProgressStage {color:%(text)s; background:transparent; font-size:%(font_small)spx; font-weight:500;}
+          QLabel#iiDiagramProgressElapsed {color:%(muted)s; background:transparent; font-size:%(font_small)spx;}
           QProgressBar {border:0; border-radius:2px; background:%(border)s;}
           QProgressBar::chunk {background:%(accent)s; border:0; border-radius:2px;}
           QPushButton {background:transparent; color:%(muted)s; border:1px solid transparent;
-            border-radius:6px; padding:2px 8px; min-height:20px; font-size:12px;}
+            border-radius:6px; padding:2px 8px; min-height:20px; font-size:%(font_small)spx;}
           QPushButton:hover {background:%(hover)s; border-color:%(border)s; color:%(text)s;}
         ''' % values)
 
@@ -314,27 +317,25 @@ class DiagramWindow(QtWidgets.QDialog):
         self.layout_button.setMinimumWidth(72)
         self.layout_button.setMenu(owner.layout_menu)
         controls.addWidget(self.layout_button)
+        self.edit_controls = DiagramEditControls(owner, self, compact_toolbar=True)
+        controls.addWidget(self.edit_controls.mode_switch)
         controls.addStretch(1)
-        self.zoom_out = QtWidgets.QPushButton("−")
-        self.zoom_in = QtWidgets.QPushButton("+")
-        self.zoom_out.clicked.connect(lambda: self.diagram_view.zoom(1/1.2))
-        self.zoom_in.clicked.connect(lambda: self.diagram_view.zoom(1.2))
         self.zoom_slider = QtWidgets.QSlider(_QT.Horizontal)
         self.zoom_slider.setRange(10, 400)
         self.zoom_slider.setValue(100)
         self.zoom_slider.setMinimumWidth(80)
-        self.zoom_slider.setMaximumWidth(220)
+        self.zoom_slider.setMaximumWidth(200)
         self.zoom_slider.setAccessibleName("独立窗口缩放比例")
         self.zoom_slider.valueChanged.connect(lambda value: self.diagram_view.set_scale(value/100.))
-        self.zoom_label = QtWidgets.QLabel("100%")
-        self.zoom_label.setMinimumWidth(48)
-        self.zoom_label.setAlignment(_QT.AlignRight | _QT.AlignVCenter)
-        controls.addWidget(self.zoom_out)
+        self.zoom_pill = ZoomPill(self, factor=1.2, fit_text="适应", show_fit=False)
+        self.zoom_out = self.zoom_pill.zoom_out
+        self.zoom_in = self.zoom_pill.zoom_in
+        self.zoom_label = self.zoom_pill.zoom_readout
+        self._sync_zoom_accessible_names()
+        self.zoom_pill.zoom_step_requested.connect(self.diagram_view.zoom)
         controls.addWidget(self.zoom_slider)
-        controls.addWidget(self.zoom_in)
-        controls.addWidget(self.zoom_label)
+        controls.addWidget(self.zoom_pill)
         layout.addLayout(controls)
-        self.edit_controls=DiagramEditControls(owner,self)
         layout.addWidget(self.edit_controls)
         self.progress_widget = DiagramProgress(owner,self)
         layout.addWidget(self.progress_widget)
@@ -348,8 +349,12 @@ class DiagramWindow(QtWidgets.QDialog):
         self.fullscreen_shortcut.activated.connect(self.toggle_fullscreen)
         owner.progress_changed.connect(self._sync_progress)
         self.apply_theme()
-        from .i18n import install_live_i18n
-        install_live_i18n(self)
+        install_live_i18n(self, self._sync_zoom_accessible_names)
+
+    def _sync_zoom_accessible_names(self):
+        self.zoom_out.setAccessibleName(tr("缩小"))
+        self.zoom_in.setAccessibleName(tr("放大"))
+        self.zoom_pill.fit_button.setAccessibleName(tr("适应"))
 
     def _sync_progress(self):
         self.context_label.setText(self.owner.count_label.text())
@@ -360,7 +365,7 @@ class DiagramWindow(QtWidgets.QDialog):
 
     def _show_scale(self, scale):
         percent = round(scale*100)
-        self.zoom_label.setText(str(percent)+"%")
+        self.zoom_pill.set_percent(percent)
         self.zoom_slider.blockSignals(True)
         self.zoom_slider.setValue(max(10, min(400, percent)))
         self.zoom_slider.blockSignals(False)
@@ -369,50 +374,16 @@ class DiagramWindow(QtWidgets.QDialog):
         theme = self.owner.theme
         if theme is None:
             return
-        self.setPalette(theme.palette(self.palette()))
-        self.setStyleSheet("""
-          QDialog#iiDiagramWindow {background:%(base)s; color:%(text)s;
-            font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif; font-size:13px;}
-          QGraphicsView {background:%(canvas)s; color:%(text)s; border:1px solid %(divider)s; border-radius:8px;}
-          QLabel {background:transparent; color:%(text)s;}
-          QLabel#iiDiagramHint {color:%(muted)s; font-size:12px;}
-          QPushButton {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;
-                       border-radius:6px;padding:0 12px;min-height:28px;max-height:28px;font-size:13px;}
-          QPushButton:hover {background:%(hover)s;border-color:%(accent)s;}
-          QPushButton:disabled {color:%(disabled_ink)s;background:%(base)s;}
-          QSlider::groove:horizontal {height:4px;background:%(border)s;border-radius:2px;}
-          QSlider::sub-page:horizontal {background:%(accent)s;border-radius:2px;}
-          QSlider::handle:horizontal {width:14px;height:14px;margin:-5px 0;background:%(text)s;
-                       border:2px solid %(base)s;border-radius:7px;}
-          QSlider::handle:horizontal:hover {background:%(accent)s;}
-          QScrollBar:vertical {background:%(canvas)s;width:8px;margin:0;}
-          QScrollBar:horizontal {background:%(canvas)s;height:8px;margin:0;}
-          QScrollBar::handle:vertical {background:%(border)s;border-radius:4px;min-height:30px;}
-          QScrollBar::handle:horizontal {background:%(border)s;border-radius:4px;min-width:30px;}
-          QScrollBar::handle:hover {background:%(muted)s;}
-          QGraphicsView > QWidget {background:%(canvas)s;}
-          QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;border:0;background:transparent;}
-          QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
-        """ % theme.values)
+        apply_dialog_theme(self, theme)
         self.overview_button.apply_theme(theme)
         self.progress_widget.apply_theme(theme)
         self.edit_controls.sync()
-        # Native scroll-area containers may keep the Windows light palette
-        # despite the dialog's QSS; style these local surfaces explicitly.
-        scrollbar_style = """
-          QScrollBar:vertical {background:%(base)s;width:8px;margin:0;border:0;}
-          QScrollBar:horizontal {background:%(base)s;height:8px;margin:0;border:0;}
-          QScrollBar::handle:vertical {background:%(border)s;border-radius:4px;min-height:30px;}
-          QScrollBar::handle:horizontal {background:%(border)s;border-radius:4px;min-width:30px;}
-          QScrollBar::handle:hover {background:%(muted)s;}
-          QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;border:0;background:transparent;}
-          QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
-        """ % theme.values
         for bar in (self.diagram_view.verticalScrollBar(),self.diagram_view.horizontalScrollBar()):
             bar.setPalette(theme.palette(bar.palette()))
-            bar.setStyleSheet(scrollbar_style)
-            bar.parentWidget().setPalette(theme.palette(bar.parentWidget().palette()))
-            bar.parentWidget().setAutoFillBackground(True)
+            parent = bar.parentWidget()
+            if parent is not None:
+                parent.setPalette(theme.palette(parent.palette()))
+                parent.setAutoFillBackground(True)
 
     def before_scene_change(self):
         if self._context is not None and not self.owner.scene.sceneRect().isEmpty():
@@ -437,9 +408,9 @@ class DiagramWindow(QtWidgets.QDialog):
         self.overview_button.setEnabled(detail)
         self.back_shortcut.setEnabled(detail)
         self.hint.setText(self.owner.hint.text() if self.owner.layout_progress_state()['status'] in ('cancelled','failed') else
-                          '编辑布局 · 在边框内自由移动残基，重叠仅提示；Esc 取消当前拖动。'
+                          tr('编辑布局 · 在边框内自由移动残基，重叠仅提示；Esc 取消当前拖动。')
                           if self.owner._editing_enabled and not detail else
-                          '滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回')
+                          tr('滚轮缩放 · 拖动平移 · F11 全屏 · Esc 返回'))
         self.edit_controls.sync()
         self.export_button.setEnabled(self.owner.export_action.isEnabled())
         if changed:
@@ -461,11 +432,11 @@ class DiagramWindow(QtWidgets.QDialog):
                 self.showMaximized()
             else:
                 self.showNormal()
-            self.fullscreen_button.setText("全屏")
+            self.fullscreen_button.setText(tr("全屏"))
         else:
             self._before_fullscreen = self.windowState() & _QT.WindowMaximized
             self.showFullScreen()
-            self.fullscreen_button.setText("退出全屏")
+            self.fullscreen_button.setText(tr("退出全屏"))
 
     def keyPressEvent(self, event):
         if event.key() == _QT.Key_Escape and self.isFullScreen():

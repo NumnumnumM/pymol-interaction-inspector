@@ -6,9 +6,10 @@ from pymol import cmd
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .interface_area import compute_interface_area, export_interface_area
 from .science_job import ScienceJob
-from .theme import PluginTheme, host_background
-from .controls import install_control_style, ChevronDoubleSpinBox, TargetComboBox, line_icon
-from .fluent import install_fluent
+from .theme import PluginTheme, apply_dialog_theme, host_background
+from .controls import ChevronDoubleSpinBox, TargetComboBox, line_icon
+from .dialog_kit import BarCellDelegate, apply_table_header_style, configure_dialog
+from .i18n import is_default_language, retranslate_widget_tree, tr
 from .structure_guard import check_signature, _pause_undo
 from . import bridge
 
@@ -42,59 +43,22 @@ def _release_surfaces(names):
     names.clear()
 
 
-class _BurialBarDelegate(QtWidgets.QStyledItemDelegate):
-    """Paint a compact horizontal burial bar beside the percentage readout."""
+def _burial_bar_color(index, frac, theme):
+    side = index.data(_BURIAL_SIDE_ROLE)
+    if side == 'B':
+        return theme.values['side_b']
+    if frac >= 0.85:
+        return '#ef4444' if theme.dark else '#dc2626'
+    if frac >= 0.60:
+        return '#f97316' if theme.dark else '#ea580c'
+    return theme.values['side_a']
+
+
+class _BurialBarDelegate(BarCellDelegate):
+    """Compatibility alias delegating horizontal burial bars to ``BarCellDelegate``."""
 
     def __init__(self, owner):
-        super().__init__(owner)
-        self.owner = owner
-
-    def paint(self, painter, option, index):
-        ratio = index.data(_BURIAL_RATIO_ROLE)
-        if ratio is None or getattr(self.owner, 'theme', None) is None:
-            super().paint(painter, option, index)
-            return
-        theme = self.owner.theme
-        v = theme.values
-        opt = QtWidgets.QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        text = opt.text
-        opt.text = ''
-        style = opt.widget.style() if opt.widget is not None else QtWidgets.QApplication.style()
-        style.drawControl(QtWidgets.QStyle.CE_ItemViewItem, opt, painter, opt.widget)
-
-        painter.save()
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        rect = option.rect.adjusted(8, 0, -8, 0)
-        text_width = max(44, option.fontMetrics.horizontalAdvance('100.0%') + 4)
-        bar_width = max(24, min(72, rect.width() - text_width - 8))
-        bar_y = rect.center().y() - 3
-        track = QtCore.QRectF(rect.left(), bar_y, bar_width, 6.0)
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(v['raised']))
-        painter.drawRoundedRect(track, 3.0, 3.0)
-
-        frac = max(0.0, min(1.0, float(ratio)))
-        if frac > 0.0:
-            side = index.data(_BURIAL_SIDE_ROLE)
-            if side == 'B':
-                fill_color = v['side_b']
-            elif frac >= 0.85:
-                fill_color = '#ef4444' if theme.dark else '#dc2626'
-            elif frac >= 0.60:
-                fill_color = '#f97316' if theme.dark else '#ea580c'
-            else:
-                fill_color = v['side_a']
-            fill = QtCore.QRectF(track.left(), track.top(), max(4.0, track.width() * frac), track.height())
-            painter.setBrush(QtGui.QColor(fill_color))
-            painter.drawRoundedRect(fill, 3.0, 3.0)
-
-        selected = bool(option.state & QtWidgets.QStyle.State_Selected)
-        painter.setPen(QtGui.QColor(v['select_ink'] if selected else v['text']))
-        painter.setFont(option.font)
-        text_rect = QtCore.QRect(int(track.right()) + 6, rect.top(), max(0, rect.right() - int(track.right()) - 6), rect.height())
-        painter.drawText(text_rect, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, text)
-        painter.restore()
+        super().__init__(owner, ratio_role=_BURIAL_RATIO_ROLE, color_fn=_burial_bar_color)
 
 
 class InterfaceAreaDialog(QtWidgets.QDialog):
@@ -102,11 +66,6 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
 
     def __init__(self, parent=None, result=None, theme=None):
         super().__init__(parent)
-        self.setObjectName('iiSettings')
-        self.setWindowTitle('结合界面面积')
-        self.setModal(False)
-        self.resize(920, 650)
-        self.setMinimumSize(640, 440)
         self.result = result
         self.structure = deepcopy((result or {}).get('chemical_structure') or {})
         self.area_result = None
@@ -116,14 +75,6 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
         self._mapped_atoms = {}
         self._token = uuid4().hex[:12]
 
-        outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(10)
-
-        # Header row: title + inline controls
-        from .theme import build_dialog_header
-        tools = QtWidgets.QHBoxLayout()
-        tools.setSpacing(8)
         target_desc = ''
         if isinstance(result, dict):
             labels = result.get('target_labels')
@@ -131,33 +82,46 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
                 target_desc = '{}  ↔  {}'.format(labels[0], labels[1])
             elif result.get('selection_a') and result.get('selection_b'):
                 target_desc = '{}  ↔  {}'.format(result['selection_a'], result['selection_b'])
-        head_box, _heading, self.context_note = build_dialog_header(
+
+        scaffold = configure_dialog(
+            self,
             '界面埋藏面积（SASA）',
             target_desc or '按当前 A/B 选区计算重原子几何埋藏面积（非结合能）。',
+            size=(920, 650),
+            min_size=(640, 440),
+            object_name='iiInterfaceArea',
+            margins=(16, 14, 16, 14),
+            spacing=10,
+            modal=False,
+            build_header=True,
+            on_language_change=self._fit_table_columns,
         )
-        tools.addLayout(head_box, 1)
+        self.setWindowTitle('结合界面面积')
+        self.context_note = scaffold.subtitle_label
+        outer = scaffold.layout
 
-        tools.addWidget(QtWidgets.QLabel('探针'))
-        self.probe = ChevronDoubleSpinBox()
-        self.probe.setRange(.1, 5.)
-        self.probe.setValue(1.4)
-        self.probe.setSuffix(' Å')
-        tools.addWidget(self.probe)
-        tools.addWidget(QtWidgets.QLabel('每原子采样'))
-        self.samples = TargetComboBox()
-        for number in (120, 240, 480, 960):
-            self.samples.addItem(str(number), number)
-        self.samples.setCurrentIndex(1)
-        tools.addWidget(self.samples)
-        self.run_button = QtWidgets.QPushButton('计算面积')
-        self.run_button.setObjectName('iiRun')
-        self.run_button.clicked.connect(self.run)
-        self.cancel_button = QtWidgets.QPushButton('取消')
-        self.cancel_button.clicked.connect(self.cancel)
-        self.cancel_button.setEnabled(False)
-        tools.addWidget(self.run_button)
-        tools.addWidget(self.cancel_button)
-        outer.addLayout(tools)
+        if scaffold.title_row is not None:
+            tools = scaffold.title_row
+            tools.addWidget(QtWidgets.QLabel('探针'))
+            self.probe = ChevronDoubleSpinBox()
+            self.probe.setRange(.1, 5.)
+            self.probe.setValue(1.4)
+            self.probe.setSuffix(' Å')
+            tools.addWidget(self.probe)
+            tools.addWidget(QtWidgets.QLabel('每原子采样'))
+            self.samples = TargetComboBox()
+            for number in (120, 240, 480, 960):
+                self.samples.addItem(str(number), number)
+            self.samples.setCurrentIndex(1)
+            tools.addWidget(self.samples)
+            self.run_button = QtWidgets.QPushButton('计算面积')
+            self.run_button.setObjectName('iiRun')
+            self.run_button.clicked.connect(self.run)
+            self.cancel_button = QtWidgets.QPushButton('取消')
+            self.cancel_button.clicked.connect(self.cancel)
+            self.cancel_button.setEnabled(False)
+            tools.addWidget(self.run_button)
+            tools.addWidget(self.cancel_button)
 
         # 4 KPI Cards
         kpi_row = QtWidgets.QHBoxLayout()
@@ -220,15 +184,7 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         header = self.table.horizontalHeader()
-        header_style = QtWidgets.QStyleFactory.create('Fusion')
-        header_style.setParent(header)
-        header.setStyle(header_style)
         header.setStretchLastSection(True)
-        for col, width in enumerate((56, 130, 120, 120, 118, 136)):
-            self.table.setColumnWidth(col, width)
-        self.table.verticalHeader().hide()
-        self.table.verticalHeader().setMinimumSectionSize(24)
-        self.table.verticalHeader().setDefaultSectionSize(30)
         self.table.setWordWrap(False)
         self.table.setAlternatingRowColors(True)
         self.table.setItemDelegateForColumn(5, _BurialBarDelegate(self))
@@ -247,36 +203,40 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
         self.export_button.setObjectName('iiExport')
         self.export_button.setIconSize(QtCore.QSize(14, 14))
         self.export_button.clicked.connect(self.export)
+        self.close_button = QtWidgets.QPushButton('关闭')
+        self.close_button.setObjectName('iiSecondaryBtn')
+        self.close_button.clicked.connect(self.close)
         footer.addWidget(self.map_button)
         footer.addWidget(self.clear_button)
         footer.addStretch()
         footer.addWidget(self.export_button)
+        footer.addWidget(self.close_button)
         outer.addLayout(footer)
 
-        install_control_style(self)
-        install_fluent(self)
         self.set_theme(theme or PluginTheme(host_background()))
+        self._fit_table_columns()
         self._enable()
-        from .i18n import install_live_i18n
-        install_live_i18n(self)
+        scaffold.finalize()
+
+    def _fit_table_columns(self):
+        header = self.table.horizontalHeader()
+        header.setMinimumSectionSize(48)
+        if self.table.rowCount() > 0:
+            self.table.resizeColumnsToContents()
+        fm = header.fontMetrics()
+        min_widths = (56, 130, 120, 120, 118, 136)
+        for col, base_w in enumerate(min_widths):
+            item = self.table.horizontalHeaderItem(col)
+            label = tr(item.text()) if item is not None else ''
+            text_w = fm.horizontalAdvance(label) + 24 if label else 0
+            cur_w = self.table.columnWidth(col) if self.table.rowCount() > 0 else 0
+            self.table.setColumnWidth(col, max(base_w, text_w, cur_w))
 
     def set_theme(self, theme):
-        from .theme import apply_dialog_theme
         self.theme = theme
-        apply_dialog_theme(self, theme, (
-            'QHeaderView {background:%(surface)s;} QTableWidget {gridline-color:%(divider)s;} '
-            'QLabel#iiAreaBadge {color:%(ok)s; font-size:12px; font-weight:600;} '
-            'QLabel#iiAreaSummary {background:%(surface)s; color:%(text)s; border:1px solid %(border)s; '
-            'border-radius:8px; padding:8px 12px; font-weight:500;}'
-        ) % theme.values)
+        apply_dialog_theme(self, theme, 'QTableWidget {gridline-color:%(divider)s;}' % theme.values)
         self.export_button.setIcon(line_icon('export', theme.values['button_ink'], 14))
-        header = self.table.horizontalHeader()
-        palette = theme.palette(header.palette())
-        palette.setColor(QtGui.QPalette.Window, QtGui.QColor(theme.values['surface']))
-        palette.setColor(QtGui.QPalette.Base, QtGui.QColor(theme.values['surface']))
-        header.setPalette(palette)
-        header.viewport().setPalette(palette)
-        header.viewport().setAutoFillBackground(True)
+        apply_table_header_style(self.table, theme, row_height=30, background_key='surface', hide_vertical=True, no_frame=False)
         for row in range(self.table.rowCount()):
             side_item = self.table.item(row, 0)
             if side_item is not None:
@@ -378,9 +338,7 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
                     item.setData(_BURIAL_RATIO_ROLE, ratio)
                     item.setData(_BURIAL_SIDE_ROLE, row['side'])
                 self.table.setItem(i, j, item)
-        self.table.resizeColumnsToContents()
-        self.table.setColumnWidth(5, max(136, self.table.columnWidth(5)))
-        from .i18n import is_default_language, retranslate_widget_tree
+        self._fit_table_columns()
         if not is_default_language():
             retranslate_widget_tree(self)
 

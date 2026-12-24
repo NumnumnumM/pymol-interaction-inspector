@@ -329,15 +329,17 @@ class UiAndEventPerfTests(unittest.TestCase):
         self.assertFalse(_ZH_RE.search(insp.detail.copy.text()))
         self.assertFalse(_ZH_RE.search(insp.detail.copy.toolTip()))
 
-        # FingerprintDialog must not leak an orphan hidden QDialog before mapping_dialog is opened
+        # FingerprintDialog folds mapping/audit into tab 3 (zero nested QDialogs) and lazy-builds it
         fp = FingerprintDialog(records=[], theme=PluginTheme("#2b2e34"))
         self.addCleanup(self._clean, fp)
         self.assertEqual(len(fp.findChildren(QtWidgets.QDialog)), 0)
-        dlg = fp.mapping_dialog
-        self.assertEqual(len(fp.findChildren(QtWidgets.QDialog)), 1)
+        self.assertFalse(fp._mapping_built)
+        pane = fp.mapping_dialog
+        self.assertTrue(fp._mapping_built)
+        self.assertEqual(len(fp.findChildren(QtWidgets.QDialog)), 0)
         fp.materialize_all()
-        self.assertEqual(len(fp.findChildren(QtWidgets.QDialog)), 1)
-        self.assertIs(fp.mapping_dialog, dlg)
+        self.assertEqual(len(fp.findChildren(QtWidgets.QDialog)), 0)
+        self.assertIs(fp.mapping_dialog, pane)
 
         # _check_structure forwards fast=True when polling and fast=False when force=True
         insp.result = {"source_validation": {"status": "valid"}}

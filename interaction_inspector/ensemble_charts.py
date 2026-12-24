@@ -6,10 +6,10 @@ existing full CSV/JSON exports are unaffected. Vector exports use Qt's native
 SVG/PDF paint devices and need no additional Python plotting dependency.
 """
 from bisect import bisect_left
-from importlib import import_module
 from math import ceil, isfinite, log10
 from pathlib import Path
 
+from .export_io import save_bytes_atomic, save_pdf_atomic, save_png_atomic, save_svg_atomic
 from .i18n import language_bus, tr
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .ensemble_chart_data import contact_metrics
@@ -29,7 +29,8 @@ PANELS = ('counts', 'ranking', 'timeline')
 
 
 def _font(pixels=12, weight=QtGui.QFont.Normal):
-    font = QtGui.QFont('Microsoft YaHei UI')
+    app = QtWidgets.QApplication.instance()
+    font = QtGui.QFont(app.font()) if app is not None else QtGui.QFont()
     font.setPixelSize(max(8, int(round(pixels))))
     font.setWeight(weight)
     return font
@@ -1273,76 +1274,44 @@ class EnsembleReportCanvas(QtWidgets.QWidget):
         width, height, pixels = self._export_size(int(dpi))
         if pixels.width()*pixels.height() > 100000000:
             raise ValueError('图表尺寸过大，请减少显示接触组数或缩短图表标题。')
-        buffer = QtCore.QBuffer()
-        if not buffer.open(QtCore.QIODevice.WriteOnly):
-            raise ValueError('无法创建图表导出缓冲区。')
         sample_columns = max(1600, pixels.width()-180)
-        painter = None
-        try:
-            if suffix == '.png':
-                image = QtGui.QImage(pixels, QtGui.QImage.Format_ARGB32_Premultiplied)
-                if image.isNull():
-                    raise ValueError('无法创建图表图片，请减小分辨率。')
-                image.setDotsPerMeterX(round(dpi/.0254))
-                image.setDotsPerMeterY(round(dpi/.0254))
-                image.setText('Title', self.model.get('title', '接触变化'))
-                image.setText('Description', 'Residue pair × interaction type × evidence; valid-frame denominator; NA retained.')
-                painter = QtGui.QPainter(image)
-                if not painter.isActive():
-                    raise ValueError('无法绘制 PNG 图表。')
+        if suffix == '.png':
+            image = QtGui.QImage(pixels, QtGui.QImage.Format_ARGB32_Premultiplied)
+            if image.isNull():
+                raise ValueError('无法创建图表图片，请减小分辨率。')
+            image.setDotsPerMeterX(round(dpi/.0254))
+            image.setDotsPerMeterY(round(dpi/.0254))
+            image.setText('Title', self.model.get('title', '接触变化'))
+            image.setText('Description', 'Residue pair × interaction type × evidence; valid-frame denominator; NA retained.')
+            painter = QtGui.QPainter(image)
+            if not painter.isActive():
+                raise ValueError('无法绘制 PNG 图表。')
+            try:
                 painter.scale(pixels.width()/width, pixels.height()/height)
                 self.paint_report(painter, QtCore.QRectF(0, 0, width, height), sample_columns=sample_columns)
-                painter.end(); painter = None
-                if not image.save(buffer, 'PNG'):
-                    raise ValueError('无法编码 PNG 图表。')
-            else:
-                if suffix == '.svg':
-                    QtSvg = import_module(QtCore.__name__.split('.')[0]+'.QtSvg')
-                    device = QtSvg.QSvgGenerator()
-                    device.setOutputDevice(buffer)
-                    device.setSize(QtCore.QSize(width, height))
-                    device.setViewBox(QtCore.QRect(0, 0, width, height))
-                    device.setResolution(96)
-                    device.setTitle('')
-                    device.setDescription('')
-                else:
-                    device = QtGui.QPdfWriter(buffer)
-                    device.setResolution(int(dpi))
-                    device.setPageSize(QtGui.QPageSize(QtCore.QSizeF(width*25.4/96, height*25.4/96), QtGui.QPageSize.Millimeter))
-                    device.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0), QtGui.QPageLayout.Millimeter)
-                    device.setTitle(tr(self.model.get('title', '接触变化')))
-                    device.setCreator('Interaction Inspector')
-                painter = QtGui.QPainter(device)
-                if not painter.isActive():
-                    raise ValueError('无法创建矢量图表。')
-                if suffix == '.pdf':
-                    painter.scale(device.width()/width, device.height()/height)
-                self.paint_report(painter, QtCore.QRectF(0, 0, width, height), sample_columns=sample_columns)
-                painter.end(); painter = None
-                if suffix == '.pdf':
-                    del device
-            if suffix == '.svg':
-                from .svg_xml import apply_svg_metadata
-                svg_bytes = apply_svg_metadata(
-                    buffer.data(),
-                    title=tr(self.model.get('title', '接触变化')),
-                    description='All selected states retained. Rendered ranges are pixel summaries; NA is distinct from zero.',
-                )
-                data = QtCore.QByteArray(svg_bytes)
-            else:
-                data = buffer.data()
-            if data.isEmpty():
-                raise ValueError('图表导出为空。')
-        finally:
-            if painter is not None and painter.isActive():
+            finally:
                 painter.end()
-            buffer.close()
-        output = QtCore.QSaveFile(str(target))
-        if not output.open(QtCore.QIODevice.WriteOnly):
-            raise ValueError('无法保存图表：'+output.errorString())
-        if output.write(data) != data.size():
-            output.cancelWriting()
-            raise ValueError('图表写入不完整。')
-        if not output.commit():
-            raise ValueError('无法保存图表：'+output.errorString())
-        return True
+            return save_png_atomic(target, image, error_prefix='无法保存图表', error_message='无法编码 PNG 图表。')
+        if suffix == '.svg':
+            return save_svg_atomic(
+                target,
+                (width, height),
+                lambda painter: self.paint_report(painter, QtCore.QRectF(0, 0, width, height), sample_columns=sample_columns),
+                title=tr(self.model.get('title', '接触变化')),
+                description='All selected states retained. Rendered ranges are pixel summaries; NA is distinct from zero.',
+                resolution=96,
+                error_prefix='无法保存图表',
+                error_message='无法创建矢量图表。',
+            )
+        def _paint_pdf(painter, _page_rect):
+            painter.scale(painter.device().width() / width, painter.device().height() / height)
+            self.paint_report(painter, QtCore.QRectF(0, 0, width, height), sample_columns=sample_columns)
+        return save_pdf_atomic(
+            target,
+            (width * 25.4 / 96, height * 25.4 / 96),
+            _paint_pdf,
+            dpi=int(dpi),
+            title=tr(self.model.get('title', '接触变化')),
+            error_prefix='无法保存图表',
+            error_message='无法创建矢量图表。',
+        )

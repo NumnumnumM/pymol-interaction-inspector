@@ -12,15 +12,16 @@ from pathlib import Path
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .bridge import COLORS
-from .i18n import install_live_i18n, tr
-from .controls import TargetComboBox, ChevronSpinBox, ChevronDoubleSpinBox, install_control_style
-from .fluent import install_fluent
+from .controls import ChevronDoubleSpinBox, ChevronSpinBox, StyledCheckBox, TargetComboBox
+from .dialog_kit import configure_dialog
+from .export_io import copy_pixmap_to_clipboard, save_pdf_atomic, save_png_atomic, save_svg_atomic
+from .i18n import tr
 from .peptide_drawing import (render_peptide_scene, _AtomItem, _BondItem, _LabelItem,
                               _StemItem, _FragmentGroup, PeptideContactLabel, _NAMES,
                               _PillNodeItem, _HydrophobicBadgeItem, EXPORT_PAINT_TYPES,
                               hydrophobic_ink, _is_dark, _dash_pattern, _draw_arrowhead)
 from .theme import (
-    PluginTheme, _legible, apply_dialog_theme,
+    PluginTheme, _legible, align_form_labels, apply_dialog_theme,
     build_dialog_header, make_divider, make_section_title, uniform_form_fields,
 )
 
@@ -419,60 +420,43 @@ class DiagramRenderer:
 
     def export(self, path):
         suffix = Path(str(path)).suffix.lower()
-        buffer = QtCore.QBuffer(); buffer.open(QtCore.QIODevice.WriteOnly)
         if suffix == '.png':
-            if not self.image().save(buffer, 'PNG'):
-                raise ValueError('无法编码 PNG 图片。')
-        elif suffix == '.svg':
-            from .svg_xml import apply_svg_metadata
-            QtSvg = import_module(QtCore.__name__.split('.')[0]+'.QtSvg')
-            device = QtSvg.QSvgGenerator(); device.setOutputDevice(buffer)
-            device.setSize(self.pixel_size); device.setResolution(self.options.dpi)
-            device.setViewBox(QtCore.QRect(0, 0, self.pixel_size.width(), self.pixel_size.height()))
-            device.setTitle(''); device.setDescription('')
-            painter=QtGui.QPainter(device)
-            if not painter.isActive():
-                raise ValueError('无法创建 SVG 图片。')
-            try:
-                self.paint(painter, QtCore.QRectF(0,0,self.pixel_size.width(),self.pixel_size.height()))
-            finally:
-                painter.end()
+            return save_png_atomic(
+                path,
+                self.image(),
+                error_prefix='无法保存图片',
+                error_message='无法编码 PNG 图片。',
+            )
+        if suffix == '.svg':
             svg_title = tr('配体相互作用图') + ' · ' + tr(self.snapshot.source)
             svg_desc = (tr(self.snapshot.caption) + '; source indices: '
                         + ','.join(map(str, self.snapshot.indices)) + '; ' + tr(self.snapshot.disclaimer))
-            svg_bytes = apply_svg_metadata(buffer.data(), title=svg_title, description=svg_desc)
-            buffer.close()
-            data = QtCore.QByteArray(svg_bytes)
-        elif suffix == '.pdf':
-            writer = QtGui.QPdfWriter(buffer)
-            writer.setResolution(int(self.options.dpi))
+            return save_svg_atomic(
+                path,
+                self.pixel_size,
+                lambda painter: self.paint(
+                    painter,
+                    QtCore.QRectF(0, 0, self.pixel_size.width(), self.pixel_size.height()),
+                ),
+                title=svg_title,
+                description=svg_desc,
+                resolution=self.options.dpi,
+                error_prefix='无法保存图片',
+                error_message='无法创建 SVG 图片。',
+            )
+        if suffix == '.pdf':
             width_mm = max(10.0, self.pixel_size.width() * 25.4 / self.options.dpi)
             height_mm = max(10.0, self.pixel_size.height() * 25.4 / self.options.dpi)
-            writer.setPageSize(QtGui.QPageSize(QtCore.QSizeF(width_mm, height_mm), QtGui.QPageSize.Millimeter))
-            if hasattr(writer, 'setPageMargins'):
-                writer.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0), QtGui.QPageLayout.Millimeter)
-            writer.setTitle(tr('配体相互作用图') + ' · ' + tr(self.snapshot.source))
-            writer.setCreator('Interaction Inspector')
-            painter = QtGui.QPainter(writer)
-            if not painter.isActive():
-                raise ValueError('无法创建 PDF 图片。')
-            try:
-                page_rect = QtCore.QRectF(0, 0, writer.width(), writer.height())
-                self.paint(painter, page_rect)
-            finally:
-                painter.end()
-        else:
-            raise ValueError('二维出图支持 PNG、SVG 或 PDF 格式。')
-        if suffix != '.svg':
-            data=buffer.data(); buffer.close()
-        output=QtCore.QSaveFile(str(path))
-        if not output.open(QtCore.QIODevice.WriteOnly):
-            raise ValueError('无法保存图片：'+output.errorString())
-        if output.write(data)!=data.size():
-            output.cancelWriting(); raise ValueError('图片写入不完整。')
-        if not output.commit():
-            raise ValueError('无法保存图片：'+output.errorString())
-        return True
+            return save_pdf_atomic(
+                path,
+                (width_mm, height_mm),
+                self.paint,
+                dpi=self.options.dpi,
+                title=tr('配体相互作用图') + ' · ' + tr(self.snapshot.source),
+                error_prefix='无法保存图片',
+                error_message='无法创建 PDF 图片。',
+            )
+        raise ValueError('二维出图支持 PNG、SVG 或 PDF 格式。')
 
 
 class _Preview(QtWidgets.QWidget):
@@ -534,24 +518,29 @@ class DiagramExportDialog(QtWidgets.QDialog):
     def __init__(self, graph, parent=None, theme=None):
         super().__init__(parent)
         self.snapshot=capture_diagram(graph)
-        self.setObjectName('iiSettings'); self.setWindowTitle('二维图出图预览')
-        self.setModal(False); self.resize(1100,820); self.setMinimumSize(800,600)
         self._renderer=None; self._updating=False
         self._stem=graph.export_stem() if hasattr(graph,'export_stem') else 'interaction-diagram'
-        outer=QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(10)
-        header, _title_lbl, self.source_label = build_dialog_header(
+        scaffold = configure_dialog(
+            self,
             '二维结构图出图预览',
             '图形快照 · ' + self.snapshot.source + ' · ' + self.snapshot.caption,
+            size=(1100, 820),
+            min_size=(800, 600),
+            object_name='iiDiagramExport',
+            margins=(16, 14, 16, 14),
+            spacing=10,
+            modal=False,
+            on_language_change=self.refresh_preview,
         )
-        outer.addLayout(header)
+        self.setWindowTitle('二维图出图预览')
+        self.source_label = scaffold.subtitle_label
+        outer = scaffold.layout
         body=QtWidgets.QHBoxLayout()
         body.setSpacing(14)
         outer.addLayout(body,1)
         controls_card=QtWidgets.QFrame()
         controls_card.setObjectName('iiContextCard')
-        controls_card.setFixedWidth(296)
+        controls_card.setFixedWidth(316)
         card_layout=QtWidgets.QVBoxLayout(controls_card)
         card_layout.setContentsMargins(14, 12, 14, 12)
         card_layout.setSpacing(10)
@@ -566,24 +555,28 @@ class DiagramExportDialog(QtWidgets.QDialog):
         self.width_spin=ChevronDoubleSpinBox(); self.width_spin.setRange(1,16000); self.width_spin.setDecimals(0); self.width_spin.setValue(1800)
         self.height_spin=ChevronDoubleSpinBox(); self.height_spin.setRange(1,16000); self.height_spin.setDecimals(0); self.height_spin.setValue(1200)
         form.addRow('宽度',self.width_spin); form.addRow('高度',self.height_spin)
-        self.auto_height=QtWidgets.QCheckBox('高度随完整图形自动适配'); self.auto_height.setChecked(True)
+        self.auto_height=StyledCheckBox('高度随完整图形自动适配'); self.auto_height.setChecked(True)
         form.addRow(self.auto_height); self.height_spin.setEnabled(False)
         self.dpi=ChevronSpinBox(); self.dpi.setRange(72,1200); self.dpi.setValue(300); self.dpi.setSuffix(' DPI')
         form.addRow('分辨率',self.dpi)
         form.addRow(make_divider())
         form.addRow(make_section_title('外观与比例'))
-        self.background=TargetComboBox(); self.background.addItems(['白色','透明','当前界面背景（打开时）'])
+        self.background=TargetComboBox()
+        self.background.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.background.setMinimumContentsLength(10)
+        self.background.addItems(['白色','透明','当前界面背景（打开时）'])
         form.addRow('图片背景',self.background)
         self.font_scale=ChevronSpinBox(); self.font_scale.setRange(50,200); self.font_scale.setValue(100); self.font_scale.setSuffix(' %')
         self.font_scale.setToolTip('作用于原子、残基、接触编号与索引文字；增大后可在右侧预览检查遮挡。')
         form.addRow('文字比例',self.font_scale)
         self.line_scale=ChevronSpinBox(); self.line_scale.setRange(40,300); self.line_scale.setValue(100); self.line_scale.setSuffix(' %')
         form.addRow('线宽比例',self.line_scale)
-        self.crop=QtWidgets.QCheckBox('裁剪画布外围空白'); self.crop.setChecked(True); form.addRow(self.crop)
+        self.crop=StyledCheckBox('裁剪画布外围空白'); self.crop.setChecked(True); form.addRow(self.crop)
         uniform_form_fields(
             form, self.preset, self.units, self.width_spin, self.height_spin,
             self.dpi, self.background, self.font_scale, self.line_scale,
         )
+        align_form_labels(form, min_width=76)
         card_layout.addLayout(form)
         card_layout.addStretch(1)
         body.addWidget(controls_card)
@@ -617,10 +610,9 @@ class DiagramExportDialog(QtWidgets.QDialog):
         for control in (self.background,):control.currentIndexChanged.connect(self.schedule_preview)
         self.crop.toggled.connect(self.schedule_preview)
         self.auto_height.toggled.connect(lambda checked:(self.height_spin.setEnabled(not checked),self.schedule_preview()))
-        install_control_style(self); install_fluent(self)
         self.set_theme(theme or graph.theme)
         self.refresh_preview()
-        install_live_i18n(self, self.refresh_preview)
+        scaffold.finalize()
 
     def set_theme(self, theme):
         apply_dialog_theme(self, theme)
@@ -672,10 +664,8 @@ class DiagramExportDialog(QtWidgets.QDialog):
             return False
         try:
             image=self._renderer.image()
-            clipboard=QtWidgets.QApplication.clipboard()
-            if clipboard is None:
+            if not copy_pixmap_to_clipboard(image):
                 return False
-            clipboard.setImage(image)
             self.message.setText('已复制高清图到剪贴板 · {} × {} px'.format(image.width(), image.height()))
             return True
         except Exception as error:

@@ -6,6 +6,7 @@ QTableWidgetItems for each contact row, nor truncate the available states.
 """
 from bisect import bisect_left
 
+from .dialog_kit import apply_table_header_style
 from .qt_compat import QtCore, QtGui, QtWidgets
 
 from .fingerprint import TYPE_NAMES
@@ -336,32 +337,14 @@ class _VirtualTable(QtWidgets.QTableView):
         self.setShowGrid(False)
         self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
-        self.verticalHeader().hide()
-        self.verticalHeader().setMinimumSectionSize(24)
-        self.verticalHeader().setDefaultSectionSize(30)
         self.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         self.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
-        header = self.horizontalHeader()
-        self._header_style = QtWidgets.QStyleFactory.create('Fusion')
-        self._header_style.setParent(header)
-        header.setStyle(self._header_style)
+        header = apply_table_header_style(self, theme, row_height=30, background_key='raised', hide_vertical=True, no_frame=False)
         header.setStretchLastSection(False)
-
-    def _apply_header_theme(self, view, theme):
-        header = view.horizontalHeader()
-        palette = theme.palette(header.palette())
-        for role in (QtGui.QPalette.Window, QtGui.QPalette.Base):
-            palette.setColor(role, QtGui.QColor(theme.values['raised']))
-        header.setPalette(palette)
-        header.viewport().setPalette(palette)
-        header.viewport().setAutoFillBackground(True)
 
     def set_theme(self, theme):
         self.theme = theme
-        self.setPalette(theme.palette(self.palette()))
-        self.viewport().setPalette(theme.palette(self.viewport().palette()))
-        self.viewport().setAutoFillBackground(True)
-        self._apply_header_theme(self, theme)
+        apply_table_header_style(self, theme, row_height=30, background_key='raised', hide_vertical=True, no_frame=False)
         model = self.model()
         if isinstance(model, _HeatmapModel):
             model.theme = theme
@@ -419,10 +402,7 @@ class VirtualHeatmapTable(_VirtualTable):
         self._frozen.setFrameShape(QtWidgets.QFrame.NoFrame)
         self._frozen.setShowGrid(False)
         self._frozen.setWordWrap(False)
-        fheader = self._frozen.horizontalHeader()
-        self._frozen_header_style = QtWidgets.QStyleFactory.create('Fusion')
-        self._frozen_header_style.setParent(fheader)
-        fheader.setStyle(self._frozen_header_style)
+        fheader = apply_table_header_style(self._frozen, theme, row_height=30, background_key='raised', hide_vertical=True, no_frame=True)
         fheader.setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
         fheader.setStretchLastSection(False)
         self._frozen.setColumnWidth(0, 350)
@@ -460,10 +440,7 @@ class VirtualHeatmapTable(_VirtualTable):
     def set_theme(self, theme):
         super().set_theme(theme)
         if hasattr(self, '_frozen'):
-            self._frozen.setPalette(theme.palette(self._frozen.palette()))
-            self._frozen.viewport().setPalette(theme.palette(self._frozen.viewport().palette()))
-            self._frozen.viewport().setAutoFillBackground(True)
-            self._apply_header_theme(self._frozen, theme)
+            apply_table_header_style(self._frozen, theme, row_height=30, background_key='raised', hide_vertical=True, no_frame=True)
             self._frozen.viewport().update()
 
     def set_cell_width(self, pixels):

@@ -8,7 +8,6 @@ from copy import deepcopy
 import inspect
 import json
 from html import escape
-from importlib import import_module
 import math
 from pathlib import Path
 from time import monotonic
@@ -23,8 +22,11 @@ from .peptide_layout import layout_peptide
 from .peptide_drawing import render_peptide_scene, apply_focus
 from .small_molecule import build_small_molecule_model, layout_small_molecule
 from .diagram_regions import annotate_region_model, annotate_region_plan
-from .theme import _legible
+from .theme import _legible, apply_dialog_theme
 from .controls import TargetComboBox, DiagramBackButton, ActionButton, line_icon
+from .dialog_kit import ZoomPill, make_menu
+from .export_io import save_png_atomic, save_svg_atomic
+from .i18n import install_live_i18n, tr
 from .diagram_window import DiagramWindow, DiagramProgress
 from .diagram_edit import (DiagramEditor, FragmentDragPreview, bind_occurrences,
                           visible_plan, layout_snapshot)
@@ -153,7 +155,7 @@ class LigandDiagram(QtWidgets.QWidget):
         self.layout_button = ActionButton("布局")
         self.layout_button.setMinimumWidth(56)
         self.layout_button.setAccessibleName("二维图编辑与布局选项")
-        self.layout_menu = QtWidgets.QMenu(self.layout_button)
+        self.layout_menu = make_menu(self.layout_button)
         self.layout_button.setMenu(self.layout_menu)
         self.style_group = QtWidgets.QActionGroup(self.layout_menu)
         self.style_group.setExclusive(True)
@@ -313,47 +315,58 @@ class LigandDiagram(QtWidgets.QWidget):
         self.view.setScene(self.scene)
         self.view.installEventFilter(self)
         self.view.viewport().installEventFilter(self)
-        self.zoom_overlay = QtWidgets.QFrame(self.view.viewport())
-        self.zoom_overlay.setObjectName("iiZoomOverlay")
-        zoom_row = QtWidgets.QHBoxLayout(self.zoom_overlay)
-        zoom_row.setContentsMargins(4, 2, 4, 2)
-        zoom_row.setSpacing(2)
-        self.zoom_out = QtWidgets.QPushButton("−", self.zoom_overlay)
-        self.zoom_in = QtWidgets.QPushButton("+", self.zoom_overlay)
-        self.zoom_readout = QtWidgets.QLabel("100%", self.zoom_overlay)
-        self.zoom_readout.setObjectName("iiZoomReadout")
-        self.zoom_readout.setAlignment(_QT.AlignCenter)
-        self.zoom_readout.setMinimumWidth(34)
-        self.fit_button = QtWidgets.QPushButton("适应", self.zoom_overlay)
-        self.fit_button.setObjectName("iiZoomFit")
-        self.fit_button.setAccessibleName("配体图适应画布")
-        self.fit_button.clicked.connect(self.fit_width)
-        for button, factor in ((self.zoom_out, 1/1.2), (self.zoom_in, 1.2)):
-            button.setObjectName("iiZoomStep")
-            button.setFixedSize(22, 22)
-            button.clicked.connect(lambda _checked=False, f=factor: self.zoom(f))
-        zoom_row.addWidget(self.zoom_out)
-        zoom_row.addWidget(self.zoom_readout)
-        zoom_row.addWidget(self.zoom_in)
-        zoom_row.addWidget(self.fit_button)
-        self.zoom_overlay.adjustSize()
+        self.zoom_overlay = ZoomPill(self.view.viewport(), factor=1.2, fit_text="适应", object_name="iiZoomOverlay")
+        self.zoom_out = self.zoom_overlay.zoom_out
+        self.zoom_in = self.zoom_overlay.zoom_in
+        self.zoom_readout = self.zoom_overlay.zoom_readout
+        self.fit_button = self.zoom_overlay.fit_button
+        self._sync_zoom_accessible_names()
+        self.zoom_overlay.zoom_step_requested.connect(self.zoom)
+        self.zoom_overlay.fit_requested.connect(self.fit_width)
         self.zoom_overlay.raise_()
         layout.addWidget(self.view, 1)
+        footer_row = QtWidgets.QHBoxLayout()
+        footer_row.setContentsMargins(0, 0, 0, 0)
+        footer_row.setSpacing(6)
         self.legend = QtWidgets.QLabel()
         self.legend.setWordWrap(True)
-        layout.addWidget(self.legend)
-        self.hint = QtWidgets.QLabel("点击残基或相互作用线联动三维；Ctrl＋滚轮缩放。")
+        footer_row.addWidget(self.legend, 1)
+        self.caveat_button = QtWidgets.QToolButton(self)
+        self.caveat_button.setObjectName("iiTextAction")
+        self.caveat_button.setText("?")
+        self.caveat_button.setFixedSize(22, 22)
+        self.caveat_button.setAccessibleName(tr("图例与说明"))
+        footer_row.addWidget(self.caveat_button, 0, _QT.AlignVCenter)
+        layout.addLayout(footer_row)
+        self.hint = QtWidgets.QLabel("点击残基或相互作用线联动三维；Ctrl＋滚轮缩放。", self)
         self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
-        self.disclaimer = QtWidgets.QLabel(_DISCLAIMER)
+        self.hint.hide()
+        self.disclaimer = QtWidgets.QLabel(_DISCLAIMER, self)
         self.disclaimer.setObjectName("iiDiagramDisclaimer")
         self.disclaimer.setWordWrap(True)
-        layout.addWidget(self.disclaimer)
+        self.disclaimer.hide()
+        self._sync_footer_tooltip()
         self.setMinimumWidth(0)
-        from .i18n import install_live_i18n
         install_live_i18n(self, self._on_language_changed)
 
+    def _sync_footer_tooltip(self):
+        parts = [
+            tr("虚线：符合判据　点线：候选　箭头：供体 → 受体"),
+            tr(self.hint.text()) if self.hint.text() else "",
+            tr(self.disclaimer.text()) if self.disclaimer.text() else "",
+        ]
+        self.caveat_button.setToolTip("\n".join(p for p in parts if p))
+
+    def _sync_zoom_accessible_names(self):
+        self.zoom_out.setAccessibleName(tr("缩小"))
+        self.zoom_in.setAccessibleName(tr("放大"))
+        self.fit_button.setAccessibleName(tr("配体图适应画布"))
+
     def _on_language_changed(self):
+        self._sync_zoom_accessible_names()
+        self.caveat_button.setAccessibleName(tr("图例与说明"))
+        self._sync_navigation()
+        self._sync_footer_tooltip()
         if self.isVisible() and self.result is not None and not self._layout_deferred:
             self._rebuild()
 
@@ -404,46 +417,11 @@ class LigandDiagram(QtWidgets.QWidget):
 
     def set_theme(self, theme):
         self.theme = theme
-        self.setPalette(theme.palette(self.palette()))
-        self.setStyleSheet("""
-          QWidget#iiLigandDiagram {background:%(base)s; color:%(text)s; font-family:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;}
-          QWidget#iiLigandDiagram QLabel {background:transparent; color:%(muted)s; font-size:12px;}
-          QWidget#iiLigandDiagram QLabel#iiDiagramViewLabel {color:%(text)s; font-size:12px; font-weight:600;}
-          QWidget#iiLigandDiagram QLabel#iiDiagramDisclaimer {color:%(muted)s; font-size:11px;}
-          QWidget#iiLigandDiagram QPushButton {background:%(surface)s; color:%(text)s; border:1px solid %(border)s;
-            border-radius:6px; font-size:12px; padding:0 8px; min-height:24px; max-height:24px;}
-          QWidget#iiLigandDiagram QPushButton:hover {background:%(hover)s; border-color:%(accent)s;}
-          QWidget#iiLigandDiagram QPushButton:disabled {color:%(disabled_ink)s; background:%(base)s; border-color:%(divider)s;}
-          QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow {background:%(accent_bg)s;color:%(accent)s;
-            border:1px solid %(accent_border)s;border-radius:6px;padding:0 9px;min-height:24px;max-height:24px;font-weight:600;}
-          QWidget#iiLigandDiagram QPushButton#iiOpenDiagramWindow:hover {background:%(selected)s;color:%(select_ink)s;border-color:%(accent)s;}
-          QWidget#iiLigandDiagram QPushButton#iiLayerPill {border-radius:11px; padding:0 7px; min-height:22px; max-height:22px; font-size:11px;}
-          QWidget#iiLigandDiagram QPushButton#iiLayerPill:checked {background:%(selected)s; color:%(select_ink)s; border-color:%(accent)s; font-weight:600;}
-          QWidget#iiLigandDiagram QComboBox {font-size:12px; padding:0 8px; min-height:24px; max-height:24px; border-radius:6px;}
-          QWidget#iiLigandDiagram QComboBox[selectorChrome="true"] {padding:0 26px 0 8px;}
-          QWidget#iiLigandDiagram QComboBox[selectorChrome="true"]::drop-down {width:24px; border:0; background:transparent;}
-          QWidget#iiLigandDiagram QComboBox[selectorChrome="true"]::down-arrow {image:none; width:0; height:0;}
-          QWidget#iiLigandDiagram QGraphicsView {background:%(canvas)s; border:1px solid %(divider)s; border-radius:8px;}
-          QFrame#iiZoomOverlay {background:%(surface)s; border:1px solid %(border)s; border-radius:6px;}
-          QWidget#iiLigandDiagram QPushButton#iiZoomStep {
-            background:transparent; color:%(text)s; border:0; border-radius:4px;
-            padding:0px; min-height:0px; max-height:16777215; font-size:13px; font-weight:600;
-          }
-          QWidget#iiLigandDiagram QPushButton#iiZoomFit {
-            background:transparent; color:%(text)s; border:0; border-left:1px solid %(divider)s;
-            border-radius:0px; padding:0px 7px; min-height:22px; max-height:22px; font-size:12px;
-          }
-          QWidget#iiLigandDiagram QPushButton#iiZoomStep:hover,
-          QWidget#iiLigandDiagram QPushButton#iiZoomFit:hover {background:%(hover)s; border-color:transparent;}
-          QLabel#iiZoomReadout {color:%(muted)s; font-size:11px; padding:0 3px;}
-        """ % theme.values)
+        apply_dialog_theme(self, theme)
         self.expand_button.setIcon(line_icon("popout", theme.values["accent"], 13))
         self.overview_button.apply_theme(theme)
         self.progress_widget.apply_theme(theme)
         self.layout_menu.setPalette(theme.palette(self.layout_menu.palette()))
-        self.layout_menu.setAttribute(_QT.WA_TranslucentBackground,False)
-        self.layout_menu.setAutoFillBackground(True)
-        self.layout_menu.setStyleSheet("QMenu {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;border-radius:0;padding:6px 4px;} QMenu::item {padding:6px 20px;border-radius:4px;} QMenu::item:selected {background:%(selected)s;color:%(select_ink)s;} QMenu::separator {height:1px;background:%(border)s;margin:4px 8px;}" % theme.values)
         self.scene.setBackgroundBrush(QtGui.QColor(theme.values["canvas"]))
         if self._expanded_dialog is not None:
             self._expanded_dialog.apply_theme()
@@ -534,8 +512,9 @@ class LigandDiagram(QtWidgets.QWidget):
         self._peptide_mode = bool(candidate and candidate.get('residue_keys'))
         self._small_molecule_mode = bool(candidate and not self._peptide_mode)
         self._set_scene_interactive(False)
-        self.count_label.setText('切换到配体图时生成 · 已保留当前结果与筛选')
-        self.hint.setText('二维结构图按需排布，不影响接触表格、三维显示或分析结果。')
+        self.count_label.setText(tr('切换到配体图时生成 · 已保留当前结果与筛选'))
+        self.hint.setText(tr('二维结构图按需排布，不影响接触表格、三维显示或分析结果。'))
+        self._sync_footer_tooltip()
         for button in (self.fit_button, self.zoom_in, self.zoom_out):
             button.setEnabled(False)
         self.expand_button.setEnabled(bool(candidate))
@@ -581,9 +560,10 @@ class LigandDiagram(QtWidgets.QWidget):
     def _empty(self, message, *, keep_window=False):
         self._clear_drawing()
         self._sync_navigation()
-        self.count_label.setText("尚无配体结构")
+        self.count_label.setText(tr("尚无配体结构"))
         self.legend.clear()
         self.hint.clear()
+        self._sync_footer_tooltip()
         if self._expanded_dialog is not None and not keep_window:
             self._expanded_dialog.close()
         font = QtGui.QFont(self.font())
@@ -628,7 +608,8 @@ class LigandDiagram(QtWidgets.QWidget):
         self._peptide_mode = bool(candidate and candidate.get("residue_keys"))
         self._small_molecule_mode = bool(candidate and not self._peptide_mode)
         self.peptide_controls.setVisible(self._uses_structure_diagram())
-        self.disclaimer.setText(_PEPTIDE_DISCLAIMER if self._peptide_mode else _DISCLAIMER)
+        self.disclaimer.setText(tr(_PEPTIDE_DISCLAIMER if self._peptide_mode else _DISCLAIMER))
+        self._sync_footer_tooltip()
         self.ligand_selector.setEnabled(bool(self._candidates))
         if candidate is None:
             self._empty("目标中没有可绘制的小分子或多肽链。\n请检查目标选区与结构快照。")
@@ -645,7 +626,7 @@ class LigandDiagram(QtWidgets.QWidget):
         self.overview_button.setVisible(detail)
         self.overview_button.setEnabled(detail)
         self.back_shortcut.setEnabled(detail)
-        self.navigation_label.setText("单条详情" if detail else "全部接触")
+        self.navigation_label.setText(tr("单条详情" if detail else "全部接触"))
         self._sync_view_controls(available, detail)
 
     def _sync_view_controls(self, available=None, detail=None):
@@ -811,8 +792,9 @@ class LigandDiagram(QtWidgets.QWidget):
                 self._layout_job_key=job_key
                 self._layout_job.request(job_key,compute)
             self._set_scene_interactive(False)
-            self.count_label.setText("正在更新配体图 · 保留上一张图" if self._peptide_plan else "正在生成配体图")
-            self.hint.setText("排布完成后自动更新；可在“布局”菜单取消。")
+            self.count_label.setText(tr("正在更新配体图 · 保留上一张图" if self._peptide_plan else "正在生成配体图"))
+            self.hint.setText(tr("排布完成后自动更新；可在“布局”菜单取消。"))
+            self._sync_footer_tooltip()
             self._sync_layout_actions()
             self.progress_changed.emit()
             return
@@ -880,8 +862,9 @@ class LigandDiagram(QtWidgets.QWidget):
         self._layout_job_key=None
         self._set_scene_interactive(self._rendered_result is self.result)
         self._layout_pending = bool(self.result and self._candidates)
-        self.count_label.setText('已取消排布 · 保留上一张图' if self._peptide_plan else '已取消生成配体图')
-        self.hint.setText('可切换回“配体图”重试，或在“布局”菜单选择重新排布；分析数据已保留。')
+        self.count_label.setText(tr('已取消排布 · 保留上一张图' if self._peptide_plan else '已取消生成配体图'))
+        self.hint.setText(tr('可切换回“配体图”重试，或在“布局”菜单选择重新排布；分析数据已保留。'))
+        self._sync_footer_tooltip()
         self._end_layout_progress('cancelled')
         self._sync_layout_actions()
         self._sync_expanded_context()
@@ -941,17 +924,17 @@ class LigandDiagram(QtWidgets.QWidget):
         count = len(plan.get("contacts", ()))
         caption = "单条接触" if detail else "固定排布" if self._stable_layout else "紧凑总览"
         snapshot = "旧快照 · " if self.result.get("source_validation", {}).get("status") == "changed" else ""
-        self.count_label.setText(snapshot + "{} · {} / {} 条 · {} 处残基结构".format(
-            caption, count, len(indices), len(plan.get("fragments", ()))))
+        self.count_label.setText(tr(snapshot + "{} · {} / {} 条 · {} 处残基结构".format(
+            caption, count, len(indices), len(plan.get("fragments", ())))))
         warnings = model.get("warnings", ())
         if detail:
             current_row = next(row for row in model["rows"] if row["index"] == self._peptide_detail_index)
             warnings = current_row.get("source_warnings", ())
         warning_text = [str(w.get("message") or w.get("code") or w) if isinstance(w, dict) else str(w) for w in warnings]
         self._peptide_warning = "；".join(dict.fromkeys(warning_text))
-        self.hint.setText(restore_warning or self._peptide_warning or (
+        self.hint.setText(tr(restore_warning or self._peptide_warning or (
             "点击左上方“返回全部接触”或按 Alt＋← 返回总览；Ctrl＋滚轮缩放。" if detail else
-            "点击距离标注、索引或虚线查看单条接触；~ 表示肽链截断；Ctrl＋滚轮缩放。"))
+            "点击距离标注、索引或虚线查看单条接触；~ 表示肽链截断；Ctrl＋滚轮缩放。")))
         rows_all = model.get("rows", ())
         kinds = [(kind, sum(1 for row in rows_all if row["type"] == kind)) for kind in COLORS]
         kinds = [(kind, cnt) for kind, cnt in kinds if cnt > 0]
@@ -962,17 +945,18 @@ class LigandDiagram(QtWidgets.QWidget):
             hyd_col if (kind == "hydrophobic" and has_hyd_conn) else self.kind_color(kind).name(),
             "⌒" if (kind == "hydrophobic" and has_hyd_conn) else "┄",
             "▸" if kind in ("hbond", "halogen_bond") else "",
-            escape(_NAMES.get(kind, kind)), cnt) for kind, cnt in kinds)
+            escape(tr(_NAMES.get(kind, kind))), cnt) for kind, cnt in kinds)
         if plan.get("spine"):
             spine_hex = "#94a3b8" if dark_bg else "#64748b"
-            ribbon_chip = "<span style='color:{}'>━</span> 多肽序列主脊 (N→C)".format(spine_hex)
+            ribbon_chip = "<span style='color:{}'>━</span> {}".format(spine_hex, escape(tr("多肽序列主脊 (N→C)")))
             type_legend = (type_legend + "　" + ribbon_chip) if type_legend else ribbon_chip
-            self.disclaimer.setText(_STRIP_DISCLAIMER)
+            self.disclaimer.setText(tr(_STRIP_DISCLAIMER))
         region_legend = self.region_legend_html()
-        self.legend.setText((region_legend + "<br>" if region_legend else "") + type_legend
-                            + ("<br>虚线：符合判据　点线：候选　箭头：供体 → 受体" if kinds else ""))
-        self.legend.setToolTip("A/B 表示分析目标身份，链名保留原结构标识。标题颜色区分区域，虚线颜色表示相互作用类型。"
+        legend_parts = [p for p in (region_legend, type_legend) if p]
+        self.legend.setText("  ·  ".join(legend_parts))
+        self.legend.setToolTip(tr("A/B 表示分析目标身份，链名保留原结构标识。标题颜色区分区域，虚线颜色表示相互作用类型。")
                                if region_legend else "")
+        self._sync_footer_tooltip()
         for button in (self.fit_button, self.zoom_in, self.zoom_out, self.expand_button):
             button.setEnabled(bool(self.atom_items))
         self._sync_edit_canvas()
@@ -1495,9 +1479,9 @@ class LigandDiagram(QtWidgets.QWidget):
         if not self.theme or not plan.get("diagram_regions"):
             return ""
         labels = plan.get("region_labels", {"A": "受体区域 A", "B": "选取区域 B"})
-        prefix = "区域：" if plan.get("same_chain_regions") else "目标："
+        prefix = tr("区域：" if plan.get("same_chain_regions") else "目标：")
         return prefix + "　".join("<span style='color:{}'>■ {}</span>".format(
-            self.theme.values["side_" + side.lower()], escape(labels[side])) for side in ("A", "B"))
+            self.theme.values["side_" + side.lower()], escape(tr(labels[side]))) for side in ("A", "B"))
 
     def activate_peptide_contact(self, index):
         if not self._uses_structure_diagram() or self.result is None or index not in self.visible_indices or self._rendered_result is not self.result:
@@ -1738,20 +1722,13 @@ class LigandDiagram(QtWidgets.QWidget):
         self.activate_pair(pairs[(position+direction) % len(pairs)], toggle=False)
 
     def _position_zoom_overlay(self):
-        if not hasattr(self, "zoom_overlay"):
-            return
-        viewport = self.view.viewport()
-        self.zoom_overlay.adjustSize()
-        size = self.zoom_overlay.sizeHint()
-        x = max(6, viewport.width() - size.width() - 8)
-        y = max(6, viewport.height() - size.height() - 8)
-        self.zoom_overlay.setGeometry(x, y, size.width(), size.height())
-        self.zoom_overlay.raise_()
+        if hasattr(self, "zoom_overlay"):
+            self.zoom_overlay.position_in_viewport(self.view.viewport(), margin=8)
 
     def _sync_zoom_readout(self):
-        if hasattr(self, "zoom_readout"):
+        if hasattr(self, "zoom_overlay"):
             pct = max(1, round((self.view.transform().m11() or 1.0) * 100))
-            self.zoom_readout.setText("{}%".format(pct))
+            self.zoom_overlay.set_percent(pct)
             self._position_zoom_overlay()
 
     def fit_width(self):
@@ -1831,51 +1808,10 @@ class LigandDiagram(QtWidgets.QWidget):
         header = 98.+region_height+warning_height
         height = bounds.height()+header+38+legend_y
         suffix = Path(str(path)).suffix.lower()
-        if suffix == ".svg":
-            try:
-                QtSvg = import_module(QtCore.__name__.split(".")[0] + ".QtSvg")
-            except ImportError:
-                raise ValueError("当前 PyMOL 没有 Qt SVG 组件；请选择 PNG 格式。")
-            device = QtSvg.QSvgGenerator()
-            svg_buffer = QtCore.QBuffer()
-            svg_buffer.open(QtCore.QIODevice.WriteOnly)
-            device.setOutputDevice(svg_buffer)
-            device.setSize(QtCore.QSize(math.ceil(width), math.ceil(height)))
-            device.setViewBox(QtCore.QRect(0, 0, math.ceil(width), math.ceil(height)))
-            device.setTitle("")
-            device.setDescription("")
-            scale = 1
-        elif suffix == ".png":
-            scale = 2
-            if width*height*scale*scale > 32000000 or max(width, height)*scale > 16000:
-                raise ValueError("配体图超过图片上限；请缩小筛选范围后导出。")
-            device = QtGui.QImage(math.ceil(width*scale), math.ceil(height*scale), QtGui.QImage.Format_ARGB32_Premultiplied)
-            if device.isNull():
-                raise ValueError("无法创建配体图图片；请缩小筛选范围。")
-            device.fill(QtGui.QColor(self.theme.values["base"]))
-            device.setText("Description", description)
-            if self._uses_structure_diagram():
-                device.setText("Contact source indices", ",".join(str(c["index"]) for c in (self._peptide_plan or {}).get("contacts", ())))
-                device.setText("Diagram scope", "single contact" if self._peptide_detail_index is not None else "all visible contacts")
-            device.setText("Ligand", str(self._ligand_key))
-            device.setText("Selection A", str(self.result.get("selection_a", "")))
-            device.setText("Selection B", str(self.result.get("selection_b", "")))
-            if regional:
-                device.setText("Region A", region_labels["A"])
-                device.setText("Region B", region_labels["B"])
-            device.setText("Source status", str(self.result.get("source_validation", {}).get("status", "unknown")))
-        else:
+        if suffix not in (".svg", ".png"):
             raise ValueError("配体图支持 PNG 或 SVG 格式。")
-        painter = QtGui.QPainter(device)
-        if not painter.isActive():
-            raise ValueError("无法写入配体图；请检查文件路径。")
-        selected = (self._selected_pair, self._selected_index, self._as_pair)
-        hover = [(edge, edge.hovered) for edges in self.pair_edges.values() for edge in edges]
-        try:
-            self._selected_pair = self._selected_index = None
-            for edge, _ in hover:
-                edge.hovered = False
-            self._update_highlights()
+
+        def _paint_figure(painter, scale=1.0):
             painter.scale(scale, scale)
             painter.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.TextAntialiasing)
             painter.fillRect(QtCore.QRectF(0, 0, width, height), QtGui.QColor(self.theme.values["base"]))
@@ -1884,7 +1820,6 @@ class LigandDiagram(QtWidgets.QWidget):
             font.setWeight(QtGui.QFont.DemiBold)
             painter.setFont(font)
             painter.setPen(QtGui.QColor(self.theme.values["text"]))
-            from .i18n import tr
             snapshot = tr("旧快照 · ") if self.result.get("source_validation", {}).get("status") == "changed" else ""
             painter.drawText(QtCore.QRectF(16, 10, width-32, 25), _QT.AlignLeft | _QT.AlignVCenter, snapshot+tr(title))
             font.setPixelSize(11)
@@ -1912,35 +1847,57 @@ class LigandDiagram(QtWidgets.QWidget):
                 painter.setPen(QtGui.QPen(self.kind_color(kind), 1.8))
                 painter.drawLine(QtCore.QPointF(x, height-19-legend_y+y), QtCore.QPointF(x+14, height-19-legend_y+y))
                 painter.setPen(QtGui.QColor(self.theme.values["muted"]))
-                caption = tr(_NAMES[kind])
-                painter.drawText(QtCore.QRectF(x+19, height-29-legend_y+y, 100, 20), _QT.AlignLeft | _QT.AlignVCenter, caption)
+                cap = tr(_NAMES[kind])
+                painter.drawText(QtCore.QRectF(x+19, height-29-legend_y+y, 100, 20), _QT.AlignLeft | _QT.AlignVCenter, cap)
+
+        selected = (self._selected_pair, self._selected_index, self._as_pair)
+        hover = [(edge, edge.hovered) for edges in self.pair_edges.values() for edge in edges]
+        try:
+            self._selected_pair = self._selected_index = None
+            for edge, _ in hover:
+                edge.hovered = False
+            self._update_highlights()
+            if suffix == ".svg":
+                try:
+                    return save_svg_atomic(
+                        path,
+                        (math.ceil(width), math.ceil(height)),
+                        lambda painter: _paint_figure(painter, scale=1.0),
+                        title=tr(title),
+                        description=tr(description),
+                        error_prefix="无法保存配体图",
+                        error_message="无法写入配体图；请检查文件路径。",
+                    )
+                except ImportError:
+                    raise ValueError("当前 PyMOL 没有 Qt SVG 组件；请选择 PNG 格式。")
+            scale = 2
+            if width*height*scale*scale > 32000000 or max(width, height)*scale > 16000:
+                raise ValueError("配体图超过图片上限；请缩小筛选范围后导出。")
+            device = QtGui.QImage(math.ceil(width*scale), math.ceil(height*scale), QtGui.QImage.Format_ARGB32_Premultiplied)
+            if device.isNull():
+                raise ValueError("无法创建配体图图片；请缩小筛选范围。")
+            device.fill(QtGui.QColor(self.theme.values["base"]))
+            device.setText("Description", description)
+            if self._uses_structure_diagram():
+                device.setText("Contact source indices", ",".join(str(c["index"]) for c in (self._peptide_plan or {}).get("contacts", ())))
+                device.setText("Diagram scope", "single contact" if self._peptide_detail_index is not None else "all visible contacts")
+            device.setText("Ligand", str(self._ligand_key))
+            device.setText("Selection A", str(self.result.get("selection_a", "")))
+            device.setText("Selection B", str(self.result.get("selection_b", "")))
+            if regional:
+                device.setText("Region A", region_labels["A"])
+                device.setText("Region B", region_labels["B"])
+            device.setText("Source status", str(self.result.get("source_validation", {}).get("status", "unknown")))
+            painter = QtGui.QPainter(device)
+            if not painter.isActive():
+                raise ValueError("无法写入配体图；请检查文件路径。")
+            try:
+                _paint_figure(painter, scale=scale)
+            finally:
+                painter.end()
+            return save_png_atomic(path, device, error_prefix="无法保存配体图", error_message="无法编码配体图 PNG。")
         finally:
-            painter.end()
             self._selected_pair, self._selected_index, self._as_pair = selected
             for edge, hovered in hover:
                 edge.hovered = hovered
             self._update_highlights()
-        if suffix == ".svg":
-            from .i18n import tr
-            from .svg_xml import apply_svg_metadata
-            svg_bytes = apply_svg_metadata(svg_buffer.data(), title=tr(title), description=tr(description))
-            svg_buffer.close()
-            data = QtCore.QByteArray(svg_bytes)
-        else:
-            buffer = QtCore.QBuffer()
-            buffer.open(QtCore.QIODevice.WriteOnly)
-            if not device.save(buffer, "PNG"):
-                buffer.close()
-                return False
-            data = buffer.data()
-            buffer.close()
-        # Replacing a previous export is atomic even if the destination fails.
-        target = QtCore.QSaveFile(str(path))
-        if not target.open(QtCore.QIODevice.WriteOnly):
-            raise ValueError("无法写入配体图：" + target.errorString())
-        if target.write(data) != data.size():
-            target.cancelWriting()
-            raise ValueError("配体图写入不完整：" + target.errorString())
-        if not target.commit():
-            raise ValueError("无法保存配体图：" + target.errorString())
-        return True

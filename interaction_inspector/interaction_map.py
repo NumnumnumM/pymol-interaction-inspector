@@ -2,16 +2,17 @@
 
 from collections import Counter, defaultdict
 from html import escape
-from importlib import import_module
 from pathlib import Path
 import re
 
-from .i18n import tr
+from .dialog_kit import ZoomPill, make_menu
+from .export_io import copy_pixmap_to_clipboard, save_png_atomic, save_svg_atomic
+from .i18n import install_live_i18n, tr
 from .qt_compat import QAction, QtCore, QtGui, QtWidgets
 
 from .bridge import COLORS
 from .evidence import _NAMES
-from .theme import _legible
+from .theme import _legible, apply_dialog_theme
 
 
 _QT = QtCore.Qt
@@ -289,7 +290,7 @@ class InteractionMap(QtWidgets.QWidget):
         self.sort_button = QtWidgets.QPushButton("排序")
         self.sort_button.setAccessibleName("二维图节点排序方式")
         self.sort_button.setToolTip("切换节点排序：减少交叉、按残基编号或按接触数降序")
-        self._sort_menu = QtWidgets.QMenu(self.sort_button)
+        self._sort_menu = make_menu(self.sort_button)
         self._sort_actions = {}
         for mode, label in _SORT_MODES:
             action = QAction(label, self._sort_menu)
@@ -305,53 +306,99 @@ class InteractionMap(QtWidgets.QWidget):
         self.copy_button.setToolTip("将当前筛选的二维残基关系图高清复制到剪贴板，可直接粘贴至 PPT / Word")
         self.copy_button.clicked.connect(self.copy_image_to_clipboard)
         toolbar.addWidget(self.copy_button)
+        self.export_button = QtWidgets.QPushButton("导出")
+        self.export_button.setAccessibleName("导出二维关系图")
+        self.export_button.setToolTip("导出当前筛选的二维残基关系图为 PNG 或 SVG 矢量图")
+        self.export_button.clicked.connect(self._export_dialog)
+        toolbar.addWidget(self.export_button)
         layout.addLayout(toolbar)
         self.legend = _Legend(self)
         layout.addWidget(self.legend)
-        self.status_legend = QtWidgets.QLabel("实线：符合判据　虚线：候选")
-        layout.addWidget(self.status_legend)
+        self.status_legend = QtWidgets.QLabel("实线：符合判据　虚线：候选", self)
+        self.status_legend.hide()
         self.scene = QtWidgets.QGraphicsScene(self)
         self.view = _MapView(self)
         self.view.setScene(self.scene)
         self.view.viewport().installEventFilter(self)
         layout.addWidget(self.view, 1)
         # Floating zoom pill inside the viewport frees horizontal width in narrow docks.
-        self.zoom_pill = QtWidgets.QFrame(self.view.viewport())
-        self.zoom_pill.setObjectName("iiZoomPill")
-        pill_layout = QtWidgets.QHBoxLayout(self.zoom_pill)
-        pill_layout.setContentsMargins(6, 3, 6, 3)
-        pill_layout.setSpacing(3)
-        self.zoom_out = QtWidgets.QPushButton("−", self.zoom_pill)
-        self.zoom_out.setObjectName("iiZoomBtn")
-        self.zoom_out.setFixedSize(24, 22)
-        self.zoom_out.setAccessibleName("缩小二维图")
-        self.zoom_out.clicked.connect(lambda _checked=False: self.zoom(1/1.2))
-        pill_layout.addWidget(self.zoom_out)
-        self.zoom_label = QtWidgets.QLabel("100%", self.zoom_pill)
-        self.zoom_label.setObjectName("iiZoomPct")
-        self.zoom_label.setAlignment(_QT.AlignCenter)
-        self.zoom_label.setMinimumWidth(36)
-        pill_layout.addWidget(self.zoom_label)
-        self.zoom_in = QtWidgets.QPushButton("+", self.zoom_pill)
-        self.zoom_in.setObjectName("iiZoomBtn")
-        self.zoom_in.setFixedSize(24, 22)
-        self.zoom_in.setAccessibleName("放大二维图")
-        self.zoom_in.clicked.connect(lambda _checked=False: self.zoom(1.2))
-        pill_layout.addWidget(self.zoom_in)
-        self.fit_button = QtWidgets.QPushButton("适应", self.zoom_pill)
-        self.fit_button.setObjectName("iiZoomFit")
-        self.fit_button.setAccessibleName("二维图适应宽度")
+        self.zoom_pill = ZoomPill(self.view.viewport(), factor=1.2, fit_text="适应", object_name="iiZoomPill")
+        self.zoom_out = self.zoom_pill.zoom_out
+        self.zoom_in = self.zoom_pill.zoom_in
+        self.zoom_label = self.zoom_pill.zoom_readout
+        self.fit_button = self.zoom_pill.fit_button
+        self._sync_zoom_accessible_names()
         self.fit_button.setToolTip("恢复可读大小，按宽度排列；大量节点可纵向滚动。")
-        self.fit_button.clicked.connect(self.fit_width)
-        pill_layout.addWidget(self.fit_button)
+        self.zoom_pill.zoom_step_requested.connect(self.zoom)
+        self.zoom_pill.fit_requested.connect(self.fit_width)
         self.zoom_pill.hide()
-        self.hint = QtWidgets.QLabel("点击连线联动三维；Ctrl＋滚轮缩放。")
-        self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
-        self.disclaimer = QtWidgets.QLabel(_DISCLAIMER)
-        self.disclaimer.setWordWrap(True)
-        layout.addWidget(self.disclaimer)
+        self.hint = QtWidgets.QLabel("点击连线联动三维；Ctrl＋滚轮缩放。", self)
+        self.hint.hide()
+        self.disclaimer = QtWidgets.QLabel(_DISCLAIMER, self)
+        self.disclaimer.hide()
+        footer_row = QtWidgets.QHBoxLayout()
+        footer_row.setContentsMargins(0, 0, 0, 0)
+        footer_row.setSpacing(6)
+        self.footer_summary = QtWidgets.QLabel("实线：符合判据　虚线：候选")
+        self.footer_summary.setWordWrap(True)
+        footer_row.addWidget(self.footer_summary, 1)
+        self.caveat_button = QtWidgets.QToolButton(self)
+        self.caveat_button.setObjectName("iiTextAction")
+        self.caveat_button.setText("?")
+        self.caveat_button.setFixedSize(22, 22)
+        self.caveat_button.setAccessibleName(tr("图例与说明"))
+        self._sync_footer_tooltip()
+        footer_row.addWidget(self.caveat_button, 0, _QT.AlignVCenter)
+        layout.addLayout(footer_row)
         self.setMinimumWidth(0)
+        install_live_i18n(self, self._on_language_changed)
+
+    def _sync_zoom_accessible_names(self):
+        self.zoom_out.setAccessibleName(tr("缩小"))
+        self.zoom_in.setAccessibleName(tr("放大"))
+        self.fit_button.setAccessibleName(tr("二维图适应宽度"))
+
+    def _sync_footer_tooltip(self):
+        self.caveat_button.setToolTip(
+            tr(self.hint.text()) + "\n" + tr(self.disclaimer.text())
+        )
+
+    def _on_language_changed(self):
+        self._sync_zoom_accessible_names()
+        self.caveat_button.setAccessibleName(tr("图例与说明"))
+        self._sync_footer_tooltip()
+        if self.theme is not None and self.result is not None and not self._deferred_layout:
+            self._rebuild()
+            self.legend.update()
+
+    def _export_dialog(self):
+        path, selected = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            tr("导出图片"),
+            "interaction-map.png",
+            tr("PNG 图片 (*.png);;SVG 矢量图 (*.svg)"),
+        )
+        if not path:
+            return
+        if not Path(path).suffix:
+            path += ".svg" if "svg" in selected.lower() else ".png"
+        try:
+            self.export_image(path)
+            QtWidgets.QToolTip.showText(
+                self.export_button.mapToGlobal(QtCore.QPoint(0, -8)),
+                tr("已导出") + " · " + Path(path).name,
+                self.export_button,
+                QtCore.QRect(),
+                2500,
+            )
+        except Exception as error:
+            QtWidgets.QToolTip.showText(
+                self.export_button.mapToGlobal(QtCore.QPoint(0, -8)),
+                str(error),
+                self.export_button,
+                QtCore.QRect(),
+                3000,
+            )
 
     def kind_color(self, kind):
         bg = self.theme.values["base"] if self.theme is not None else None
@@ -368,27 +415,8 @@ class InteractionMap(QtWidgets.QWidget):
 
     def set_theme(self, theme):
         self.theme = theme
-        v = theme.values
-        self.setPalette(theme.palette(self.palette()))
-        self.setStyleSheet("""
-          QWidget#iiInteractionMap {background:%(base)s; color:%(text)s;}
-          QWidget#iiInteractionMap QLabel {background:transparent; color:%(muted)s; font-size:12px;}
-          QWidget#iiInteractionMap QPushButton {background:%(surface)s; color:%(text)s;
-            border:1px solid %(border)s; border-radius:6px; font-size:12px;
-            padding:0 8px; min-height:24px; max-height:24px;}
-          QWidget#iiInteractionMap QPushButton:hover {background:%(hover)s; border-color:%(accent)s;}
-          QWidget#iiInteractionMap QPushButton:disabled {color:%(disabled_ink)s; background:%(base)s;}
-          QWidget#iiInteractionMap QGraphicsView {background:%(base)s; border:0;}
-          QFrame#iiZoomPill {background:%(surface)s; border:1px solid %(border)s; border-radius:14px;}
-          QWidget#iiInteractionMap QPushButton#iiZoomBtn {background:transparent; border:none; border-radius:10px;
-            padding:0; min-height:20px; font-weight:600;}
-          QWidget#iiInteractionMap QPushButton#iiZoomBtn:hover {background:%(hover)s;}
-          QWidget#iiInteractionMap QPushButton#iiZoomFit {background:%(base)s; border:1px solid %(border)s;
-            border-radius:10px; padding:1px 7px; min-height:20px; font-size:11px;}
-          QWidget#iiInteractionMap QPushButton#iiZoomFit:hover {background:%(hover)s; border-color:%(accent)s;}
-          QWidget#iiInteractionMap QLabel#iiZoomPct {color:%(muted)s; font-size:11px; font-weight:600;}
-        """ % v)
-        self.scene.setBackgroundBrush(QtGui.QColor(v["base"]))
+        apply_dialog_theme(self, theme)
+        self.scene.setBackgroundBrush(QtGui.QColor(theme.values["base"]))
         if self._deferred_layout and not self.isVisible():
             return
         self._rebuild()
@@ -416,19 +444,12 @@ class InteractionMap(QtWidgets.QWidget):
         return super().eventFilter(obj, event)
 
     def _position_zoom_pill(self):
-        if not hasattr(self, "zoom_pill"):
-            return
-        self.zoom_pill.adjustSize()
-        vp = self.view.viewport().rect()
-        pill = self.zoom_pill.sizeHint()
-        x = max(6, vp.width() - pill.width() - 8)
-        y = max(6, vp.height() - pill.height() - 8)
-        self.zoom_pill.move(x, y)
-        self.zoom_pill.raise_()
+        if hasattr(self, "zoom_pill"):
+            self.zoom_pill.position_in_viewport(self.view.viewport(), margin=8)
 
     def _update_zoom_label(self):
         pct = max(10, round(self.view.transform().m11() * 100))
-        self.zoom_label.setText("{}%".format(pct))
+        self.zoom_pill.set_percent(pct)
 
     def set_rows(self, result, visible_indices, defer=False):
         indices = list(dict.fromkeys(visible_indices))
@@ -490,16 +511,19 @@ class InteractionMap(QtWidgets.QWidget):
                     self._selected_pair = self._selected_index = None
             self._build_graph(rows, grouped)
             counts = Counter(side for side, _residue in self.node_items)
-            self.count_label.setText("A {} · B {}".format(counts["A"], counts["B"]) if grouped else "暂无接触")
-            self.count_label.setToolTip("目标 A {} 个残基，目标 B {} 个残基；{} 对接触、{} 条记录。".format(
+            self.count_label.setText("A {} · B {}".format(counts["A"], counts["B"]) if grouped else tr("暂无接触"))
+            tip = tr("目标 A {} 个残基，目标 B {} 个残基；{} 对接触、{} 条记录。".format(
                 counts["A"], counts["B"], len(grouped), len(self.visible_indices)))
-            self.count_label.setAccessibleName(self.count_label.toolTip())
-            for button in (self.fit_button, self.zoom_in, self.zoom_out, self.sort_button, self.copy_button):
+            self.count_label.setToolTip(tip)
+            self.count_label.setAccessibleName(tip)
+            for button in (self.fit_button, self.zoom_in, self.zoom_out, self.sort_button, self.copy_button, self.export_button):
                 button.setEnabled(bool(grouped))
             self.zoom_pill.setVisible(bool(grouped))
             self.legend.setFixedHeight(self.legend._layout_entries(max(40, self.legend.width()))[2])
             self.legend.setVisible(bool(grouped))
-            self.status_legend.setVisible(bool(grouped))
+            self.footer_summary.setVisible(bool(grouped))
+            self.caveat_button.setVisible(bool(grouped))
+            self._sync_footer_tooltip()
             if self._manual_zoom:
                 self.view.centerOn(center)
             else:
@@ -821,10 +845,8 @@ class InteractionMap(QtWidgets.QWidget):
     def copy_image_to_clipboard(self):
         """Copy the rendered 2D contact network image directly to the OS clipboard."""
         image = self.render_export_image(scale=2)
-        clipboard = QtWidgets.QApplication.clipboard()
-        if clipboard is None:
+        if not copy_pixmap_to_clipboard(image):
             return False
-        clipboard.setImage(image)
         QtWidgets.QToolTip.showText(
             self.copy_button.mapToGlobal(QtCore.QPoint(0, -8)),
             tr("已复制高清二维关系图到剪贴板（{} × {} px）".format(image.width(), image.height())),
@@ -837,42 +859,18 @@ class InteractionMap(QtWidgets.QWidget):
         suffix = Path(str(path)).suffix.lower()
         if suffix == ".png":
             image = self.render_export_image(scale=2)
-            return image.save(str(path), "PNG")
+            return save_png_atomic(path, image, error_prefix="无法保存图片", error_message="无法编码 PNG 图片。")
         if suffix == ".svg":
             bounds, logical_width, header, total_height, entries, validation = self._export_layout()
             w_px, h_px = max(1, round(logical_width)), max(1, round(total_height))
-            QtSvg = import_module(QtCore.__name__.split('.')[0] + '.QtSvg')
-            buffer = QtCore.QBuffer()
-            buffer.open(QtCore.QIODevice.WriteOnly)
-            device = QtSvg.QSvgGenerator()
-            device.setOutputDevice(buffer)
-            device.setSize(QtCore.QSize(w_px, h_px))
-            device.setViewBox(QtCore.QRect(0, 0, w_px, h_px))
-            device.setResolution(96)
-            device.setTitle("")
-            device.setDescription("")
-            painter = QtGui.QPainter(device)
-            if not painter.isActive():
-                raise ValueError("无法创建 SVG 二维关系图。")
-            try:
-                self._paint_export(painter, bounds, logical_width, header, entries, validation, scale=1.0)
-            finally:
-                painter.end()
-            from .svg_xml import apply_svg_metadata
-            svg_bytes = apply_svg_metadata(
-                buffer.data(),
+            return save_svg_atomic(
+                path,
+                (w_px, h_px),
+                lambda painter: self._paint_export(painter, bounds, logical_width, header, entries, validation, scale=1.0),
                 title=tr("二维残基接触关系图"),
                 description=tr(_DISCLAIMER) + " " + tr("仅包含当前筛选记录。"),
+                resolution=96,
+                error_prefix="无法保存 SVG",
+                error_message="无法创建 SVG 二维关系图。",
             )
-            data = QtCore.QByteArray(svg_bytes)
-            buffer.close()
-            output = QtCore.QSaveFile(str(path))
-            if not output.open(QtCore.QIODevice.WriteOnly):
-                raise ValueError("无法保存 SVG：" + output.errorString())
-            if output.write(data) != data.size():
-                output.cancelWriting()
-                raise ValueError("SVG 写入不完整。")
-            if not output.commit():
-                raise ValueError("无法保存 SVG：" + output.errorString())
-            return True
         raise ValueError("二维关系图支持导出 PNG 或 SVG 格式。")

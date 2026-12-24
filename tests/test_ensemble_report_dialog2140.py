@@ -87,7 +87,13 @@ class EnsembleReportDialogTests(unittest.TestCase):
         dialog = self.dialog
         self.assertEqual(dialog.tabs.tabText(0), '汇报画板')
         self.assertEqual(dialog.tabs.currentIndex(), 0)
+        self.assertTrue(dialog.scope_button.isVisible())
+        self.assertFalse(dialog.first_state.isVisible())
+        dialog.scope_button.click()
+        self.pump()
         self.assertTrue(dialog.first_state.isVisible())
+        dialog.scope_button.click()
+        self.pump()
         self.assertFalse(dialog.progress.isVisible())
         self.assertFalse(dialog.chart_export_button.isEnabled())
         self.assertFalse(dialog.export_button.isEnabled())

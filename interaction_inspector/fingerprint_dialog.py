@@ -1,5 +1,5 @@
 """Direct system comparison with typed cells and inspectable correspondence."""
-from .i18n import is_default_language, is_live_retranslating, retranslate_widget_tree, trf
+from .i18n import is_default_language, is_live_retranslating, retranslate_widget_tree, tr, trf
 
 from .qt_compat import QtCore, QtGui, QtWidgets
 
@@ -13,9 +13,9 @@ from .comparison_details import build_pair_details, export_pair_details
 from .comparison_details_panel import ComparisonDetailsPanel
 from .comparison_evidence import ComparisonEvidencePane
 from .residue_mapping import plan_mapping, residue_label
-from .theme import PluginTheme, PANEL_STYLE, host_background
-from .controls import ActionButton, TargetComboBox, install_control_style
-from .fluent import install_fluent
+from .theme import PluginTheme, apply_dialog_theme, host_background
+from .controls import ActionButton, TargetComboBox
+from .dialog_kit import apply_table_header_style, configure_dialog, make_menu
 
 
 def _label(text='', muted=False):
@@ -28,12 +28,29 @@ def _label(text='', muted=False):
 
 
 class _ViewTools(QtWidgets.QStackedWidget):
-    """Reserve the complete toolbar width in QTabWidget's native corner."""
-    def sizeHint(self):
-        return QtCore.QSize(360, max(32, super().sizeHint().height()))
+    """Non-overlapping filter toolbar stack placed above ``result_views``."""
 
-    def minimumSizeHint(self):
-        return self.sizeHint()
+
+class _MappingTabHost(QtWidgets.QWidget):
+    """Embedded tab page for site mapping & audit (replaces nested QDialog)."""
+
+    def __init__(self, dialog, parent=None):
+        super().__init__(parent)
+        self._owner = dialog
+
+    def show(self):
+        self._owner._ensure_mapping_dialog()
+        self._owner.result_views.setCurrentWidget(self)
+
+    def hide(self):
+        if self._owner.result_views.currentWidget() is self:
+            self._owner.result_views.setCurrentIndex(0)
+
+    def raise_(self):
+        pass
+
+    def activateWindow(self):
+        pass
 
 
 class FingerprintDialog(QtWidgets.QDialog):
@@ -42,12 +59,7 @@ class FingerprintDialog(QtWidgets.QDialog):
 
     def __init__(self, parent=None, records=(), theme=None):
         super().__init__(parent)
-        self.setObjectName('iiSettings')
         self.setProperty('_ii_explicit_i18n', True)
-        self.setWindowTitle('配体接触对比')
-        self.setModal(False)
-        self.resize(1140, 820)
-        self.setMinimumSize(760, 570)
         self.records, self.matrix, self._matrix_records = [], None, []
         self._building, self._shown_rows, self._source_rows = False, [], []
         self._maps, self._reviewed, self._mapping_boxes = {}, {}, []
@@ -63,9 +75,19 @@ class FingerprintDialog(QtWidgets.QDialog):
         self._generation_timer.setSingleShot(True)
         self._generation_timer.timeout.connect(self.generate)
 
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(8)
+        scaffold = configure_dialog(
+            self,
+            '配体接触对比',
+            size=(1140, 820),
+            min_size=(760, 570),
+            object_name='iiFingerprint',
+            margins=(16, 12, 16, 12),
+            spacing=8,
+            modal=False,
+            build_header=False,
+            on_language_change=self._on_language_change,
+        )
+        layout = scaffold.layout
         heading = QtWidgets.QHBoxLayout()
         heading.setSpacing(7)
         brand_dot = QtWidgets.QLabel()
@@ -80,45 +102,34 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.summary.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         heading.addWidget(self.summary, 1)
 
-        # Compact clickable KPI pills (shared / only-1 / only-2 / NA)
-        self.kpi_pills = {}
-        for key, text, role, mode in (
-            ('shared', '共同 0', 'ok', 'shared'),
-            ('lost', '仅体系1 0', 'side_a', 'different'),
-            ('new', '仅体系2 0', 'side_b', 'different'),
-            ('unavailable', 'NA 0', 'warn', 'unavailable'),
-        ):
-            pill = QtWidgets.QPushButton(text)
-            pill.setObjectName('iiCmpKpi_' + role)
-            pill.setCursor(QtCore.Qt.PointingHandCursor)
-            pill.setToolTip('点击切换到“差异明细”并筛选此类记录')
-            pill.clicked.connect(lambda _c=False, m=mode: self._jump_detail_filter(m))
-            pill.hide()
-            heading.addWidget(pill)
-            self.kpi_pills[key] = pill
-
         self.batch_button = QtWidgets.QPushButton('批量添加配体…')
         self.batch_button.setObjectName('iiSecondaryBtn')
+        self.batch_button.setProperty('compact', True)
+        self.batch_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.batch_button.setToolTip('选定 1 个受体并勾选多个配体或对接 Pose，后台依次分析后直接加入本对比矩阵')
         self.batch_button.clicked.connect(self.batch_requested.emit)
         heading.addWidget(self.batch_button)
         self.issues_button = QtWidgets.QPushButton('对应检查')
         self.issues_button.setObjectName('iiWarnPill')
         self.issues_button.setProperty('hasWarnings', True)
+        self.issues_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.issues_button.clicked.connect(self.open_issues)
         heading.addWidget(self.issues_button)
         self.settings_button = QtWidgets.QPushButton('对应设置')
         self.mapping_button = self.settings_button
         self.settings_button.setObjectName('iiComparisonQuiet')
+        self.settings_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.settings_button.clicked.connect(self.open_mapping)
         heading.addWidget(self.settings_button)
         self.more_button = QtWidgets.QPushButton('更多体系')
         self.more_button.setObjectName('iiComparisonQuiet')
+        self.more_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.more_button.setCheckable(True)
         self.more_button.toggled.connect(self._toggle_systems)
         heading.addWidget(self.more_button)
         self.build_button = QtWidgets.QPushButton('刷新')
         self.build_button.setObjectName('iiComparisonQuiet')
+        self.build_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.build_button.setToolTip('选择体系或修改对应后自动更新；需要时可重新生成当前对比。')
         self.build_button.clicked.connect(self.generate)
         heading.addWidget(self.build_button)
@@ -150,7 +161,31 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.extra_panel = self.systems
         self.systems.itemChanged.connect(self._extras_changed)
         layout.addWidget(self.systems)
+
+        # Compact clickable KPI pills (shared / only-1 / only-2 / NA) + numbering note
+        kpi_row = QtWidgets.QHBoxLayout()
+        kpi_row.setSpacing(6)
+        self.kpi_pills = {}
+        for key, text, role, mode in (
+            ('shared', '共同 0', 'ok', 'shared'),
+            ('lost', '仅体系1 0', 'side_a', 'different'),
+            ('new', '仅体系2 0', 'side_b', 'different'),
+            ('unavailable', 'NA 0', 'warn', 'unavailable'),
+        ):
+            pill = QtWidgets.QPushButton(text)
+            pill.setObjectName('iiCmpKpi_' + role)
+            pill.setCursor(QtCore.Qt.PointingHandCursor)
+            pill.setToolTip('点击切换到“差异明细”并筛选此类记录')
+            pill.clicked.connect(lambda _c=False, m=mode: self._jump_detail_filter(m))
+            pill.hide()
+            kpi_row.addWidget(pill)
+            self.kpi_pills[key] = pill
         self.numbering = _label('', True)
+        self.numbering.setWordWrap(False)
+        self.numbering.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        kpi_row.addWidget(self.numbering, 1)
+        layout.addLayout(kpi_row)
+
         self.status = _label('请选择两个已分析体系。', True)
         layout.addWidget(self.status)
 
@@ -211,6 +246,7 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.delegate = self.matrix_table.delegate
         self.matrix_table.currentCellChanged.connect(self._show_cell)
         ml.addWidget(self.matrix_table, 1)
+
         self.result_views = QtWidgets.QTabWidget()
         self.result_views.addTab(matrix_pane, '矩阵总览')
         self.details_panel = ComparisonDetailsPanel(self.theme)
@@ -218,16 +254,27 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.details_panel.feature_selected.connect(self._detail_selected)
         self.result_views.addTab(self.details_panel, '差异明细')
         self.result_views.setTabToolTip(1, '对照上方体系 1 与体系 2，保留两侧条数、最近距离及原始证据。更多体系请在矩阵总览查看。')
+        self._mapping_pane = _MappingTabHost(self)
+        self._mapping_dialog = self._mapping_pane
+        self.result_views.addTab(self._mapping_pane, '位点对应与核查')
+        self.result_views.setTabToolTip(2, '编号来源只决定位点名称；选中的体系都参与比较。缺失、突变和无法确认的对应保留为 NA。')
+
         self.view_tools = _ViewTools()
         self.view_tools.setObjectName('iiComparisonViewTools')
         self.view_tools.addWidget(self.matrix_filters)
         self.view_tools.addWidget(self.details_panel.take_toolbar())
-        self.view_tools.setFixedWidth(360)
-        self.view_tools.setMinimumHeight(32)
-        self.result_views.setCornerWidget(self.view_tools, QtCore.Qt.TopRightCorner)
-        self.splitter.addWidget(self.result_views)
+        self.view_tools.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+
+        left_pane = QtWidgets.QWidget()
+        left_layout = QtWidgets.QVBoxLayout(left_pane)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(6)
+        left_layout.addWidget(self.view_tools)
+        left_layout.addWidget(self.result_views, 1)
+        self.splitter.addWidget(left_pane)
 
         self.evidence_pane = ComparisonEvidencePane(self.theme)
+        self.evidence_pane.setMinimumHeight(90)
         self.evidence_system = self.evidence_pane.system
         self.evidence_system.currentIndexChanged.connect(self._show_detail_evidence)
         self.cell_caption = self.evidence_pane.caption
@@ -237,14 +284,7 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.evidence.itemSelectionChanged.connect(self._sync_locate)
         self.evidence.itemDoubleClicked.connect(lambda *_: self._locate())
         self.locate_button.clicked.connect(self._locate)
-        self.evidence_scroll = QtWidgets.QScrollArea()
-        self.evidence_scroll.setObjectName('iiFingerprintEvidenceScroll')
-        self.evidence_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        self.evidence_scroll.setWidgetResizable(True)
-        self.evidence_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.evidence_scroll.setMinimumHeight(90)
-        self.evidence_scroll.setWidget(self.evidence_pane)
-        self.splitter.addWidget(self.evidence_scroll)
+        self.splitter.addWidget(self.evidence_pane)
         self.splitter.setStretchFactor(0, 3)
         self.splitter.setStretchFactor(1, 1)
         layout.addWidget(self.splitter, 1)
@@ -256,38 +296,44 @@ class FingerprintDialog(QtWidgets.QDialog):
         self.export_button = ActionButton('导出')
         self.export_button.setObjectName('iiExport')
         self.export_button.setMinimumWidth(95)
-        self.export_menu = QtWidgets.QMenu(self)
+        self.export_menu = make_menu(self, self.theme)
         self.csv_button = self.export_menu.addAction('CSV 表格', lambda: self._export('csv'))
         self.json_button = self.export_menu.addAction('JSON 数据', lambda: self._export('json'))
         self.export_button.setMenu(self.export_menu)
         bottom.addWidget(self.export_button)
         close = QtWidgets.QPushButton('关闭')
-        close.setObjectName('iiComparisonQuiet')
+        close.setObjectName('iiSecondaryBtn')
         close.clicked.connect(self.close)
         bottom.addWidget(close)
         layout.addLayout(bottom)
         self.result_views.currentChanged.connect(self._view_changed)
-        install_control_style(self)
-        install_fluent(self)
         self.set_theme(self.theme)
         self.set_records(records)
         self._sync_splitter()
-        from .i18n import install_live_i18n
-        install_live_i18n(self)
+        scaffold.finalize()
+
+    def _on_language_change(self):
+        self.matrix_table.fit_columns()
+        self._fit_evidence_columns()
+
+    def _fit_evidence_columns(self):
+        header = self.evidence.horizontalHeader()
+        fm = header.fontMetrics()
+        dist_item = self.evidence.horizontalHeaderItem(1)
+        label = dist_item.text() if dist_item is not None else '距离 / Å'
+        self.evidence.setColumnWidth(1, max(80, fm.horizontalAdvance(tr(label)) + 24))
 
     def _ensure_mapping_dialog(self):
         if not self._mapping_built:
             self._mapping_built = True
             self._setup_mapping_dialog()
-            install_control_style(self._mapping_dialog)
-            install_fluent(self._mapping_dialog)
             if self.theme is not None:
                 self._theme_mapping_dialog(self.theme)
             self._sync_reference()
             self._populate_mapping_controls()
             self._fill_residues()
-            from .i18n import install_live_i18n
-            install_live_i18n(self._mapping_dialog)
+            if not is_default_language():
+                retranslate_widget_tree(self._mapping_pane)
 
     def materialize_all(self):
         """Construct lazy mapping dialog and tables for audits."""
@@ -344,23 +390,20 @@ class FingerprintDialog(QtWidgets.QDialog):
         return self._suggest_button
 
     def _setup_mapping_dialog(self):
-        dlg = self._mapping_dialog = QtWidgets.QDialog(self)
-        dlg.setObjectName('iiSettings')
-        dlg.setWindowTitle('受体残基对应设置')
-        dlg.setModal(False)
-        dlg.resize(1010, 650)
-        dlg.setMinimumSize(680, 450)
-        layout = QtWidgets.QVBoxLayout(dlg)
-        layout.setContentsMargins(16, 16, 16, 16)
+        pane = self._mapping_pane
+        layout = QtWidgets.QVBoxLayout(pane)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(6)
         self._intro = _label('编号来源只决定位点名称；选中的体系都参与比较。缺失、突变和无法确认的对应保留为 NA。', True)
         layout.addWidget(self._intro)
-        layout.addWidget(self.numbering)
         top = QtWidgets.QHBoxLayout()
         top.addWidget(_label('行编号来源'))
         self._reference = TargetComboBox()
         self._reference.currentIndexChanged.connect(self._on_reference_combo_changed)
         top.addWidget(self._reference, 1)
         self._suggest_button = QtWidgets.QPushButton('重新建议对应')
+        self._suggest_button.setObjectName('iiSecondaryBtn')
+        self._suggest_button.setProperty('compact', True)
         self._suggest_button.clicked.connect(self._suggest)
         top.addWidget(self._suggest_button)
         layout.addLayout(top)
@@ -386,9 +429,6 @@ class FingerprintDialog(QtWidgets.QDialog):
         layout.addWidget(self._tabs, 1)
         self._mapping_status = _label('双击异常条目，可在主窗口查看该体系的原始证据。', True)
         layout.addWidget(self._mapping_status)
-        close = QtWidgets.QPushButton('完成')
-        close.clicked.connect(dlg.hide)
-        layout.addWidget(close, 0, QtCore.Qt.AlignRight)
 
     def _on_reference_combo_changed(self, _index):
         if not self._mapping_built:
@@ -397,17 +437,8 @@ class FingerprintDialog(QtWidgets.QDialog):
         self._suggest()
 
     def _theme_mapping_dialog(self, theme):
-        self._mapping_dialog.setPalette(theme.palette(self._mapping_dialog.palette()))
-        self._mapping_dialog.setStyleSheet(PANEL_STYLE.substitute(theme.values))
         for table in (self._mapping_table, self._residues, self._issues):
-            table.setPalette(theme.palette(table.palette()))
-            header = table.horizontalHeader()
-            palette = theme.palette(header.palette())
-            for role in (QtGui.QPalette.Window, QtGui.QPalette.Base):
-                palette.setColor(role, QtGui.QColor(theme.values['raised']))
-            header.setPalette(palette)
-            header.viewport().setPalette(palette)
-            header.viewport().setAutoFillBackground(True)
+            apply_table_header_style(table, theme, row_height=32, background_key='raised', hide_vertical=True, no_frame=False)
             table.viewport().update()
 
     def set_theme(self, theme):
@@ -419,60 +450,27 @@ class FingerprintDialog(QtWidgets.QDialog):
                 'QPushButton#iiCmpTypeChip[kind="{k}"]:checked {{color:{fg}; background:{bg}; border:1px solid {bd};}}'
                 .format(k=kind, fg=fg, bg=bg, bd=border)
             )
-        style = PANEL_STYLE.substitute(theme.values) + (
-            'QListWidget#iiFingerprintSystems {background:%(surface)s;color:%(text)s;'
-            'border:1px solid %(border)s;border-radius:6px;padding:2px;}'
-            'QListWidget#iiFingerprintSystems::item {padding:4px 8px;border-radius:4px;}'
-            'QListWidget#iiFingerprintSystems::item:selected {background:%(selected)s;color:%(select_ink)s;}'
+        extra_css = (
             'QSplitter::handle {background:%(border)s;width:1px;height:1px;}'
             'QTabWidget::pane {border:0;}'
-            'QPushButton#iiComparisonQuiet {background:transparent;border:1px solid transparent;'
-            'border-radius:6px;color:%(muted)s;font-size:12px;font-weight:500;min-height:24px;max-height:24px;padding:0 8px;}'
-            'QPushButton#iiComparisonQuiet:hover {background:%(hover)s;border-color:%(border)s;color:%(text)s;}'
-            'QPushButton#iiComparisonQuiet:disabled {background:transparent;border-color:transparent;color:%(disabled_ink)s;}'
-            'QPushButton#iiComparisonQuiet:checked {background:%(selected)s;border-color:%(accent)s;color:%(select_ink)s;}'
-            'QPushButton#iiCmpTypeChip {background:%(base)s;color:%(muted)s;border:1px solid %(divider)s;'
-            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
-            'QPushButton#iiCmpTypeChip:hover {border-color:%(border_strong)s;color:%(text)s;}'
-            'QPushButton#iiCmpTypeChip:disabled {background:%(base)s;color:%(disabled_ink)s;border:1px solid %(divider)s;'
-            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
-            'QPushButton#iiCmpKpi_ok {background:%(surface)s;color:%(ok)s;border:1px solid %(divider)s;'
-            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
-            'QPushButton#iiCmpKpi_side_a {background:%(side_a_bg)s;color:%(side_a)s;border:1px solid %(side_a_border)s;'
-            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
-            'QPushButton#iiCmpKpi_side_b {background:%(side_b_bg)s;color:%(side_b)s;border:1px solid %(side_b_border)s;'
-            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
-            'QPushButton#iiCmpKpi_warn {background:%(warn_bg)s;color:%(warn)s;border:1px solid %(warn_border)s;'
-            'border-radius:10px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
-            'QStackedWidget#iiComparisonViewTools {background:transparent;}'
-            'QStackedWidget#iiComparisonViewTools QLineEdit {font-size:12px;min-height:24px;max-height:24px;padding:0 8px;border-radius:6px;}'
-            'QStackedWidget#iiComparisonViewTools QComboBox {font-size:12px;min-height:24px;max-height:24px;padding:0 26px 0 8px;border-radius:6px;}'
-            % theme.values) + ''.join(chip_css)
-        self.setPalette(theme.palette(self.palette()))
-        self.setStyleSheet(style)
+            'QStackedWidget#iiComparisonViewTools QLineEdit {font-size:%(font_small)spx;min-height:%(compact_inner_h)spx;max-height:%(compact_inner_h)spx;padding:0 8px;border-radius:6px;}'
+            'QStackedWidget#iiComparisonViewTools QComboBox {font-size:%(font_small)spx;min-height:%(compact_inner_h)spx;max-height:%(compact_inner_h)spx;padding:0 26px 0 8px;border-radius:6px;}'
+            % theme.values
+        ) + ''.join(chip_css)
+        apply_dialog_theme(self, theme, extra_qss=extra_css)
         if self._mapping_built:
             self._theme_mapping_dialog(theme)
-        self.evidence_scroll.setPalette(theme.palette(self.evidence_scroll.palette()))
-        self.evidence_scroll.viewport().setPalette(theme.palette(self.evidence_scroll.viewport().palette()))
-        self.evidence_scroll.viewport().setAutoFillBackground(True)
         self.evidence_pane.setPalette(theme.palette(self.evidence_pane.palette()))
         self.evidence_pane.setAutoFillBackground(True)
         self.systems.setPalette(theme.palette(self.systems.palette()))
         self.systems.viewport().setPalette(theme.palette(self.systems.viewport().palette()))
         self.systems.viewport().setAutoFillBackground(True)
-        for table in (self.evidence,):
-            table.setPalette(theme.palette(table.palette()))
-            header = table.horizontalHeader()
-            palette = theme.palette(header.palette())
-            for role in (QtGui.QPalette.Window, QtGui.QPalette.Base):
-                palette.setColor(role, QtGui.QColor(theme.values['raised']))
-            header.setPalette(palette)
-            header.viewport().setPalette(palette)
-            header.viewport().setAutoFillBackground(True)
-            table.viewport().update()
+        apply_table_header_style(self.evidence, theme, row_height=36, background_key='raised', hide_vertical=True, no_frame=False)
+        self.evidence.viewport().update()
         self.matrix_table.set_theme(theme)
         self.details_panel.set_theme(theme)
         self.evidence_pane.set_theme(theme)
+        self._fit_evidence_columns()
 
     def set_records(self, records):
         records = [r['result'] if 'result' in r else r for r in records]
@@ -540,8 +538,8 @@ class FingerprintDialog(QtWidgets.QDialog):
             self._reference.addItem(comparison_label(self.records[index]), index)
         self._reference.setCurrentIndex(self._reference.findData(chosen) if chosen is not None else -1)
         del blocker
-        self.numbering.setText('编号沿用 ' + comparison_label(self.records[chosen]) if chosen is not None else '')
-        self.numbering.setToolTip('编号来源用于建立受体位点对应，不代表标准答案；可在对应设置中修改。')
+        self.numbering.setText(tr('编号沿用 ' + comparison_label(self.records[chosen])) if chosen is not None else '')
+        self.numbering.setToolTip(tr('编号来源用于建立受体位点对应，不代表标准答案；可在“位点对应与核查”标签页修改。'))
 
     def _primary_changed(self, *_):
         if self._building:
@@ -688,7 +686,7 @@ class FingerprintDialog(QtWidgets.QDialog):
                 raise ComparisonError(problem)
             if reference is None or reference not in self._selected():
                 raise ComparisonError('请在对应设置中选择一个已参与比较的编号来源。')
-            self.numbering.setText('编号沿用 ' + comparison_label(self.records[reference]))
+            self.numbering.setText(tr('编号沿用 ' + comparison_label(self.records[reference])))
             for index in self._selected():
                 if index == reference:
                     continue
@@ -873,16 +871,23 @@ class FingerprintDialog(QtWidgets.QDialog):
         self._view_changed(self.result_views.currentIndex())
 
     def _view_changed(self, index):
+        if index == 2:
+            self._ensure_mapping_dialog()
+            self.view_tools.hide()
+            if self._tabs.currentIndex() == 2:
+                self._fill_issues()
+            return
+        self.view_tools.show()
         details = index == 1
         self.view_tools.setCurrentIndex(index)
-        self.legend.setText('仅体系 1 / 2：单侧接触　NA：需核查' if details else
-                            '实色 符合判据　空心 候选　— 无接触　NA 不可比较')
+        self.legend.setText(tr('仅体系 1 / 2：单侧接触　NA：需核查' if details else
+                               '实色 符合判据　空心 候选　— 无接触　NA 不可比较'))
         self.evidence_system.setVisible(details)
         self.status.setVisible(self.matrix is None)
-        self.csv_button.setText('导出明细 CSV' if details else '导出矩阵 CSV')
-        self.json_button.setText('导出明细 JSON' if details else '导出矩阵 JSON')
-        self.export_button.setToolTip('导出体系 1 / 2 的完整明细，保留 NA 与未对应接触；不受当前筛选影响。' if details else
-                                      '导出完整矩阵，保留全部位点、NA 与未对应接触；不受当前筛选影响。')
+        self.csv_button.setText(tr('导出明细 CSV' if details else '导出矩阵 CSV'))
+        self.json_button.setText(tr('导出明细 JSON' if details else '导出矩阵 JSON'))
+        self.export_button.setToolTip(tr('导出体系 1 / 2 的完整明细，保留 NA 与未对应接触；不受当前筛选影响。' if details else
+                                         '导出完整矩阵，保留全部位点、NA 与未对应接触；不受当前筛选影响。'))
         self._source_rows, self._active_column = [], None
         self.evidence.setRowCount(0)
         self.measure.clear()
@@ -1051,7 +1056,7 @@ class FingerprintDialog(QtWidgets.QDialog):
                 item.setData(QtCore.Qt.UserRole, source_index)
                 item.setToolTip(tip)
                 self.evidence.setItem(evidence_row, col, item)
-            self.evidence.setRowHeight(evidence_row, 56)
+            self.evidence.setRowHeight(evidence_row, 36)
         if self._source_rows:
             self.evidence.selectRow(0)
         self.evidence_pane.sync_selection()
@@ -1101,8 +1106,6 @@ class FingerprintDialog(QtWidgets.QDialog):
         if not isinstance(payload, dict):
             return
         self.result_views.setCurrentIndex(0)
-        self.mapping_dialog.hide()
-        self.raise_()
         column = payload['column']
         if payload['kind'] == 'cell':
             source_row = payload['source_row']
@@ -1126,21 +1129,19 @@ class FingerprintDialog(QtWidgets.QDialog):
                                 (source['reason'] + ' ' + entry['reason']).strip(), unmapped=True)
 
     def open_mapping(self, *_):
-        self.tabs.setCurrentIndex(0)
-        self.mapping_dialog.show()
-        self.mapping_dialog.raise_()
-        self.mapping_dialog.activateWindow()
+        self._ensure_mapping_dialog()
+        self._tabs.setCurrentIndex(0)
+        self.result_views.setCurrentWidget(self._mapping_pane)
 
     def _open_mapping(self, index=0):
         self.open_mapping()
-        self.tabs.setCurrentIndex(index)
+        self._tabs.setCurrentIndex(index)
 
     def open_issues(self, *_):
+        self._ensure_mapping_dialog()
         self._fill_issues()
-        self.tabs.setCurrentIndex(2)
-        self.mapping_dialog.show()
-        self.mapping_dialog.raise_()
-        self.mapping_dialog.activateWindow()
+        self._tabs.setCurrentIndex(2)
+        self.result_views.setCurrentWidget(self._mapping_pane)
 
     @staticmethod
     def _contact_ends(record, evidence):
@@ -1207,6 +1208,4 @@ class FingerprintDialog(QtWidgets.QDialog):
 
     def closeEvent(self, event):
         self._generation_timer.stop()
-        if self._mapping_dialog is not None:
-            self._mapping_dialog.hide()
         super().closeEvent(event)

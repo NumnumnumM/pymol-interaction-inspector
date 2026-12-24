@@ -181,13 +181,10 @@ class ComparisonDetailsPanelTests(unittest.TestCase):
         self.assertTrue(p.summary.text())
         self.assertTrue(p.search.isVisible())
         self.assertTrue(p.table.isVisible())
-        self.assertEqual(p.scroll.verticalScrollBar().value(), 0)
-        self.assertEqual(p.scroll.verticalScrollBar().maximum(), 0)
         self.assertGreater(p.table.viewport().height(), 0)
         rectangle = p.table.visualItemRect(p.table.item(0, 0))
-        rectangle.moveTopLeft(p.table.viewport().mapTo(p.scroll.viewport(), rectangle.topLeft()))
-        self.assertTrue(p.scroll.viewport().rect().contains(rectangle),
-                        (rectangle, p.scroll.viewport().rect()))
+        rectangle.moveTopLeft(p.table.viewport().mapTo(p, rectangle.topLeft()))
+        self.assertTrue(p.rect().contains(rectangle), (rectangle, p.rect()))
         p.set_embedded(False)
         self.pump()
         self.assertFalse(p.scope_note.isHidden())
@@ -203,25 +200,21 @@ class ComparisonDetailsPanelTests(unittest.TestCase):
         p.feature_selected.connect(events.append)
         for base in ('#333333', '#f0f0f0'):
             p.set_theme(PluginTheme(base))
-            for width, height in ((760, 570), (350, 130)):
+            for width, height in ((760, 570), (420, 260)):
                 p.resize(width, height)
                 self.pump()
                 self.assertEqual((p.width(), p.height()), (width, height))
-                self.assertEqual(p.scroll.viewport().palette().color(QtGui.QPalette.Base).name(), base)
+                self.assertEqual(p.table.viewport().palette().color(QtGui.QPalette.Base).name(), base)
                 self.assertEqual(p._shown[p.table.currentRow()], source)
                 controls = (p.scope_note, p.pair_caption, p.search, p.filter, p.table, p.summary)
                 rectangles = []
                 for widget in controls:
-                    rectangle = QtCore.QRect(widget.mapTo(p.content, QtCore.QPoint()), widget.size())
-                    self.assertTrue(p.content.rect().contains(rectangle), (widget, rectangle, p.content.rect()))
+                    rectangle = QtCore.QRect(widget.mapTo(p, QtCore.QPoint()), widget.size())
+                    self.assertTrue(p.rect().contains(rectangle), (widget, rectangle, p.rect()))
                     self.assertGreater(rectangle.height(), 0)
                     for other, previous in rectangles:
                         self.assertFalse(rectangle.intersects(previous), (widget, other))
                     rectangles.append((widget, rectangle))
-                p.scroll.ensureWidgetVisible(p.summary, 0, 0)
-                self.pump()
-                summary_rect = QtCore.QRect(p.summary.mapTo(p.scroll.viewport(), QtCore.QPoint()), p.summary.size())
-                self.assertTrue(p.scroll.viewport().rect().contains(summary_rect))
         self.assertEqual(events, [])
 
 

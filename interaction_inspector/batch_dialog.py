@@ -3,15 +3,35 @@
 from pymol import cmd
 
 from . import bridge
-from .controls import ActionButton, TargetComboBox, install_control_style
-from .fluent import install_fluent
+from .controls import ActionButton, StyledCheckBox, TargetComboBox
+from .dialog_kit import configure_dialog
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .science_job import ScienceJob
 from .structure_guard import _identity, _pause_undo, capture_signature
-from .targets import target_options
-from .theme import PANEL_STYLE, PluginTheme, host_background
+from .targets import _private_objects, target_options
+from .theme import PluginTheme, apply_dialog_theme, host_background
 from .trajectory_engine import ReceptorPlanCache
 from .trajectory_reader import _static_selection
+
+
+_PYMOL_INTERNAL_SELECTIONS = frozenset({
+    "pk1", "pk2", "pk3", "pk4", "pkmol", "pkresi", "pkchain", "pksegi", "pkobject", "lb", "rb",
+})
+
+
+def _is_internal_selection(choice, private_objects=None, private_selections=None):
+    """Return True if ``choice`` points to a PyMOL internal or plugin-owned selection/object."""
+    expr = str(choice.get("expression") or "").strip()
+    if choice.get("kind") == "selection" or expr.startswith("%"):
+        sel_name = expr[1:] if expr.startswith("%") else expr
+        if private_selections and sel_name in private_selections:
+            return True
+        if sel_name in _PYMOL_INTERNAL_SELECTIONS or sel_name.startswith("_"):
+            return True
+    target = choice.get("target")
+    if private_objects and target is not None and getattr(target, "model", None) in private_objects:
+        return True
+    return False
 
 
 def _compute_batch_item(prepared, cache, progress=None, cancel=None):
@@ -98,11 +118,6 @@ class BatchScreeningDialog(QtWidgets.QDialog):
     def __init__(self, parent=None, *, settings=None, water_selection=None,
                  overlap_mode="auto", theme=None):
         super().__init__(parent)
-        self.setObjectName("iiSettings")
-        self.setWindowTitle("批量分析多配体 · 直通指纹对比")
-        self.setModal(False)
-        self.resize(740, 580)
-        self.setMinimumSize(560, 440)
         self.settings = dict(settings or {})
         self.water_selection = water_selection
         self.overlap_mode = overlap_mode
@@ -118,23 +133,24 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         self._receptor_plan_cache = ReceptorPlanCache()
         self._receptor_snapshot = None
 
-        outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(10)
-
-        # Header
-        from .theme import build_dialog_header
-        top_row = QtWidgets.QHBoxLayout()
-        top_row.setSpacing(10)
-        head, _title, _intro = build_dialog_header(
+        scaffold = configure_dialog(
+            self,
             "批量配体分析（多配体 / 多对接构象）",
             "选定受体 A 与多个配体/Pose，后台依次分析并自动汇入「配体接触对比」。",
+            size=(740, 580),
+            min_size=(560, 440),
+            object_name="iiBatchScreening",
+            margins=(16, 14, 16, 14),
+            spacing=10,
+            modal=False,
         )
-        top_row.addLayout(head, 1)
+        self.setWindowTitle("批量分析多配体 · 直通指纹对比")
+        outer = scaffold.layout
+
         self.refresh_button = ActionButton("刷新对象")
         self.refresh_button.clicked.connect(self.refresh_candidates)
-        top_row.addWidget(self.refresh_button, 0, QtCore.Qt.AlignTop)
-        outer.addLayout(top_row)
+        if scaffold.title_row is not None:
+            scaffold.title_row.addWidget(self.refresh_button, 0, QtCore.Qt.AlignVCenter)
 
         # Receptor A selector
         rec_row = QtWidgets.QHBoxLayout()
@@ -147,7 +163,7 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         rec_row.addWidget(self.receptor_combo, 1)
         outer.addLayout(rec_row)
 
-        # Ligand B checklist toolbar
+        # Ligand B checklist toolbar (search kept wide; expand_states placed in options row below)
         list_bar = QtWidgets.QHBoxLayout()
         list_bar.setSpacing(8)
         lig_badge = QtWidgets.QLabel("待测配体 / Pose")
@@ -158,11 +174,6 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(self._apply_search_filter)
         list_bar.addWidget(self.search_edit, 1)
-        self.expand_states_check = QtWidgets.QCheckBox("展开多态对接 Pose")
-        self.expand_states_check.setToolTip("若配体对象包含多个构象 state（如 Vina/Glide SDF），自动拆分为独立 Pose 逐个对比")
-        self.expand_states_check.setChecked(True)
-        self.expand_states_check.toggled.connect(self.refresh_candidates)
-        list_bar.addWidget(self.expand_states_check)
         self.select_all_btn = ActionButton("全选")
         self.select_all_btn.clicked.connect(lambda: self._check_visible(True))
         self.clear_all_btn = ActionButton("全不选")
@@ -178,9 +189,18 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         self.ligand_list.itemChanged.connect(self._sync_selection_summary)
         outer.addWidget(self.ligand_list, 1)
 
-        self.auto_open_compare = QtWidgets.QCheckBox("分析完成后自动打开「配体接触对比」矩阵")
+        options_row = QtWidgets.QHBoxLayout()
+        options_row.setSpacing(16)
+        self.expand_states_check = StyledCheckBox("展开多态对接 Pose")
+        self.expand_states_check.setToolTip("若配体对象包含多个构象 state（如 Vina/Glide SDF），自动拆分为独立 Pose 逐个对比")
+        self.expand_states_check.setChecked(True)
+        self.expand_states_check.toggled.connect(self.refresh_candidates)
+        options_row.addWidget(self.expand_states_check)
+        self.auto_open_compare = StyledCheckBox("分析完成后自动打开「配体接触对比」矩阵")
         self.auto_open_compare.setChecked(True)
-        outer.addWidget(self.auto_open_compare)
+        options_row.addWidget(self.auto_open_compare)
+        options_row.addStretch(1)
+        outer.addLayout(options_row)
 
         self.progress = QtWidgets.QProgressBar()
         self.progress.setTextVisible(False)
@@ -203,29 +223,20 @@ class BatchScreeningDialog(QtWidgets.QDialog):
         self.run_button.setDefault(True)
         self.run_button.clicked.connect(self.run_batch)
         footer.addWidget(self.run_button)
+        self.close_button = ActionButton("关闭")
+        self.close_button.setObjectName("iiSecondaryBtn")
+        self.close_button.clicked.connect(self.close)
+        footer.addWidget(self.close_button)
         outer.addLayout(footer)
 
-        install_control_style(self)
-        install_fluent(self)
         self.set_theme(theme or PluginTheme(host_background()))
         self.refresh_candidates()
         self.search_edit.setFocus()
-        from .i18n import install_live_i18n
-        install_live_i18n(self)
+        scaffold.finalize()
 
     def set_theme(self, theme):
         self.theme = theme
-        self.setPalette(theme.palette(self.palette()))
-        v = theme.values
-        self.setStyleSheet(
-            PANEL_STYLE.substitute(v)
-            + "QListWidget#iiBatchList {background:%(base)s;alternate-background-color:%(surface)s;"
-              "color:%(text)s;border:1px solid %(border)s;border-radius:8px;padding:4px;outline:0;}"
-              "QListWidget#iiBatchList::item {padding:6px 8px;border-radius:5px;}"
-              "QListWidget#iiBatchList::item:hover {background:%(hover)s;}"
-              "QListWidget#iiBatchList::item:selected {background:%(selected)s;color:%(select_ink)s;}"
-            % v
-        )
+        apply_dialog_theme(self, theme)
 
     def refresh_candidates(self):
         if self._busy:
@@ -234,6 +245,12 @@ class BatchScreeningDialog(QtWidgets.QDialog):
             discovered = target_options(advanced=False, role=None)
         except Exception:
             discovered = []
+        priv_objs = _private_objects()
+        priv_sels = set(bridge.display_selections())
+        discovered = [
+            c for c in discovered
+            if not _is_internal_selection(c, private_objects=priv_objs, private_selections=priv_sels)
+        ]
         prev_rec = self.receptor_combo.currentData()
         self.receptor_combo.blockSignals(True)
         self.receptor_combo.clear()

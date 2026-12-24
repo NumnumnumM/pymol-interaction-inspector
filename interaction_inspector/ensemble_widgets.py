@@ -2,10 +2,12 @@
 
 Pure presentation helpers: never mutate scientific statistics or touch PyMOL.
 """
+from .dialog_kit import BarCellDelegate, TypeDotDelegate
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .ensemble_chart_data import (
     TYPE_NAMES, contact_metrics, distance_threshold, kind_color, residue_pair_label,
 )
+from .i18n import tr
 
 
 QT = QtCore.Qt
@@ -15,102 +17,35 @@ _KIND_ROLE = QtCore.Qt.UserRole + 2
 _STATUS_ROLE = QtCore.Qt.UserRole + 3
 
 
-class TypeBadgeDelegate(QtWidgets.QStyledItemDelegate):
-    """Paint a semantic interaction-type dot beside the label in the Contacts table."""
+def _ensemble_kind_color(kind, theme):
+    return theme.category(kind_color(kind, theme.dark))
+
+
+def _ensemble_freq_color(index, _frac, theme):
+    kind = index.data(_KIND_ROLE) or 'hbond'
+    status = index.data(_STATUS_ROLE) or 'matched'
+    return theme.category(kind_color(kind, theme.dark)), (status == 'candidate')
+
+
+class TypeBadgeDelegate(TypeDotDelegate):
+    """Compatibility wrapper painting a semantic interaction-type dot in the Contacts table."""
 
     def __init__(self, owner):
-        super().__init__(owner)
-        self.owner = owner
-
-    def sizeHint(self, option, index):
-        base = super().sizeHint(option, index)
-        return QtCore.QSize(base.width() + 26, base.height())
-
-    def paint(self, painter, option, index):
-        kind = index.data(_KIND_ROLE)
-        theme = getattr(self.owner, 'theme', None)
-        if not kind or theme is None:
-            super().paint(painter, option, index)
-            return
-        v = theme.values
-        opt = QtWidgets.QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        text = opt.text
-        opt.text = ''
-        style = opt.widget.style() if opt.widget is not None else QtWidgets.QApplication.style()
-        style.drawControl(QtWidgets.QStyle.CE_ItemViewItem, opt, painter, opt.widget)
-
-        painter.save()
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        rect = option.rect.adjusted(8, 0, -6, 0)
-        color = QtGui.QColor(theme.category(kind_color(kind, theme.dark)))
-        painter.setPen(QT.NoPen)
-        painter.setBrush(color)
-        painter.drawEllipse(QtCore.QPointF(rect.left() + 4.5, rect.center().y()), 4.0, 4.0)
-        selected = bool(option.state & QtWidgets.QStyle.State_Selected)
-        painter.setPen(QtGui.QColor(v['select_ink'] if selected else v['text']))
-        painter.setFont(option.font)
-        text_rect = QtCore.QRect(rect.left() + 14, rect.top(), max(0, rect.width() - 14), rect.height())
-        from .i18n import tr
-        painter.drawText(text_rect, QT.AlignLeft | QT.AlignVCenter, tr(text))
-        painter.restore()
+        super().__init__(owner, kind_role=_KIND_ROLE, color_fn=_ensemble_kind_color)
 
 
-class FrequencyBarDelegate(QtWidgets.QStyledItemDelegate):
-    """Paint a compact semantic horizontal frequency bar beside the percentage readout."""
+class FrequencyBarDelegate(BarCellDelegate):
+    """Compatibility wrapper painting a semantic horizontal frequency bar beside occupancy %."""
 
     def __init__(self, owner):
-        super().__init__(owner)
-        self.owner = owner
-
-    def paint(self, painter, option, index):
-        ratio = index.data(_FREQ_ROLE)
-        theme = getattr(self.owner, 'theme', None)
-        if ratio is None or theme is None:
-            super().paint(painter, option, index)
-            return
-        v = theme.values
-        opt = QtWidgets.QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        text = opt.text
-        opt.text = ''
-        style = opt.widget.style() if opt.widget is not None else QtWidgets.QApplication.style()
-        style.drawControl(QtWidgets.QStyle.CE_ItemViewItem, opt, painter, opt.widget)
-
-        painter.save()
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        rect = option.rect.adjusted(8, 0, -8, 0)
-        text_width = max(44, option.fontMetrics.horizontalAdvance('100.0%') + 4)
-        bar_width = max(24, min(72, rect.width() - text_width - 8))
-        bar_y = rect.center().y() - 3.0
-        track = QtCore.QRectF(rect.left(), bar_y, bar_width, 6.5)
-        painter.setPen(QT.NoPen)
-        painter.setBrush(QtGui.QColor(v['raised']))
-        painter.drawRoundedRect(track, 3.2, 3.2)
-
-        frac = max(0.0, min(1.0, float(ratio)))
-        if frac > 0.0:
-            kind = index.data(_KIND_ROLE) or 'hbond'
-            status = index.data(_STATUS_ROLE) or 'matched'
-            color = QtGui.QColor(theme.category(kind_color(kind, theme.dark)))
-            fill = QtCore.QRectF(track.left(), track.top(), max(4.0, track.width() * frac), track.height())
-            if status == 'candidate':
-                soft = QtGui.QColor(color); soft.setAlpha(68)
-                painter.setBrush(soft)
-                painter.setPen(QtGui.QPen(color, 1.1))
-                painter.drawRoundedRect(fill.adjusted(0.5, 0.5, -0.5, -0.5), 3.0, 3.0)
-            else:
-                painter.setPen(QT.NoPen)
-                painter.setBrush(color)
-                painter.drawRoundedRect(fill, 3.2, 3.2)
-
-        selected = bool(option.state & QtWidgets.QStyle.State_Selected)
-        painter.setPen(QtGui.QColor(v['select_ink'] if selected else v['text']))
-        painter.setFont(option.font)
-        text_rect = QtCore.QRect(int(track.right()) + 6, rect.top(),
-                                 max(0, rect.right() - int(track.right()) - 6), rect.height())
-        painter.drawText(text_rect, QT.AlignRight | QT.AlignVCenter, text)
-        painter.restore()
+        super().__init__(
+            owner,
+            ratio_role=_FREQ_ROLE,
+            color_fn=_ensemble_freq_color,
+            status_role=_STATUS_ROLE,
+            kind_role=_KIND_ROLE,
+            bar_height=6.5,
+        )
 
 
 class _DistanceSparkline(QtWidgets.QWidget):
@@ -152,12 +87,11 @@ class _DistanceSparkline(QtWidgets.QWidget):
             painter.setBrush(QtGui.QColor(v['base']))
             painter.drawRoundedRect(rect, 6.0, 6.0)
 
-            font_small = QtGui.QFont('Microsoft YaHei UI')
+            font_small = QtGui.QFont('Segoe UI')
             font_small.setPixelSize(10)
             painter.setFont(font_small)
 
             if self._row is None or not self._row.get('occurrences') or not self._states:
-                from .i18n import tr
                 painter.setPen(QtGui.QColor(v['muted']))
                 painter.drawText(rect.adjusted(8, 8, -8, -8), QT.AlignCenter | QT.TextWordWrap,
                                  tr('单击画板或表格中的接触行\n查看逐帧距离演变'))
@@ -212,7 +146,6 @@ class _DistanceSparkline(QtWidgets.QWidget):
                 tpen.setStyle(QT.DashLine)
                 painter.setPen(tpen)
                 painter.drawLine(QtCore.QPointF(plot.left(), ty), QtCore.QPointF(plot.right(), ty))
-                from .i18n import tr
                 painter.setPen(tcolor)
                 painter.drawText(QtCore.QRectF(plot.left() + 3, ty - 13, plot.width() - 6, 12),
                                  QT.AlignRight | QT.AlignVCenter, tr('阈值 {:.1f} Å'.format(self._threshold)))
@@ -292,13 +225,15 @@ class DistanceEvolutionPanel(QtWidgets.QFrame):
         head.setSpacing(6)
         self.title_label = QtWidgets.QLabel('单接触距离演变')
         self.title_label.setObjectName('iiStepTitle')
-        head.addWidget(self.title_label)
-        head.addStretch(1)
+        self.title_label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        head.addWidget(self.title_label, 1)
+        layout.addLayout(head)
+
         self.type_pill = QtWidgets.QLabel('')
         self.type_pill.setObjectName('iiDistTypePill')
+        self.type_pill.setSizePolicy(QtWidgets.QSizePolicy.Maximum, QtWidgets.QSizePolicy.Fixed)
         self.type_pill.hide()
-        head.addWidget(self.type_pill)
-        layout.addLayout(head)
+        layout.addWidget(self.type_pill)
 
         self.pair_label = QtWidgets.QLabel('尚未选择接触')
         self.pair_label.setObjectName('iiDistPair')
@@ -309,7 +244,7 @@ class DistanceEvolutionPanel(QtWidgets.QFrame):
         stats = QtWidgets.QHBoxLayout()
         stats.setSpacing(4)
         self._stat_values = {}
-        for key, caption, weight in (('min', '最小', 10), ('mean_sd', '均值±SD', 14), ('run', '最长连续', 11)):
+        for key, caption, weight in (('min', '最小', 10), ('mean_sd', '均值±SD', 14), ('run', '最长连续', 13)):
             box = QtWidgets.QFrame()
             box.setObjectName('iiMiniStat')
             box.setMinimumWidth(0)
@@ -393,7 +328,7 @@ class DistanceEvolutionPanel(QtWidgets.QFrame):
 
         self._metrics = contact_metrics(row)
         ev = '候选' if row['status'] == 'candidate' else '符合'
-        self.type_pill.setText('{} · {}'.format(TYPE_NAMES.get(row['type'], row['type']), ev))
+        self.type_pill.setText(tr('{} · {}'.format(TYPE_NAMES.get(row['type'], row['type']), ev)))
         self.type_pill.show()
         self._style_type_pill()
         self.pair_label.setText(residue_pair_label(row))
@@ -411,20 +346,20 @@ class DistanceEvolutionPanel(QtWidgets.QFrame):
         nearest = self._metrics['nearest']
         median_occ = self._metrics['median_occ']
         if nearest is not None:
-            self.nearest_button.setText('最近 #{}'.format(nearest['state']))
-            self.nearest_button.setToolTip('在 PyMOL 中定位最小距离构象 #{}（{:.2f} Å）'.format(
-                nearest['state'], nearest['distance']))
+            self.nearest_button.setText(tr('最近 #{}'.format(nearest['state'])))
+            self.nearest_button.setToolTip(tr('在 PyMOL 中定位最小距离构象 #{}（{:.2f} Å）'.format(
+                nearest['state'], nearest['distance'])))
             self.nearest_button.setEnabled(True)
         else:
-            self.nearest_button.setText('定位最近帧')
+            self.nearest_button.setText(tr('定位最近帧'))
             self.nearest_button.setEnabled(False)
         if median_occ is not None:
-            self.median_button.setText('中位 #{}'.format(median_occ['state']))
-            self.median_button.setToolTip('在 PyMOL 中定位代表性中位构象 #{}（{:.2f} Å）'.format(
-                median_occ['state'], median_occ['distance']))
+            self.median_button.setText(tr('中位 #{}'.format(median_occ['state'])))
+            self.median_button.setToolTip(tr('在 PyMOL 中定位代表性中位构象 #{}（{:.2f} Å）'.format(
+                median_occ['state'], median_occ['distance'])))
             self.median_button.setEnabled(True)
         else:
-            self.median_button.setText('定位中位帧')
+            self.median_button.setText(tr('定位中位帧'))
             self.median_button.setEnabled(False)
 
         self.export_csv_button.setEnabled(True)

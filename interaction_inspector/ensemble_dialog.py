@@ -21,11 +21,12 @@ from .ensemble_widgets import (
     _FREQ_ROLE, _KIND_ROLE, _ROW_ROLE, _STATUS_ROLE,
 )
 from .trajectory_reader import TrajectoryReader
-from .theme import PluginTheme, PANEL_STYLE, host_background
-from .controls import (install_control_style, ChevronSpinBox, ChevronDoubleSpinBox,
+from .theme import PluginTheme, apply_dialog_theme, host_background
+from .controls import (ChevronSpinBox, ChevronDoubleSpinBox, StyledCheckBox,
                        TargetComboBox, ActionButton, line_icon)
-from .fluent import install_fluent
-from .i18n import is_default_language, is_live_retranslating, retranslate_widget_tree
+from .dialog_kit import apply_table_header_style, configure_dialog, make_menu
+from .export_io import copy_pixmap_to_clipboard
+from .i18n import is_default_language, is_live_retranslating, retranslate_widget_tree, tr
 from .ui_widgets import _VirtualTableModel, _VirtualTableWidget, _color_brush
 
 
@@ -135,11 +136,7 @@ def _table(columns):
     model = _EnsembleContactsModel(columns)
     table = _VirtualTableWidget(model)
     model.setParent(table)
-    table.verticalHeader().setDefaultSectionSize(30)
-    header = table.horizontalHeader()
-    header_style = QtWidgets.QStyleFactory.create('Fusion')
-    header_style.setParent(header)
-    header.setStyle(header_style)
+    header = apply_table_header_style(table, row_height=30, background_key='raised', hide_vertical=True, no_frame=False)
     header.setStretchLastSection(False)
     return table
 
@@ -212,11 +209,7 @@ class EnsembleDialog(QtWidgets.QDialog):
     def __init__(self, parent=None, selection_a='', selection_b='', settings=None,
                  water_selection=None, overlap_mode='auto', theme=None):
         super().__init__(parent)
-        self.setObjectName('iiSettings')
-        self.setWindowTitle('多构象接触统计')
-        self.setModal(False)
-        self.resize(1280, 860)
-        self.setMinimumSize(720, 480)
+        self.setProperty('_ii_explicit_i18n', True)
         self.selection_a, self.selection_b = str(selection_a), str(selection_b)
         self.settings = dict(settings or {})
         self.water_selection, self.overlap_mode = water_selection, overlap_mode
@@ -261,50 +254,30 @@ class EnsembleDialog(QtWidgets.QDialog):
             last_state = 1
         self._detected_states = last_state
 
-        outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(16, 12, 16, 12)
-        outer.setSpacing(8)
+        scaffold = configure_dialog(
+            self,
+            '多构象接触统计',
+            size=(1280, 860),
+            min_size=(720, 480),
+            object_name='iiEnsemble',
+            margins=(16, 12, 16, 12),
+            spacing=8,
+            modal=False,
+            build_header=False,
+            on_language_change=self._on_language_change,
+        )
+        outer = scaffold.layout
 
-        # --- Header bar: brand + title + A/B identity pills + primary actions ---
+        # --- Header bar: brand + title + primary actions; row 2: A/B pills + drawers ---
         heading = QtWidgets.QHBoxLayout()
-        heading.setSpacing(8)
+        heading.setSpacing(6)
         dot = QtWidgets.QLabel()
         dot.setObjectName('iiBrandDot')
         heading.addWidget(dot)
         title = QtWidgets.QLabel('多构象接触统计')
         title.setObjectName('iiHeading')
         heading.addWidget(title)
-
-        cap_a = _selection_caption(self.selection_a)
-        cap_b = _selection_caption(self.selection_b)
-        self.badge_a = QtWidgets.QLabel('A · {}'.format(cap_a))
-        self.badge_a.setObjectName('iiA')
-        self.badge_a.setTextFormat(QtCore.Qt.PlainText)
-        self.badge_a.setToolTip('A：' + self.selection_a)
-        self.badge_a.setMaximumWidth(240)
-        self.badge_a.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
-        arrow_lbl = QtWidgets.QLabel('↔')
-        arrow_lbl.setObjectName('iiMuted')
-        self.badge_b = QtWidgets.QLabel('B · {}'.format(cap_b))
-        self.badge_b.setObjectName('iiB')
-        self.badge_b.setTextFormat(QtCore.Qt.PlainText)
-        self.badge_b.setToolTip('B：' + self.selection_b)
-        self.badge_b.setMaximumWidth(240)
-        self.badge_b.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
-        heading.addWidget(self.badge_a)
-        heading.addWidget(arrow_lbl)
-        heading.addWidget(self.badge_b)
         heading.addStretch(1)
-
-        self.target_button = ActionButton('目标详情')
-        self.target_button.setCheckable(True)
-        self.target_button.setAutoDefault(False)
-        self.target_button.setObjectName('iiTextAction')
-        heading.addWidget(self.target_button)
-        self.scope_button = ActionButton('分析范围')
-        self.scope_button.setCheckable(True)
-        self.scope_button.setAutoDefault(False)
-        heading.addWidget(self.scope_button)
         self.run_button = ActionButton('分析构象')
         self.run_button.setObjectName('iiRun')
         self.run_button.setAutoDefault(False)
@@ -315,6 +288,40 @@ class EnsembleDialog(QtWidgets.QDialog):
         heading.addWidget(self.run_button)
         heading.addWidget(self.cancel_button)
         outer.addLayout(heading)
+
+        context_bar = QtWidgets.QHBoxLayout()
+        context_bar.setSpacing(6)
+        cap_a = _selection_caption(self.selection_a)
+        cap_b = _selection_caption(self.selection_b)
+        self.badge_a = QtWidgets.QLabel('A · {}'.format(cap_a))
+        self.badge_a.setObjectName('iiA')
+        self.badge_a.setTextFormat(QtCore.Qt.PlainText)
+        self.badge_a.setToolTip('A：' + self.selection_a)
+        self.badge_a.setMinimumWidth(0)
+        self.badge_a.setMaximumWidth(220)
+        self.badge_a.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        arrow_lbl = QtWidgets.QLabel('↔')
+        arrow_lbl.setObjectName('iiMuted')
+        self.badge_b = QtWidgets.QLabel('B · {}'.format(cap_b))
+        self.badge_b.setObjectName('iiB')
+        self.badge_b.setTextFormat(QtCore.Qt.PlainText)
+        self.badge_b.setToolTip('B：' + self.selection_b)
+        self.badge_b.setMinimumWidth(0)
+        self.badge_b.setMaximumWidth(220)
+        self.badge_b.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        context_bar.addWidget(self.badge_a, 1)
+        context_bar.addWidget(arrow_lbl)
+        context_bar.addWidget(self.badge_b, 1)
+        context_bar.addStretch(1)
+        self.target_button = ActionButton('目标详情')
+        self.target_button.setCheckable(True)
+        self.target_button.setAutoDefault(False)
+        context_bar.addWidget(self.target_button)
+        self.scope_button = ActionButton('范围 1–{} · 步长 1 ▾'.format(last_state))
+        self.scope_button.setCheckable(True)
+        self.scope_button.setAutoDefault(False)
+        context_bar.addWidget(self.scope_button)
+        outer.addLayout(context_bar)
 
         # Canonical plain-text context label kept updated for callers/accessibility
         self.context_label = QtWidgets.QLabel('A：{}  ↔  B：{}'.format(cap_a, cap_b))
@@ -353,7 +360,7 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.target_details.hide()
         self.target_button.toggled.connect(self.target_details.setVisible)
 
-        # --- Collapsible Scope Bar with Quick Presets ---
+        # --- Collapsible Scope Bar with Quick Presets (collapsed by default) ---
         self.scope_widget = QtWidgets.QFrame()
         self.scope_widget.setObjectName('iiContextCard')
         scope_layout = QtWidgets.QHBoxLayout(self.scope_widget)
@@ -372,13 +379,13 @@ class EnsembleDialog(QtWidgets.QDialog):
             scope_layout.addWidget(spin)
         self.scope_preview = QtWidgets.QLabel('')
         self.scope_preview.setObjectName('iiMuted')
-        scope_layout.addWidget(self.scope_preview)
-        scope_layout.addStretch(1)
+        self.scope_preview.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        scope_layout.addWidget(self.scope_preview, 1)
         self.preset_button = QtWidgets.QToolButton()
         self.preset_button.setObjectName('iiFilterButton')
         self.preset_button.setText('采样预设')
         self.preset_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-        self.preset_menu = QtWidgets.QMenu(self.preset_button)
+        self.preset_menu = make_menu(self.preset_button)
         self.preset_menu.addAction('全部构象（步长 1）', lambda: self._apply_scope_preset('all'))
         self.preset_menu.addAction('前 100 构象（快速预览）', lambda: self._apply_scope_preset('first100'))
         self.preset_menu.addAction('均匀采样约 100 帧', lambda: self._apply_scope_preset('sample100'))
@@ -387,38 +394,39 @@ class EnsembleDialog(QtWidgets.QDialog):
         scope_layout.addWidget(self.preset_button)
         outer.addWidget(self.scope_widget)
         self.scope_button.toggled.connect(self.scope_widget.setVisible)
-        self.scope_button.setChecked(True)
+        self.scope_widget.hide()
+        self.scope_button.setChecked(False)
         self._update_scope_preview()
 
-        # --- 4 KPI Summary Cards ---
+        # --- Compact 1-row KPI Strip (34-42px) ---
         kpi_row = QtWidgets.QHBoxLayout()
         kpi_row.setSpacing(8)
         self.kpi_values = {}
         self.kpi_subs = {}
         self._kpi_cards = []
         kpi_specs = (
-            ('valid', '有效构象 / 采样总数', 'ok', '待分析'),
-            ('groups', '筛选接触组 / 总计', 'accent', '按残基对 × 类型 × 证据'),
-            ('stable', '高频稳定接触（≥ 50%）', 'side_a', '尚未统计'),
-            ('active', '每帧活跃接触（Mean ± SD）', 'text', '尚未统计'),
+            ('valid', '有效构象 / 采样总数', 'ok', '待分析', 3),
+            ('groups', '筛选接触组 / 总计', 'accent', '按残基对 × 类型 × 证据', 3),
+            ('stable', '高频稳定接触（≥ 50%）', 'side_a', '尚未统计', 3),
+            ('active', '每帧活跃接触（Mean ± SD）', 'text', '尚未统计', 3),
         )
-        for key, caption, role, sub_default in kpi_specs:
+        for key, caption, role, sub_default, weight in kpi_specs:
             card = QtWidgets.QFrame()
             card.setObjectName('iiKpiCard')
             card.setMinimumWidth(0)
-            cl = QtWidgets.QVBoxLayout(card)
-            cl.setContentsMargins(10, 7, 10, 7)
-            cl.setSpacing(2)
+            card.setMinimumHeight(34)
+            card.setMaximumHeight(42)
+            cl = QtWidgets.QHBoxLayout(card)
+            cl.setContentsMargins(6, 4, 6, 4)
+            cl.setSpacing(4)
             lbl = QtWidgets.QLabel(caption)
             lbl.setObjectName('iiKpiLabel')
             lbl.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-            val_row = QtWidgets.QHBoxLayout()
-            val_row.setContentsMargins(0, 0, 0, 0)
-            val_row.setSpacing(6)
             val = QtWidgets.QLabel('—')
             val.setObjectName('iiKpiValue_' + role)
-            val.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-            val_row.addWidget(val, 1)
+            val.setSizePolicy(QtWidgets.QSizePolicy.Maximum, QtWidgets.QSizePolicy.Fixed)
+            cl.addWidget(lbl, 1)
+            cl.addWidget(val)
             if key == 'valid':
                 self.na_jump_button = QtWidgets.QPushButton('')
                 self.na_jump_button.setObjectName('iiWarnPill')
@@ -426,14 +434,12 @@ class EnsembleDialog(QtWidgets.QDialog):
                 self.na_jump_button.setToolTip('点击查看异常 NA 构象详情')
                 self.na_jump_button.clicked.connect(self._jump_to_invalid_frames)
                 self.na_jump_button.hide()
-                val_row.addWidget(self.na_jump_button)
-            sub = QtWidgets.QLabel(sub_default)
+                cl.addWidget(self.na_jump_button)
+            sub = QtWidgets.QLabel(sub_default, card)
             sub.setObjectName('iiKpiSub')
-            sub.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-            cl.addWidget(lbl)
-            cl.addLayout(val_row)
-            cl.addWidget(sub)
-            kpi_row.addWidget(card, 1)
+            sub.hide()
+            card.setToolTip(tr(caption) + '\n' + tr(sub_default))
+            kpi_row.addWidget(card, weight)
             self.kpi_values[key] = val
             self.kpi_subs[key] = sub
             self._kpi_cards.append(card)
@@ -460,13 +466,16 @@ class EnsembleDialog(QtWidgets.QDialog):
         status_row.addWidget(self.message, 1)
         outer.addLayout(status_row)
 
-        # --- Global Shared Filter Bar (drives ALL 4 tabs simultaneously) ---
+        # --- Global Shared Filter Bar (2 compact lines so minWidth <= 720px) ---
         self.filter_frame = QtWidgets.QFrame()
         self.filter_frame.setObjectName('iiGlobalFilterBar')
-        fbar = QtWidgets.QHBoxLayout(self.filter_frame)
-        fbar.setContentsMargins(8, 5, 8, 5)
-        fbar.setSpacing(6)
+        fcol = QtWidgets.QVBoxLayout(self.filter_frame)
+        fcol.setContentsMargins(8, 5, 8, 5)
+        fcol.setSpacing(5)
 
+        fbar = QtWidgets.QHBoxLayout()
+        fbar.setContentsMargins(0, 0, 0, 0)
+        fbar.setSpacing(6)
         self.residue_search = QtWidgets.QLineEdit()
         self.residue_search.setObjectName('iiSearchEdit')
         self.residue_search.setPlaceholderText('搜索残基 / 链（如 TYR、A:60）…')
@@ -474,18 +483,6 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.residue_search.setMinimumWidth(90)
         self.residue_search.textChanged.connect(self._on_filter_changed)
         fbar.addWidget(self.residue_search, 1)
-
-        self.type_filters = {}
-        for kind in KIND_ORDER:
-            btn = QtWidgets.QPushButton(SHORT_KIND_LABELS[kind])
-            btn.setObjectName('iiTypeChip')
-            btn.setCheckable(True)
-            btn.setChecked(True)
-            btn.setProperty('kind', kind)
-            btn.setToolTip('显示 / 隐藏{}接触'.format(KINDS[kind]))
-            btn.toggled.connect(self._on_filter_changed)
-            fbar.addWidget(btn)
-            self.type_filters[kind] = btn
 
         self.evidence_filter = TargetComboBox()
         self.evidence_filter.setProperty('compact', True)
@@ -520,17 +517,51 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.reset_filter_button.setEnabled(False)
         self.reset_filter_button.clicked.connect(self.reset_filters)
         fbar.addWidget(self.reset_filter_button)
+        fcol.addLayout(fbar)
+
+        chip_bar = QtWidgets.QHBoxLayout()
+        chip_bar.setContentsMargins(0, 0, 0, 0)
+        chip_bar.setSpacing(5)
+        self.type_filters = {}
+        for kind in KIND_ORDER:
+            btn = QtWidgets.QPushButton(SHORT_KIND_LABELS[kind])
+            btn.setObjectName('iiTypeChip')
+            btn.setCheckable(True)
+            btn.setChecked(True)
+            btn.setProperty('kind', kind)
+            btn.setToolTip('显示 / 隐藏{}接触'.format(KINDS[kind]))
+            btn.toggled.connect(self._on_filter_changed)
+            chip_bar.addWidget(btn)
+            self.type_filters[kind] = btn
+        chip_bar.addStretch(1)
+        fcol.addLayout(chip_bar)
         outer.addWidget(self.filter_frame)
 
         # --- 4-Tab Workbench ---
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setObjectName('iiResultPages')
 
-        # Tab 0: 汇报画板 (Left: Wide Report Canvas | Right: Distance Drawer + Chart Options)
+        # Tab 0: 汇报画板 (Left: Wide Report Canvas | Right: Toggleable Distance Drawer + Chart Options)
         self.chart_tab = QtWidgets.QWidget()
         chart_layout = QtWidgets.QHBoxLayout(self.chart_tab)
         chart_layout.setContentsMargins(0, 8, 0, 0)
-        chart_layout.setSpacing(12)
+        chart_layout.setSpacing(10)
+
+        left_chart_pane = QtWidgets.QWidget()
+        left_chart_layout = QtWidgets.QVBoxLayout(left_chart_pane)
+        left_chart_layout.setContentsMargins(0, 0, 0, 0)
+        left_chart_layout.setSpacing(4)
+        chart_bar = QtWidgets.QHBoxLayout()
+        chart_bar.setContentsMargins(0, 0, 0, 0)
+        chart_bar.addStretch(1)
+        self.chart_options_button = QtWidgets.QPushButton('图表选项')
+        self.chart_options_button.setObjectName('iiSecondaryBtn')
+        self.chart_options_button.setProperty('compact', True)
+        self.chart_options_button.setCheckable(True)
+        self.chart_options_button.setChecked(True)
+        self.chart_options_button.setToolTip('展开或收起右侧单接触距离演变与图表选项栏')
+        chart_bar.addWidget(self.chart_options_button)
+        left_chart_layout.addLayout(chart_bar)
 
         self.report_scroll = QtWidgets.QScrollArea()
         self.report_scroll.setObjectName('iiReportPreviewScroll')
@@ -542,7 +573,8 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.report_canvas.row_selected.connect(self._select_report_row)
         self.report_canvas.frame_double_clicked.connect(self._jump_to_state_index)
         self.report_scroll.setWidget(self.report_canvas)
-        chart_layout.addWidget(self.report_scroll, 1)
+        left_chart_layout.addWidget(self.report_scroll, 1)
+        chart_layout.addWidget(left_chart_pane, 1)
 
         self.chart_options_scroll = QtWidgets.QScrollArea()
         self.chart_options_scroll.setObjectName('iiReportOptionsScroll')
@@ -550,8 +582,8 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.chart_options_scroll.setWidgetResizable(True)
         self.chart_options_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.chart_options_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.chart_options_scroll.setMinimumWidth(215)
-        self.chart_options_scroll.setMaximumWidth(296)
+        self.chart_options_scroll.setFixedWidth(296)
+        self.chart_options_button.toggled.connect(self.chart_options_scroll.setVisible)
 
         options_widget = self.chart_options = QtWidgets.QWidget()
         options_widget.setObjectName('iiReportOptions')
@@ -586,7 +618,7 @@ class EnsembleDialog(QtWidgets.QDialog):
             ('chart_total_check', '叠加总接触曲线', True),
             ('chart_unified_check', '紧凑融合视图', True),
         ):
-            control = QtWidgets.QCheckBox(text)
+            control = StyledCheckBox(text)
             control.setChecked(checked)
             setattr(self, attr, control)
             options_layout.addWidget(control)
@@ -608,7 +640,7 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.chart_background.setToolTip('仅调整图表画布和导出背景；插件界面继续使用 PyMOL 侧栏背景。')
         options_layout.addWidget(self.chart_background)
 
-        self.time_axis_check = QtWidgets.QCheckBox('使用时间轴 / ns')
+        self.time_axis_check = StyledCheckBox('使用时间轴 / ns')
         self.time_axis_check.setToolTip('仅用于按时间顺序排列的轨迹；请填写原始相邻帧的实际间隔，不能由帧数推断总时长。')
         options_layout.addWidget(self.time_axis_check)
 
@@ -694,7 +726,8 @@ class EnsembleDialog(QtWidgets.QDialog):
         hmap_bar.addStretch(1)
         legend_lbl = QtWidgets.QLabel('实色块：符合判据 · 边框块：候选 · 斜纹：NA 构象（首列冻结）')
         legend_lbl.setObjectName('iiMuted')
-        hmap_bar.addWidget(legend_lbl)
+        legend_lbl.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        hmap_bar.addWidget(legend_lbl, 1)
         hmap_layout.addLayout(hmap_bar)
         self.heatmap = VirtualHeatmapTable(base_theme)
         self.heatmap.doubleClicked.connect(lambda index: self._activate_cell(index.row(), index.column()))
@@ -740,7 +773,6 @@ class EnsembleDialog(QtWidgets.QDialog):
         hl.setSpacing(8)
         hl_title = QtWidgets.QLabel('三维热点图例（受体残基接触出现率）：')
         hl_title.setObjectName('iiStepTitle')
-        hl_title.setStyleSheet('font-size:12px;')
         hl.addWidget(hl_title)
         zero_chip = QtWidgets.QLabel('■ 0% 未接触（半透浅灰）')
         zero_chip.setObjectName('iiMuted')
@@ -788,24 +820,31 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.chart_export_button.setObjectName('iiExport')
         self.chart_export_button.clicked.connect(self.export_chart)
         footer.addWidget(self.chart_export_button)
+        self.close_button = ActionButton('关闭')
+        self.close_button.setObjectName('iiSecondaryBtn')
+        self.close_button.clicked.connect(self.close)
+        footer.addWidget(self.close_button)
         outer.addLayout(footer)
 
-        install_control_style(self)
-        install_fluent(self)
         self.set_theme(base_theme)
         self._set_busy(False)
-        from .i18n import install_live_i18n
-        self.setProperty('_ii_explicit_i18n', True)
-        install_live_i18n(self, self._update_report)
+        scaffold.finalize()
+
+    def _on_language_change(self):
+        self._update_scope_preview()
+        self._update_kpis()
+        self._update_report()
 
     # --- Scope helpers ---
     def _update_scope_preview(self, *_):
         first, last, stride = self.first_state.value(), self.last_state.value(), self.stride.value()
         if first > last:
-            self.scope_preview.setText('起始大于终止')
+            self.scope_preview.setText(tr('起始大于终止'))
+            self.scope_button.setText(tr('范围 {}–{} · 步长 {} ▾'.format(first, last, stride)))
             return
         count = ((last - first) // stride) + 1
-        self.scope_preview.setText('预计采样 {} 个构象（已载入 {}）'.format(count, self._detected_states))
+        self.scope_preview.setText(tr('预计采样 {} 个构象（已载入 {}）'.format(count, self._detected_states)))
+        self.scope_button.setText(tr('范围 {}–{} · 步长 {} ▾'.format(first, last, stride)))
 
     def _apply_scope_preset(self, mode):
         total = max(1, self._detected_states)
@@ -826,7 +865,6 @@ class EnsembleDialog(QtWidgets.QDialog):
     # --- Theme styling ---
     def set_theme(self, theme):
         self.theme = theme
-        self.setPalette(theme.palette(self.palette()))
         values = theme.values
         chip_css = []
         for kind in KIND_ORDER:
@@ -838,28 +876,10 @@ class EnsembleDialog(QtWidgets.QDialog):
         extra_css = (
             'QHeaderView {background:%(raised)s;}'
             'QTableWidget {gridline-color:%(border)s;background:%(base)s;alternate-background-color:%(surface)s;}'
-            'QWidget#iiReportOptions {background:%(base)s;border-left:1px solid %(border)s;}'
-            'QWidget#iiReportOptionsViewport,QWidget#iiReportPreviewViewport,QWidget#iiReportTimeOptions {background:%(base)s;color:%(text)s;}'
             'QScrollArea {background:%(base)s;border:0;}'
-            'QCheckBox {color:%(text)s;spacing:7px;background:transparent;font-size:12px;}'
-            'QFrame#iiGlobalFilterBar {background:%(surface)s;border:1px solid %(border)s;border-radius:8px;}'
-            'QLineEdit#iiSearchEdit {background:%(base)s;color:%(text)s;border:1px solid %(border)s;border-radius:6px;min-height:24px;max-height:24px;padding:0 8px;font-size:12px;}'
-            'QLineEdit#iiSearchEdit:focus {border-color:%(accent)s;}'
-            'QPushButton#iiTypeChip {background:%(base)s;color:%(muted)s;border:1px solid %(divider)s;border-radius:11px;min-height:22px;max-height:22px;padding:0 8px;font-size:11px;font-weight:600;}'
-            'QPushButton#iiTypeChip:hover {border-color:%(border_strong)s;color:%(text)s;}'
-            'QPushButton#iiSubTabPill {background:%(surface)s;color:%(muted)s;border:1px solid %(border)s;border-radius:12px;min-height:24px;max-height:24px;padding:0 10px;font-size:12px;font-weight:500;}'
-            'QPushButton#iiSubTabPill:checked {background:%(selected)s;color:%(select_ink)s;border-color:%(accent)s;font-weight:600;}'
-            'QFrame#iiDistanceCard {background:%(surface)s;border:1px solid %(border)s;border-radius:8px;}'
-            'QLabel#iiDistPair {font-size:12px;font-weight:600;color:%(text)s;}'
-            'QFrame#iiMiniStat {background:%(base)s;border:1px solid %(divider)s;border-radius:6px;}'
-            'QLabel#iiMiniStatLabel {font-size:11px;color:%(muted)s;}'
-            'QLabel#iiMiniStatValue {font-size:11px;font-weight:600;color:%(text)s;}'
-            'QPushButton#iiDistAction {background:%(raised)s;color:%(text)s;border:1px solid %(border)s;border-radius:6px;min-height:24px;max-height:24px;padding:0 8px;font-size:12px;font-weight:500;}'
-            'QPushButton#iiDistAction:hover {background:%(hover)s;border-color:%(accent_border)s;}'
-            'QPushButton#iiDistAction:disabled {background:%(base)s;color:%(disabled_ink)s;border-color:%(divider)s;}'
             'QPushButton:checked {background:%(selected)s;color:%(select_ink)s;border-color:%(accent)s;}'
-        ) % values
-        self.setStyleSheet(PANEL_STYLE.substitute(values) + extra_css + ''.join(chip_css))
+        ) % values + ''.join(chip_css)
+        apply_dialog_theme(self, theme, extra_qss=extra_css)
         self.chart_export_button.setIcon(line_icon('export', values['button_ink']))
         self.chart_export_button.setProperty('monochromeIcon', True)
 
@@ -875,14 +895,7 @@ class EnsembleDialog(QtWidgets.QDialog):
         self.report_canvas.set_theme(theme)
         self.distance_panel.set_theme(theme)
 
-        for table in (self.contacts, self.heatmap, self.frames):
-            header = table.horizontalHeader()
-            palette = theme.palette(header.palette())
-            palette.setColor(QtGui.QPalette.Window, QtGui.QColor(values['raised']))
-            palette.setColor(QtGui.QPalette.Base, QtGui.QColor(values['raised']))
-            header.setPalette(palette)
-            header.viewport().setPalette(palette)
-            header.viewport().setAutoFillBackground(True)
+        apply_table_header_style(self.contacts, theme, row_height=30, background_key='raised', hide_vertical=True, no_frame=False)
         self.heatmap.set_theme(theme)
         self.frames.set_theme(theme)
         self.contacts.viewport().update()
@@ -1214,9 +1227,14 @@ class EnsembleDialog(QtWidgets.QDialog):
             self.kpi_subs['active'].setText('当前筛选范围每有效帧活跃数')
 
         # Update Frame Status tab filter counts
-        self.frames_all_btn.setText('全部 ({})'.format(total))
-        self.frames_valid_btn.setText('仅有效 ({})'.format(valid))
-        self.frames_invalid_btn.setText('仅异常 NA ({})'.format(invalid))
+        self.frames_all_btn.setText(tr('全部 ({})'.format(total)))
+        self.frames_valid_btn.setText(tr('仅有效 ({})'.format(valid)))
+        self.frames_invalid_btn.setText(tr('仅异常 NA ({})'.format(invalid)))
+        if len(self._kpi_cards) == 4:
+            self._kpi_cards[0].setToolTip(tr('有效构象 / 采样总数') + '\n' + tr(self.kpi_subs['valid'].text()))
+            self._kpi_cards[1].setToolTip(tr('筛选接触组 / 总计') + '\n' + tr(self.kpi_subs['groups'].text()))
+            self._kpi_cards[2].setToolTip(tr('高频稳定接触（≥ 50%）') + '\n' + tr(self.kpi_subs['stable'].text()))
+            self._kpi_cards[3].setToolTip(tr('每帧活跃接触（Mean ± SD）') + '\n' + tr(self.kpi_subs['active'].text()))
 
     def _render(self, *_):
         if self.statistics is None:
@@ -1350,11 +1368,11 @@ class EnsembleDialog(QtWidgets.QDialog):
                 self.report_canvas.set_data(self._chart_model)
             self.chart_export_button.setEnabled(not self._busy and bool(panels))
             self.copy_chart_button.setEnabled(not self._busy and bool(panels))
-            self.heatmap_note.setText('曲线含全部 {} 组筛选接触；排行／分布显示前 {} 组。NA 不计入分母。'.format(
-                len(self._display_rows), min(self.chart_top_n.value(), len(self._display_rows))))
-            self.heatmap_note.setToolTip(
+            self.heatmap_note.setText(tr('曲线含全部 {} 组筛选接触；排行／分布显示前 {} 组。NA 不计入分母。'.format(
+                len(self._display_rows), min(self.chart_top_n.value(), len(self._display_rows)))))
+            self.heatmap_note.setToolTip(tr(
                 '接触组 = 残基对 × 类型 × 证据状态。图表为逐帧统计的可视化；'
-                '完整 CSV／JSON 不受当前筛选或前 N 组限制。双击分布区间或热图出现格可定位三维接触。')
+                '完整 CSV／JSON 不受当前筛选或前 N 组限制。双击分布区间或热图出现格可定位三维接触。'))
         except (ValueError, TypeError, KeyError) as error:
             self._chart_model_key = self._chart_model = None
             self.report_canvas.set_data(None)
@@ -1442,8 +1460,9 @@ class EnsembleDialog(QtWidgets.QDialog):
             return False
         try:
             image = self.report_canvas.render_image(dpi=220)
-            QtWidgets.QApplication.clipboard().setImage(image)
-            self.message.setText('已复制汇报图到剪贴板（{} × {} px），可直接 Ctrl+V 粘贴。'.format(image.width(), image.height()))
+            if not copy_pixmap_to_clipboard(image):
+                raise RuntimeError('无法写入系统剪贴板。')
+            self.message.setText(tr('已复制汇报图到剪贴板（{} × {} px），可直接 Ctrl+V 粘贴。'.format(image.width(), image.height())))
             return True
         except Exception as error:
             self.message.setText('复制图表失败：' + str(error))

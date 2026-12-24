@@ -409,6 +409,7 @@ class FingerprintDialogTests(unittest.TestCase):
         headings = [label for label in d.evidence_pane.findChildren(QtWidgets.QLabel)
             if label not in (d.cell_caption, d.measure)]
         controls += [('heading_' + str(i), label) for i, label in enumerate(headings)]
+        d.more_button.setChecked(True)
         for expanded in (False, True):
             d.more_button.setChecked(expanded)
             for width, height in ((850, 600), (760, 570)):
@@ -432,12 +433,9 @@ class FingerprintDialogTests(unittest.TestCase):
                         rectangles.append((name, rectangle))
                     self.assertGreater(d.evidence.viewport().height(), 0)
                     for widget in (d.measure, d.locate_button):
-                        d.evidence_scroll.ensureWidgetVisible(widget, 0, 0)
-                        self.pump()
-                        viewport = d.evidence_scroll.viewport()
-                        visible = QtCore.QRect(widget.mapTo(viewport, QtCore.QPoint()), widget.size())
-                        self.assertTrue(viewport.rect().contains(visible),
-                                        (widget.objectName() or widget.text(), visible, viewport.rect()))
+                        visible = QtCore.QRect(widget.mapTo(d.evidence_pane, QtCore.QPoint()), widget.size())
+                        self.assertTrue(d.evidence_pane.rect().contains(visible),
+                                        (widget.objectName() or widget.text(), visible, d.evidence_pane.rect()))
 
 
 if __name__ == '__main__':
