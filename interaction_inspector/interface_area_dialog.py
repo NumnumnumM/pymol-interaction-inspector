@@ -220,15 +220,15 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
 
     def _fit_table_columns(self):
         header = self.table.horizontalHeader()
-        header.setMinimumSectionSize(48)
+        header.setMinimumSectionSize(44)
         if self.table.rowCount() > 0:
             self.table.resizeColumnsToContents()
         fm = header.fontMetrics()
-        min_widths = (56, 130, 120, 120, 118, 136)
+        min_widths = (50, 114, 108, 108, 110, 126)
         for col, base_w in enumerate(min_widths):
             item = self.table.horizontalHeaderItem(col)
             label = tr(item.text()) if item is not None else ''
-            text_w = fm.horizontalAdvance(label) + 24 if label else 0
+            text_w = fm.horizontalAdvance(label) + 18 if label else 0
             cur_w = self.table.columnWidth(col) if self.table.rowCount() > 0 else 0
             self.table.setColumnWidth(col, max(base_w, text_w, cur_w))
 

@@ -472,7 +472,7 @@ class SceneExportDialog(QtWidgets.QDialog):
             modal=False,
         )
         self.setWindowTitle("导出三维图片与脚本")
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(500)
         layout = scaffold.layout
         form = QtWidgets.QFormLayout()
         form.setHorizontalSpacing(12)

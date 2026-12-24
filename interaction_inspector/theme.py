@@ -469,6 +469,9 @@ QPushButton#iiTextAction, QToolButton#iiTextAction {
     min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
     font-size:${font_small}px; border-radius:5px;
 }
+QToolButton#iiTextAction[iconOnly="true"] {
+    padding:0px; min-width:${compact_inner_h}px;
+}
 QPushButton#iiTextAction:hover, QToolButton#iiTextAction:hover {color:$text; background:$hover;}
 QPushButton#iiTextAction:checked {background:$selected; color:$select_ink;}
 QToolButton#iiViewButton {
