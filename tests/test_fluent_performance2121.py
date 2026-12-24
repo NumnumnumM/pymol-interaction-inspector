@@ -1,4 +1,5 @@
 """Runtime event-dispatch overhead, opaque-corner menu factory, dialog_kit, and export_io tests."""
+import importlib.util
 import os
 from pathlib import Path
 import tempfile
@@ -12,7 +13,7 @@ os.environ.setdefault("II_DISABLE_SETTINGS_PERSISTENCE", "1")
 
 try:
     from interaction_inspector.qt_compat import QtCore, QtGui, QtWidgets
-    from interaction_inspector import controls, dialog_kit, export_io, fluent
+    from interaction_inspector import controls, dialog_kit, export_io
     from interaction_inspector.theme import PANEL_STYLE, PluginTheme
     from interaction_inspector.ui import Inspector
 except ImportError:
@@ -46,11 +47,10 @@ class RuntimeFoundationPerformanceTests(unittest.TestCase):
         widget.setAttribute(QtCore.Qt.WA_DontShowOnScreen)
         return widget
 
-    def test_fluent_shim_is_noop_and_plugin_and_foreign_mouse_move_dispatch_is_fast(self):
-        self.assertFalse(fluent.animations_enabled())
-        panel = self._track(QtWidgets.QWidget())
-        self.assertIsNone(fluent.install_fluent(panel))
-        self.assertIsNone(controls.install_control_style(panel))
+    def test_legacy_filters_removed_and_plugin_and_foreign_mouse_move_dispatch_is_fast(self):
+        self.assertIsNone(importlib.util.find_spec("interaction_inspector.fluent"))
+        self.assertFalse(hasattr(controls, "install_control_style"))
+        self.assertFalse(hasattr(controls, "ChevronStyle"))
 
         bare_btn = self._track(QtWidgets.QPushButton("Run"))
         bare_btn.show()

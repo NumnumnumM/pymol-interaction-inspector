@@ -836,7 +836,7 @@
     "恢复全部类型，并清除符合判据或候选的证据筛选。": "Restore all interaction types and clear matched/candidate filters.",
     "更多类型、证据筛选和判定范围": "More types, evidence filters, and applicability",
     "点击显示或隐藏这类接触和三维标注。": "Click to show or hide these contacts and 3D labels.",
-    "单击只看这些记录，再次单击恢复原筛选。": "Click to filter to these records; click again to clear.",
+    "单击只看这些记录，再次单击恢复原筛选。": "Click to filter to these records; click again to restore.",
     "没有成功完成的参考配体。": "No completed reference ligand available.",
     "缺少完整的受体原子快照，无法核对共同受体。": "Complete receptor atom snapshot missing; cannot verify shared receptor.",
     "受体选区的原子身份不完整，无法比较。": "Incomplete receptor atom identities; cannot compare.",
@@ -1832,7 +1832,21 @@
     "查看图例与说明": "View Legend and Notes",
     "图例与说明": "Legend and Notes",
     "打开图表选项": "Open Chart Options",
-    "收起图表选项": "Hide Chart Options"
+    "收起图表选项": "Hide Chart Options",
+    "编号来源用于建立受体位点对应，不代表标准答案；可在“位点对应与核查”标签页修改。": "Numbering source is used to map receptor sites and is not a reference answer; change it in the 'Site Mapping and Audit' tab.",
+    "导出当前筛选的二维残基关系图为 PNG 或 SVG 矢量图": "Export the filtered 2D residue contact map as PNG or vector SVG",
+    "展开或收起右侧单接触距离演变与图表选项栏": "Show or hide the right-side contact distance and chart options panel",
+    "SVG 矢量图 (*.svg)": "SVG Vector Image (*.svg)",
+    "无法保存图片": "Unable to save image",
+    "无法保存 SVG": "Unable to save SVG",
+    "保存当前设置并立即重新分析": "Save current settings and re-analyze immediately",
+    "无法保存图表": "Unable to save chart",
+    "无法保存配体图": "Unable to save ligand diagram",
+    "无法编码配体图 PNG。": "Unable to encode ligand diagram PNG.",
+    "无法写入系统剪贴板。": "Unable to copy to system clipboard.",
+    "完整 CSV／JSON 不受当前筛选或前 N 组限制。双击分布区间或热图出现格可定位三维接触。": "Full CSV/JSON exports are not limited by active filters or top N. Double-click a timeline bin or heatmap hit to locate in 3D.",
+    "本次分析的原子数": "Atom counts in this analysis",
+    "点击在 PyMOL 中三维定位该异常近距对": "Click to locate this close contact pair in PyMOL 3D"
   },
   "patterns": [
     [
@@ -3162,6 +3176,10 @@
     [
       "^范围\\s*(\\d+)\\s*[–-]\\s*(\\d+)(.*)$",
       "Range \\1–\\2\\3"
+    ],
+    [
+      "^(.+?)\\s*·\\s*(.+?)\\s+(\\d+)\\s*条$",
+      "\\1 · \\2 (\\3)"
     ]
   ],
   "phrases": [

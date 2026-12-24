@@ -312,11 +312,6 @@ class ActionButton(QtWidgets.QPushButton):
             self.style().drawPrimitive(QtWidgets.QStyle.PE_FrameFocusRect, focus, painter, self)
 
 
-def install_control_style(widget, theme=None):
-    """Transitional Stage A no-op stub; Stage B removes remaining call sites."""
-    return None
-
-
 @lru_cache(maxsize=128)
 def _line_icon_cached(name, color, size):
     icon = QtGui.QIcon()

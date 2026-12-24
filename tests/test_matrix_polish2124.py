@@ -11,7 +11,6 @@ try:
     from pymol.Qt import QtCore, QtGui, QtWidgets
     from interaction_inspector.fingerprint_matrix import TypedFingerprintTable
     from interaction_inspector.comparison_details_panel import ComparisonDetailsPanel
-    from interaction_inspector.controls import install_control_style
     from interaction_inspector.theme import PluginTheme, PANEL_STYLE
 except ImportError:
     QtWidgets = None
@@ -167,7 +166,6 @@ class MatrixPolishTests(unittest.TestCase):
         toolbar = panel.take_toolbar()
         tabs.setCornerWidget(toolbar, QtCore.Qt.TopRightCorner)
         toolbar.show()
-        install_control_style(tabs)
         self.show(tabs, (900, 210))
         selected = []
         panel.feature_selected.connect(selected.append)

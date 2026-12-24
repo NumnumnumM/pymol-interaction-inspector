@@ -38,7 +38,7 @@ def prepare_menu(menu, theme=None):
 
 
 def make_menu(parent=None, theme=None, title=None):
-    """Create a themed QMenu with opaque-corner attributes (replaces FluentController._prepare_menu)."""
+    """Create a themed QMenu with opaque popup corner attributes."""
     menu = QtWidgets.QMenu(title, parent) if title is not None else QtWidgets.QMenu(parent)
     return prepare_menu(menu, theme=theme)
 
