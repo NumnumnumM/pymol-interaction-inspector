@@ -551,7 +551,7 @@ class DiagramExportDialog(QtWidgets.QDialog):
         controls_card.setMinimumWidth(0)
         self.controls_card=controls_card
         card_layout=QtWidgets.QVBoxLayout(controls_card)
-        card_layout.setContentsMargins(14, 12, 14, 12)
+        card_layout.setContentsMargins(14, 10, 14, 10)
         card_layout.setSpacing(10)
         form=QtWidgets.QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)

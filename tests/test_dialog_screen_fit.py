@@ -328,6 +328,31 @@ class DialogScreenFitTests(unittest.TestCase):
         outer = QtCore.QRect(dock.x(), dock.y(), dock.width() + fl + fr, dock.height() + ft + fb)
         self.assertTrue(small.contains(outer))
 
+    def test_ensemble_hotspot_legend_note_is_unclipped_at_1280x660(self):
+        panel, _result = self._build_panel_with_result()
+        rect = QtCore.QRect(0, 0, 1280, 660)
+        for lang in ("zh_CN", "en_US"):
+            with self.subTest(lang=lang):
+                set_language(lang, persist=False)
+                dlg = self._track(EnsembleDialog(panel, selection_a="sf_rec", selection_b="sf_lig", theme=self.theme))
+                dlg._ii_screen_fitter.available_rect = rect
+                dlg.hotspot_legend_bar.show()
+                dlg.show()
+                self.pump(6)
+                self._assert_fits_rect(
+                    f"EnsembleDialog_hotspot_{lang}",
+                    dlg,
+                    rect,
+                    check_width_strict=(self.app.platformName().lower() != "offscreen"),
+                )
+                note = dlg.hotspot_note_label
+                self.assertTrue(note.wordWrap())
+                needed_h = note.heightForWidth(note.width()) if note.hasHeightForWidth() else note.sizeHint().height()
+                self.assertGreaterEqual(note.height(), needed_h)
+                if self.app.platformName().lower() != "offscreen":
+                    self.assertGreaterEqual(note.width(), note.fontMetrics().horizontalAdvance(note.text()))
+                dlg.close()
+
 
 if __name__ == "__main__":
     unittest.main()
