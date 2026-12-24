@@ -263,7 +263,7 @@ def present_panel(factory):
         return dock.widget()
 
     if _standalone is None:
-        _standalone = QtWidgets.QDockWidget("相互作用分析")
+        _standalone = QtWidgets.QDockWidget(tr("相互作用分析"))
         _standalone.setObjectName(DOCK_NAME)
         _standalone.setWidget(factory())
         _add_title_bar(_standalone)

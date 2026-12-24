@@ -1,4 +1,4 @@
-"""3D focus-view, render synchronization, and enlarged evidence review mixin."""
+"""3D focus-view and GL label synchronization mixin."""
 
 import weakref
 
@@ -6,13 +6,18 @@ from pymol import cmd
 
 from . import bridge
 from .controls import line_icon
-from .evidence import EvidencePanel
-from .qt_compat import QtCore, QtGui, QtWidgets
-from .ui_widgets import KINDS, _RowNavigation, _short_residue
+from .i18n import tr
+
+
+def _set_tr_prop(widget, key, zh_text, setter):
+    rendered = tr(zh_text)
+    widget.setProperty("_ii_src_" + key, zh_text)
+    widget.setProperty("_ii_last_" + key, rendered)
+    setter(rendered)
 
 
 class FocusMixin:
-    """Coordinate 3D PyMOL focus display, GL label sync, and review dialog."""
+    """Coordinate 3D PyMOL focus display and GL label synchronization."""
 
     def _attach_focus_render(self):
         """Refresh captions after PyMOL consumes pending camera motion.
@@ -105,18 +110,18 @@ class FocusMixin:
 
     def _update_locate_buttons(self):
         can_return = self._overview is not None and self._focused_key == self._current_key()
-        self.locate.setText("返回" if can_return else "定位")
-        self.locate.setAccessibleName("返回总览" if can_return else "三维定位")
-        self.locate.setToolTip("恢复定位前的三维视角" if can_return else "在三维视窗中定位当前接触")
-        if self._source_stale:
-            self.locate.setToolTip("结构已变化，旧快照无法用于三维定位。请重新分析。")
+        _set_tr_prop(self.locate, "text", "返回" if can_return else "定位", self.locate.setText)
+        _set_tr_prop(self.locate, "acc", "返回总览" if can_return else "三维定位", self.locate.setAccessibleName)
+        tip = (
+            "结构已变化，旧快照无法用于三维定位。请重新分析。"
+            if self._source_stale
+            else ("恢复定位前的三维视角" if can_return else "在三维视窗中定位当前接触")
+        )
+        _set_tr_prop(self.locate, "tip", tip, self.locate.setToolTip)
         if self.theme is not None:
             self.locate.setIcon(line_icon("return" if can_return else "locate",
                                           self.theme.values["accent"], 14))
         self.locate.setEnabled(not self._source_stale and not self._busy)
-        if self.review_dialog is not None:
-            self.review_locate.setText("返回原视图" if can_return else "在三维中定位")
-            self.review_locate.setEnabled(bool(self.active_indices) and not self._source_stale and not self._busy)
 
     def _return_to_overview(self):
         if self._overview is None:
@@ -136,7 +141,7 @@ class FocusMixin:
             self._overview = self._focused_key = self._focused_index = None
             self._focused_indices = ()
             self._detach_focus_render()
-            self.display_timer.setInterval(450)
+            self.display_timer.setInterval(1000)
             self._update_locate_buttons()
             self._remember_workspace_action()
 
@@ -188,83 +193,3 @@ class FocusMixin:
         if self.tabs.currentWidget() is self.ligand_diagram:
             self.ligand_diagram.select_source(index, as_pair=False)
         self._locate(toggle=False)
-
-    def _fill_review_list(self):
-        self.review_list.blockSignals(True)
-        try:
-            self.review_list.clear()
-            for i in self.visible_indices:
-                row = self.result["interactions"][i]
-                kind = KINDS[row["type"]][0]
-                text = "{} ↔ {}\n{}{}   {:.2f} Å".format(
-                    _short_residue(row["a_residue"]), _short_residue(row["b_residue"]),
-                    "候选" if row["status"] == "candidate" else "", kind, row["distance"])
-                item = QtWidgets.QListWidgetItem(text)
-                icon = QtGui.QPixmap(8, 8)
-                icon.fill(QtCore.Qt.transparent)
-                painter = QtGui.QPainter(icon)
-                painter.setRenderHint(QtGui.QPainter.Antialiasing)
-                painter.setPen(QtCore.Qt.NoPen)
-                painter.setBrush(QtGui.QColor(KINDS[row["type"]][1]))
-                painter.drawEllipse(1, 1, 6, 6)
-                painter.end()
-                item.setIcon(QtGui.QIcon(icon))
-                item.setToolTip(row["a_residue"] + " ↔ " + row["b_residue"])
-                self.review_list.addItem(item)
-        finally:
-            self.review_list.blockSignals(False)
-
-    def _review_changed(self, position, toggle=False):
-        if not 0 <= position < len(self.visible_indices):
-            return
-        index = self.visible_indices[position]
-        if self.tabs.currentWidget() is self.contacts:
-            self.contacts.blockSignals(True)
-            self.contacts.setCurrentCell(position, 0)
-            self.contacts.blockSignals(False)
-        else:
-            self.tabs.blockSignals(True)
-            self.tabs.setCurrentWidget(self.summary)
-            self.tabs.blockSignals(False)
-            self.summary.select_source(index)
-        self._set_evidence([index], index)
-        self._locate(toggle)
-
-    def open_review(self):
-        if not self.active_indices:
-            return
-        if self.review_dialog is None:
-            self.review_dialog = QtWidgets.QDialog(self)
-            self.review_dialog.setObjectName("iiReview")
-            self.review_dialog.setWindowTitle("相互作用 · 证据审阅")
-            self.review_dialog.resize(860, 600)
-            layout = QtWidgets.QVBoxLayout(self.review_dialog)
-            layout.setContentsMargins(16, 16, 16, 14)
-            layout.setSpacing(10)
-            self.review_list = QtWidgets.QListWidget()
-            self.review_list.setObjectName("iiReviewList")
-            self.review_list.setAccessibleName("已筛选接触")
-            self.review_detail = EvidencePanel(self.review_dialog)
-            self.review_detail.set_theme(self.theme)
-            self.review_detail.row_changed.connect(self._choose_evidence)
-            self._navigation.append(_RowNavigation(self.review_list, self._review_changed))
-            split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
-            split.setChildrenCollapsible(False)
-            split.addWidget(self.review_list)
-            split.addWidget(self.review_detail)
-            split.setSizes([250, 560])
-            layout.addWidget(split, 1)
-            self.review_locate = QtWidgets.QPushButton("在三维中定位")
-            self.review_locate.setObjectName("iiRun")
-            self.review_locate.clicked.connect(self.locate_current)
-            layout.addWidget(self.review_locate, 0, QtCore.Qt.AlignRight)
-            self._fill_review_list()
-            from .i18n import install_live_i18n
-            install_live_i18n(self.review_dialog)
-        self._set_evidence(self.active_indices, self.current_index, self._pair_selected)
-        from .i18n import is_default_language, retranslate_widget_tree
-        if not is_default_language():
-            retranslate_widget_tree(self.review_dialog)
-        self.review_dialog.show()
-        self.review_dialog.raise_()
-        self.review_dialog.activateWindow()

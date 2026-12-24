@@ -1,12 +1,11 @@
-"""Type filters with a flat strip or a menu-only presentation."""
+"""Type filters with a dynamic single-row strip or a menu-only presentation."""
 
 from collections import Counter
-from string import Template
 
+from .dialog_kit import make_menu, prepare_menu
+from .i18n import get_language, tr
 from .qt_compat import QtCore, QtGui, QtWidgets
-
-from .i18n import is_default_language, is_live_retranslating, retranslate_widget_tree, tr
-from .theme import PluginTheme
+from .theme import PANEL_STYLE, PluginTheme
 
 
 _SHORT_NAMES = {
@@ -15,52 +14,19 @@ _SHORT_NAMES = {
     "halogen_bond": "卤键", "metal_coordination": "金属配位",
 }
 
-_STYLE = Template("""
-QPushButton#iiKind, QPushButton#iiKindAll, QToolButton#iiKindMore {
-    border:1px solid $divider; border-radius:11px; background:$surface;
-    color:$text; padding:0 8px; min-height:22px; max-height:22px;
-    font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-    font-size:12px; font-weight:500;
-}
-QPushButton#iiMenuKind, QPushButton#iiEvidenceFilter, QToolButton#iiScope {
-    border:0; border-radius:4px; background:transparent;
-    color:$text; padding:4px;
-    font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-    font-size:13px; font-weight:400;
-}
-QPushButton#iiKind:hover, QPushButton#iiKindAll:hover, QToolButton#iiKindMore:hover {
-    background:$hover; border-color:$border_strong;
-}
-QPushButton#iiMenuKind:hover, QPushButton#iiEvidenceFilter:hover, QToolButton#iiScope:hover {
-    background:$hover;
-}
-QToolButton#iiKindMore {
-    border:1px dashed $border; border-radius:11px; color:$muted; background:$surface; padding:2px 7px;
-}
-QToolButton#iiKindMore:hover {
-    background:$hover; color:$text; border-color:$border_strong;
-}
-QToolButton#iiKindMore::menu-indicator {image:none; width:0; height:0;}
-QPushButton#iiKind[excluded="true"] {
-    background:transparent; border-color:$divider; color:$muted;
-}
-QPushButton#iiMenuKind[excluded="true"] {
-    color:$muted;
-}
-QPushButton#iiKindAll:checked {
-    background:$accent_bg; border-color:$accent_border; color:$text; font-weight:600;
-}
-QPushButton#iiEvidenceFilter:checked {
-    background:$selected; color:$select_ink; font-weight:600;
-}
-QPushButton#iiEvidenceFilter, QToolButton#iiScope {
-    font-size:12px;
-}
-QWidget#iiTypeMenu {background:transparent; color:$text;}
-QLabel#iiTypeMenuHeading {color:$muted; padding:4px 4px 8px; font-size:12px; font-weight:600;}
-QWidget#iiTypeMenu QPushButton#iiKindAll {text-align:left; padding:5px 8px; border-radius:5px; border:0; background:transparent;}
-QWidget#iiTypeMenu QPushButton#iiKindAll:checked {background:$selected; color:$select_ink;}
-""")
+
+def _inherits_root_qss(widget):
+    win = widget.window()
+    return win is not None and win is not widget and (
+        win.objectName() == "iiPanel" or bool(win.property("iiDialog"))
+    )
+
+
+def _set_tr_prop(widget, key, zh_text, setter):
+    rendered = tr(zh_text)
+    widget.setProperty("_ii_src_" + key, zh_text)
+    widget.setProperty("_ii_last_" + key, rendered)
+    setter(rendered)
 
 
 def _dot(color):
@@ -88,32 +54,34 @@ class CompactCards(QtWidgets.QWidget):
         self.on_type, self.on_evidence, self.on_all = on_type, on_evidence, on_all
         self.filters, self.menu_filters = {}, {}
         self.evidence_buttons, self.scope_buttons = {}, {}
+        self._active_kinds = list(self._order[:3])
         self._primary = []
-        self._rows = []
-        self._pattern = ()
+        self._pattern = None
         self._evidence_filter = None
+        self._theme = None
+        self._last_result_token = None
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-        self.stack = QtWidgets.QVBoxLayout(self)
-        self.stack.setContentsMargins(0, 0, 0, 0)
-        self.stack.setSpacing(3)
-        self.stack.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
+
+        self.row_layout = QtWidgets.QHBoxLayout(self)
+        self.row_layout.setContentsMargins(0, 0, 0, 0)
+        self.row_layout.setSpacing(5)
+        self.row_layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
+
         self.all_button = QtWidgets.QPushButton("全部", self)
         self.all_button.setObjectName("iiKindAll")
         self.all_button.setCheckable(True)
         self.all_button.setToolTip("恢复全部类型，并清除符合判据或候选的证据筛选。")
         self.all_button.clicked.connect(self._show_all)
+
         self.more = QtWidgets.QToolButton(self)
         self.more.setObjectName("iiKindMore")
         self.more.setText("更多")
         self.more.setAccessibleName("更多类型、证据筛选和判定范围")
         self.more.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+
         # A second, external tool button may present this menu. Keep ownership
         # with the cards so moving the trigger never changes its lifetime.
-        self.menu = QtWidgets.QMenu(self)
-        self.menu.setAttribute(QtCore.Qt.WA_TranslucentBackground, False)
-        self.menu.setAttribute(QtCore.Qt.WA_NoSystemBackground, False)
-        self.menu.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        self.menu.setAutoFillBackground(True)
+        self.menu = make_menu(self, theme)
         self.more.setMenu(self.menu)
         body = self.menu_body = QtWidgets.QWidget()
         body.setObjectName("iiTypeMenu")
@@ -130,10 +98,11 @@ class CompactCards(QtWidgets.QWidget):
         else:
             self.menu_all_button = QtWidgets.QPushButton("恢复全部类型", body)
             self.menu_all_button.setObjectName("iiKindAll")
-            self.menu_all_button.setMinimumHeight(28)
             self.menu_all_button.setToolTip("恢复全部类型，并清除符合判据或候选的证据筛选。")
             self.menu_all_button.clicked.connect(self._show_all)
             contents.addWidget(self.menu_all_button)
+            self.row_layout.addWidget(self.all_button)
+
         for kind in self._order:
             label, color = kinds[kind]
             icon = _dot(color)
@@ -146,6 +115,8 @@ class CompactCards(QtWidgets.QWidget):
             button.setIconSize(QtCore.QSize(7, 7))
             button.toggled.connect(lambda visible, k=kind: self._type_changed(k, visible))
             self.filters[kind] = button
+            if not self.popup_only:
+                self.row_layout.addWidget(button)
             row = QtWidgets.QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(5)
@@ -173,57 +144,35 @@ class CompactCards(QtWidgets.QWidget):
             row.addWidget(scope)
             self.scope_buttons[kind] = scope
             contents.addLayout(row)
+
+        if not self.popup_only:
+            self.row_layout.addWidget(self.more)
+            self.row_layout.addStretch(1)
         menu_body = QtWidgets.QWidgetAction(self.menu)
         menu_body.setDefaultWidget(body)
         self.menu.addAction(menu_body)
         self.set_theme(theme or PluginTheme(self.palette().window().color().name()))
         self.show_result(None)
 
-    def _chip_rules(self):
-        if self._theme is None:
-            return ""
-        v = self._theme.values
-        rules = [
-            "QPushButton#iiKind {border-radius:11px; padding:2px 8px; min-height:20px; "
-            "font-family:\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",sans-serif; "
-            "font-size:12px; font-weight:500;}"
-        ]
-        for kind in self._order:
-            ink, bg, border = self._theme.category_tint(self.kinds[kind][1])
-            rules.append(
-                'QPushButton#iiKind[kind="%s"] {border:1px solid %s; background:%s; color:%s;}\n'
-                'QPushButton#iiKind[kind="%s"]:hover {background:%s; border-color:%s;}\n'
-                'QPushButton#iiKind[kind="%s"][excluded="true"] {background:transparent; border:1px solid %s; color:%s;}'
-                % (kind, border, bg, ink, kind, v["hover"], ink, kind, v["divider"], v["muted"])
-            )
-        return "\n".join(rules)
-
     def set_theme(self, theme):
         self._theme = theme
-        self.setPalette(theme.palette(self.palette()))
-        self.menu.setPalette(theme.palette(self.menu.palette()))
+        pal = theme.palette(self.palette())
+        self.setPalette(pal)
+        prepare_menu(self.menu, theme)
         self.menu_body.setPalette(theme.palette(self.menu_body.palette()))
-        sheet = _STYLE.substitute(theme.values)
-        sheet += "\nQWidget#iiTypeMenu QPushButton#iiMenuKind {text-align:left; padding:4px 6px;}"
-        self.setStyleSheet(sheet + "\n" + self._chip_rules())
-        self.menu.setStyleSheet(sheet + "\nQMenu {background:%s; color:%s; border:1px solid %s; border-radius:0; padding:8px;}" %
-                               (theme.values["surface"], theme.values["text"], theme.values["border"]))
+        # Zero per-widget setStyleSheet calls when hosted inside Inspector/Dialog;
+        # standalone instances apply the unified root PANEL_STYLE once.
+        if not _inherits_root_qss(self):
+            sheet = PANEL_STYLE.substitute(theme.values)
+            self.setStyleSheet(sheet)
+            self.menu.setStyleSheet(sheet)
         for kind in self._order:
             dot_icon = _dot(theme.category(self.kinds[kind][1]))
             self.filters[kind].setIcon(dot_icon)
             self.menu_filters[kind].setIcon(dot_icon)
             self.filters[kind].update()
-        controls = ([self.all_button, self.more]
-                    + ([self.menu_all_button] if self.menu_all_button is not None else [])
-                    + list(self.menu_filters.values()) + list(self.evidence_buttons.values())
-                    + list(self.scope_buttons.values()))
-        for control in controls:
-            control.setStyleSheet(sheet)
-            control.setPalette(theme.palette(control.palette()))
-            control.style().unpolish(control)
-            control.style().polish(control)
-            control.update()
         self._align_popup_columns()
+        self._pattern = None
         self._reflow()
 
     def _align_popup_columns(self):
@@ -236,7 +185,8 @@ class CompactCards(QtWidgets.QWidget):
             button.setFixedWidth(max(40, width))
         scope_w = max(
             [button.fontMetrics().horizontalAdvance(tr("未评估")) + 8]
-            + [button.fontMetrics().horizontalAdvance(button.text()) + 8 for button in self.scope_buttons.values() if button.text()]
+            + [button.fontMetrics().horizontalAdvance(button.text()) + 8
+               for button in self.scope_buttons.values() if button.text()]
         )
         for button in self.scope_buttons.values():
             policy = button.sizePolicy()
@@ -257,7 +207,6 @@ class CompactCards(QtWidgets.QWidget):
         for button in (self.filters[kind], self.menu_filters[kind]):
             if button.property("excluded") == excluded and button.font().strikeOut() == excluded:
                 continue
-            button.ensurePolished()
             button.setProperty("excluded", excluded)
             font = button.font()
             font.setStrikeOut(excluded)
@@ -288,17 +237,33 @@ class CompactCards(QtWidgets.QWidget):
         self._update_all()
 
     def _update_all(self):
-        self.all_button.setChecked(self._evidence_filter is None and all(button.isChecked() for button in self.filters.values()))
+        self.all_button.setChecked(
+            self._evidence_filter is None and all(button.isChecked() for button in self.filters.values())
+        )
 
     def show_result(self, result, evidence_filter=None):
+        lang = get_language()
+        checked_state = tuple(self.filters[k].isChecked() for k in self._order)
+        token = (
+            id(result) if result is not None else None,
+            len(result["interactions"]) if result is not None else 0,
+            evidence_filter,
+            lang,
+            checked_state,
+        )
+        if token == self._last_result_token:
+            return
+        self._last_result_token = token
         self._evidence_filter = evidence_filter
         counts = Counter((r["type"], r["status"]) for r in result["interactions"]) if result else Counter()
         scopes = result.get("applicability", {}) if result else {}
         totals = {kind: counts[kind, "matched"] + counts[kind, "candidate"] for kind in self._order}
-        self._primary = [kind for kind in self._order if totals[kind] > 0][:3] if result else list(self._order[:3])
-        hidden_count = len(self._order) - len(self._primary)
-        self.more.setText("+{}".format(hidden_count) if hidden_count > 0 else "更多")
-        self.all_button.setText("全部 {}".format(sum(totals.values())) if result else "全部")
+        self._active_kinds = (
+            [kind for kind in self._order if totals[kind] > 0]
+            if result else list(self._order[:3])
+        )
+        all_zh = "全部 {}".format(sum(totals.values())) if result else "全部"
+        _set_tr_prop(self.all_button, "text", all_zh, self.all_button.setText)
         self.setEnabled(result is not None)
         for kind, button in self.filters.items():
             label = self.kinds[kind][0]
@@ -307,41 +272,48 @@ class CompactCards(QtWidgets.QWidget):
             reasons = [item["message"] for item in scope.get("reasons", [])]
             matched, candidate = counts[kind, "matched"], counts[kind, "candidate"]
             show_counts = result is not None and status != "unavailable"
-            button.setText("{} {}".format(_SHORT_NAMES[kind], totals[kind]) if show_counts else _SHORT_NAMES[kind])
+            chip_zh = "{} {}".format(_SHORT_NAMES[kind], totals[kind]) if show_counts else _SHORT_NAMES[kind]
+            _set_tr_prop(button, "text", chip_zh, button.setText)
             summary = label
             if result is not None:
                 summary += (" · 符合判据 {} 条，候选 {} 条".format(matched, candidate) if show_counts else " · 未评估")
             tip = "\n".join([summary, "点击显示或隐藏这类接触和三维标注。"] + reasons)
-            button.setAccessibleName("显示或隐藏" + summary)
-            button.setToolTip(tip)
+            _set_tr_prop(button, "acc", "显示或隐藏" + summary, button.setAccessibleName)
+            _set_tr_prop(button, "tip", tip, button.setToolTip)
             mirror = self.menu_filters[kind]
             with QtCore.QSignalBlocker(mirror):
                 mirror.setChecked(button.isChecked())
-            mirror.setText("{} {}".format(label, totals[kind]) if show_counts else label + (" · 未评估" if result else ""))
-            mirror.setAccessibleName(button.accessibleName())
-            mirror.setToolTip(tip)
+            mirror_zh = "{} {}".format(label, totals[kind]) if show_counts else label + (" · 未评估" if result else "")
+            _set_tr_prop(mirror, "text", mirror_zh, mirror.setText)
+            _set_tr_prop(mirror, "acc", "显示或隐藏" + summary, mirror.setAccessibleName)
+            _set_tr_prop(mirror, "tip", tip, mirror.setToolTip)
             self._mark_excluded(kind, button.isChecked())
             scope_button = self.scope_buttons[kind]
             caption = {"unavailable": "未评估", "limited": "受限"}.get(status, "说明")
-            scope_button.setText(caption)
-            scope_button.setAccessibleName(label + " · " + caption + "，查看原因")
-            scope_button.setToolTip("\n".join([label + " · " + caption] + reasons))
+            _set_tr_prop(scope_button, "text", caption, scope_button.setText)
+            _set_tr_prop(scope_button, "acc", label + " · " + caption + "，查看原因", scope_button.setAccessibleName)
+            _set_tr_prop(scope_button, "tip", "\n".join([label + " · " + caption] + reasons), scope_button.setToolTip)
             scope_button.setVisible(bool(reasons))
-            for state, caption, number in (("matched", "符合", matched), ("candidate", "候选", candidate)):
+            for state, cap, number in (("matched", "符合", matched), ("candidate", "候选", candidate)):
                 badge = self.evidence_buttons.get((kind, state))
                 if badge is not None:
                     badge.setVisible(show_counts)
                     badge.setChecked(evidence_filter == (kind, state))
-                    badge.setText("{} {}".format(caption, number))
-                    description = "{} · {} {} 条".format(label, "符合判据" if state == "matched" else caption, number)
-                    badge.setAccessibleName(description)
-                    badge.setToolTip(description + "\n单击只看这些记录，再次单击恢复原筛选。")
+                    _set_tr_prop(badge, "text", "{} {}".format(cap, number), badge.setText)
+                    description = "{} · {} {} 条".format(label, "符合判据" if state == "matched" else cap, number)
+                    _set_tr_prop(badge, "acc", description, badge.setAccessibleName)
+                    _set_tr_prop(badge, "tip", description + "\n单击只看这些记录，再次单击恢复原筛选。", badge.setToolTip)
         self._update_all()
-        if not is_default_language() and not is_live_retranslating():
-            retranslate_widget_tree(self)
-        else:
-            self._align_popup_columns()
-            self._reflow()
+        self._align_popup_columns()
+        self._pattern = None
+        self._reflow()
+
+    def _measure_button(self, button, extra_icon=0):
+        button.setMinimumWidth(0)
+        button.setMaximumWidth(16777215)
+        fm = button.fontMetrics()
+        text_w = fm.horizontalAdvance(button.text()) + extra_icon + 20
+        return max(button.sizeHint().width(), text_w)
 
     def _reflow(self):
         if self.popup_only:
@@ -352,43 +324,62 @@ class CompactCards(QtWidgets.QWidget):
                 button.hide()
             self.updateGeometry()
             return
-        widgets = [self.all_button] + [self.filters[kind] for kind in self._primary] + [self.more]
-        for button in widgets:
-            button.ensurePolished()
-            extra = 14 if not button.icon().isNull() else 0
-            button.setFixedWidth(button.fontMetrics().horizontalAdvance(button.text()) + extra + 18)
-        rows, row, width = [], [], 0
-        budget = max(180, self.width())
-        for button in widgets:
-            needed = button.width() + (5 if row else 0)
-            if row and width + needed > budget:
-                rows.append(row)
-                row, width = [], 0
-            row.append(button)
-            width += button.width() + (5 if len(row) > 1 else 0)
-        rows.append(row)
-        pattern = tuple(tuple(id(button) for button in row) for row in rows)
+
+        budget = max(200, self.width())
+        spacing = self.row_layout.spacing()
+        all_w = self._measure_button(self.all_button)
+        self.all_button.setFixedWidth(all_w)
+
+        candidates = list(self._active_kinds)
+        chip_widths = {k: self._measure_button(self.filters[k], extra_icon=14) for k in candidates}
+
+        # Dynamically fit as many non-zero chips as fit cleanly on 1 single row.
+        shown = []
+        used = all_w
+        total_kinds = len(self._order)
+        for idx, kind in enumerate(candidates):
+            rem = total_kinds - (idx + 1)
+            more_w = 0
+            if rem > 0:
+                more_txt = "+{}".format(rem)
+                more_w = max(self.more.fontMetrics().horizontalAdvance(more_txt) + 18, 36)
+            extra_gap = spacing if more_w else 0
+            w = chip_widths[kind]
+            if used + spacing + w + extra_gap + more_w <= budget:
+                shown.append(kind)
+                used += spacing + w
+            else:
+                break
+
+        hidden_count = total_kinds - len(shown)
+        more_text = "+{}".format(hidden_count) if hidden_count > 0 else ""
+        pattern = (tuple(shown), more_text, all_w, tuple(chip_widths[k] for k in shown))
         if pattern == self._pattern:
             return
         self._pattern = pattern
-        for existing in self._rows:
-            while existing.count():
-                existing.takeAt(0)
-            self.stack.removeItem(existing)
-            existing.deleteLater()
+        self._primary = shown
+
+        shown_set = set(shown)
         for kind, button in self.filters.items():
-            button.setVisible(kind in self._primary)
-        self._rows = []
-        for buttons in rows:
-            layout = QtWidgets.QHBoxLayout()
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(5)
-            for button in buttons:
-                layout.addWidget(button)
-            layout.addStretch()
-            self.stack.addLayout(layout)
-            self._rows.append(layout)
+            vis = kind in shown_set
+            if vis:
+                button.setFixedWidth(chip_widths[kind])
+            button.setVisible(vis)
+
+        if hidden_count > 0:
+            self.more.setText(more_text)
+            more_w = self._measure_button(self.more)
+            self.more.setFixedWidth(more_w)
+            self.more.setVisible(True)
+        else:
+            self.more.setVisible(False)
         self.updateGeometry()
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(120, max(24, self.all_button.sizeHint().height()))
+
+    def sizeHint(self):
+        return QtCore.QSize(240, max(24, self.all_button.sizeHint().height()))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

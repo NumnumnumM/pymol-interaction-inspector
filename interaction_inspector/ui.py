@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from html import escape
+from string import Template
 from time import monotonic
 import weakref
 
@@ -24,12 +25,12 @@ from .structure_guard import check_signature
 from .selection_filter import read_selection, matching_indices
 from .targets import TargetSelectionComboBox, target_options
 from .diagnostics import AtomFilterDialog
-from .fluent import install_fluent
-from .controls import ActionButton, TargetComboBox, install_control_style, line_icon
+from .dialog_kit import make_menu, prepare_menu
+from .controls import ActionButton, StyledCheckBox, TargetComboBox, line_icon
 from .report import export_result  # Re-exported for ExportMixin compatibility.
 from .workspace_ui import WorkspaceMixin
 from .workspaces import SourceVisibility, workspace_identity, workspace_title
-from .theme import DOCK_STYLE, PANEL_STYLE, PluginTheme, host_background
+from .theme import CONTROL_HEIGHT, DOCK_STYLE, PANEL_STYLE, PluginTheme, host_background
 from .about import AboutDialog
 from .project_ui import ProjectMixin
 from .advanced_tools import AnalysisToolsMixin
@@ -51,9 +52,120 @@ from .ui_widgets import (
 )
 
 
+_SHELL_EXTRA_QSS = Template("""
+QCheckBox#iiAutoExclude {color:$muted; font-size:${font_small}px; spacing:6px;}
+QWidget#iiViewNavigation {background:transparent;}
+QFrame#iiSegTrack {background:$canvas; border:1px solid $divider; border-radius:7px;}
+QPushButton#iiViewChoice {
+    background:transparent; color:$muted; font-size:${font_small}px;
+    border:0; border-radius:5px; min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 8px;
+}
+QPushButton#iiViewChoice:hover:!checked {color:$text; background:$hover;}
+QPushButton#iiViewChoice:checked {
+    background:$raised; color:$text; font-weight:600; border:1px solid $border;
+}
+QPushButton#iiViewChoice:disabled {color:$disabled_ink; background:transparent; border:0;}
+QToolButton#iiViewButton {
+    background:$surface; color:$text; font-size:${font_small}px;
+    border:1px solid $border; border-radius:6px;
+    min-height:${compact_inner_h}px; max-height:${compact_inner_h}px; padding:0 20px 0 8px;
+}
+QToolButton#iiViewButton:hover {color:$text; background:$hover; border-color:$border_strong;}
+QToolButton#iiViewButton:disabled {color:$disabled_ink; background:$base; border-color:$divider;}
+QWidget#iiFilterSummary {background:transparent;}
+QLabel#iiFilterSummaryText {background:transparent; color:$muted; font-size:${font_small}px;}
+QPushButton#iiFilterReset {
+    background:transparent; color:$accent; border:0; border-radius:5px;
+    padding:2px 8px; font-size:${font_small}px; font-weight:600;
+}
+QPushButton#iiFilterReset:hover {background:$hover; color:$text;}
+QPushButton#iiFilterReset:disabled {color:$disabled_ink;}
+QTreeWidget#iiPairTree {
+    background:$canvas; color:$text; border:1px solid $divider; border-radius:8px;
+    font-size:${font_body}px; font-weight:400;
+}
+QTreeWidget#iiPairTree::item {padding:5px 4px; border:0;}
+QTreeWidget#iiPairTree::item:hover {background:$hover;}
+QTreeWidget#iiPairTree::item:selected, QTreeWidget#iiPairTree::item:selected:!active,
+QTreeWidget#iiPairTree::branch:selected {background:$selected; color:$select_ink;}
+QWidget#evidenceSummary {background:transparent; border:0;}
+QWidget#evidenceSummary QLabel {
+    background:transparent; border:0; color:$text; font-size:${font_body}px; font-weight:400;
+}
+QWidget#evidenceSummary QLabel#summaryValue {font-size:${font_metric}px; font-weight:600;}
+QWidget#evidenceSummary QLabel#summaryCaption {font-size:${font_small}px; color:$muted;}
+QWidget#evidenceSummary QLabel#summaryEndpoint {font-size:${font_body}px; font-weight:500;}
+QFrame#evidenceSideA {
+    background:$base; border:1px solid $divider; border-left:3px solid $side_a; border-radius:6px;
+}
+QFrame#evidenceSideB {
+    background:$base; border:1px solid $divider; border-left:3px solid $side_b; border-radius:6px;
+}
+QFrame#evidenceSideA QLabel#evidenceCaption {color:$side_a;}
+QFrame#evidenceSideB QLabel#evidenceCaption {color:$side_b;}
+QWidget#evidenceSaltGrid {border:0; background:transparent;}
+QWidget#evidenceSaltGrid QLabel#saltDistance {font-size:${font_metric}px; font-weight:600; color:$text;}
+QWidget#evidenceSaltGrid QLabel#saltResidue {font-size:${font_body}px; font-weight:600; color:$text;}
+QWidget#evidenceSaltGrid QLabel#saltMuted {font-size:${font_small}px; color:$muted;}
+QWidget#iiWarningsPage {background:transparent;}
+""")
+
+
+def _set_tr_prop(obj, key, zh_text, setter):
+    rendered = tr(zh_text)
+    obj.setProperty("_ii_src_" + key, zh_text)
+    obj.setProperty("_ii_last_" + key, rendered)
+    setter(rendered)
+
+
 def _contact_tooltip(row, title, a, b):
     measurement, rule = _readings(row)
     return "{}\n{} ↔ {}\n{} Å  ·  {}".format(title, a, b, measurement, rule)
+
+
+class _WarningsPage(QtWidgets.QWidget):
+    """Warnings tab embedding the interactive clash table above structured diagnostics."""
+
+    def __init__(self, on_clash_clicked, parent=None):
+        super().__init__(parent)
+        self.setObjectName("iiWarningsPage")
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.clash_panel = QtWidgets.QFrame(self)
+        self.clash_panel.setObjectName("iiContextCard")
+        clash_layout = QtWidgets.QVBoxLayout(self.clash_panel)
+        clash_layout.setContentsMargins(8, 6, 8, 6)
+        clash_layout.setSpacing(4)
+        self.clash_title = QtWidgets.QLabel("空间冲突 / 异常近距（< 1.5 Å · 单击在三维中定位）", self.clash_panel)
+        self.clash_title.setObjectName("iiStepTitle")
+        clash_layout.addWidget(self.clash_title)
+        self.clash_table = _table(("A 原子", "B 原子", "距离 / Å"))
+        self.clash_table.setMaximumHeight(130)
+        self.clash_table.cellClicked.connect(on_clash_clicked)
+        self.clash_table.cellDoubleClicked.connect(on_clash_clicked)
+        clash_layout.addWidget(self.clash_table)
+        self.clash_panel.hide()
+        layout.addWidget(self.clash_panel)
+        self.browser = QtWidgets.QTextBrowser(self)
+        self.browser.setObjectName("iiWarnings")
+        self.browser.setReadOnly(True)
+        self.browser.setOpenLinks(False)
+        self.browser.setFrameShape(QtWidgets.QFrame.NoFrame)
+        layout.addWidget(self.browser, 1)
+
+    def setHtml(self, html):
+        return self.browser.setHtml(html)
+
+    def toHtml(self):
+        return self.browser.toHtml()
+
+    def toPlainText(self):
+        return self.browser.toPlainText()
+
+    def clear(self):
+        return self.browser.clear()
+
 
 _window = None
 
@@ -63,6 +175,9 @@ def _release_uncommitted(prepared):
 
 
 class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, ProjectMixin, WorkspaceMixin, QtWidgets.QWidget):
+    _WIDE_BREAKPOINT = 760
+    _MIN_EXPANDED_EVIDENCE_H = 180
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("iiPanel")
@@ -80,8 +195,14 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.visible_indices = []
         self.active_indices = []
         self._pair_selected = False
-        self._evidence_height = QtCore.QSettings("PyMOL", "Interaction Inspector").value(
-            "evidenceHeight", 0, type=int)
+        self._evidence_height = 0
+        if self._persistence_enabled():
+            raw_eh = self._preferences_store().value("evidenceHeight", 0)
+            try:
+                eh = int(raw_eh)
+                self._evidence_height = eh if eh >= self._MIN_EXPANDED_EVIDENCE_H else 0
+            except (TypeError, ValueError):
+                self._evidence_height = 0
         self._overview = None
         self._focus_render_hook = None
         self._focus_render_busy = False
@@ -90,7 +211,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._focused_index = None
         self._focused_indices = ()
         self._refreshing_results = False
-        self.review_dialog = None
+        self._last_i18n_diagram_token = None
         self.atom_filter_dialog = None
         self.scene_export_dialog = None
         self.diagram_export_dialog = None
@@ -130,9 +251,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             panel = owner()
             if panel is not None:
                 panel._cancel_on_destroy()
-        # A slot bound to the object being destroyed can be disconnected by
-        # Qt before destroyed is emitted. This weak callback restores the
-        # viewport even when a plugin host deletes the panel directly.
         self._destroy_cleanup = cleanup_destroyed
         self.destroyed.connect(cleanup_destroyed)
         QtWidgets.QApplication.instance().aboutToQuit.connect(self._cancel_on_destroy)
@@ -140,6 +258,11 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.debounce.setSingleShot(True)
         self.debounce.setInterval(300)
         self.debounce.timeout.connect(self.validate_selections)
+        self._search_timer = QtCore.QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(80)
+        self._search_timer.timeout.connect(self._apply_search_now)
+        self._search_from_edit = False
         self.reflow = QtCore.QTimer(self)
         self.reflow.setSingleShot(True)
         self.reflow.timeout.connect(self._size_evidence)
@@ -161,14 +284,20 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
         self.panel_scroll.setWidget(self.panel_content)
         outer.addWidget(self.panel_scroll)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(7)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(5)
+
         self.title_actions = QtWidgets.QWidget()
         actions = QtWidgets.QHBoxLayout(self.title_actions)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(3)
         self.advanced = QtWidgets.QAction("分析与显示设置…", self)
         self.advanced.setToolTip("分析判据、线半径和总览标签")
+        self.change_targets = QtWidgets.QAction("更改分析目标…", self)
+        self.change_targets.setCheckable(True)
+        self.change_targets.toggled.connect(self._edit_targets)
+        self._setup_extended_actions()
+
         self.project_button = QtWidgets.QPushButton("")
         self.project_button.setObjectName("iiHeaderIcon")
         self.project_button.setProperty("hideMenuIndicator", True)
@@ -176,6 +305,13 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.project_button.setToolTip("打开／保存分析项目（.iiproj）或导出离线 HTML 报告")
         self.project_button.setFixedSize(28, 26)
         self.project_button.setIconSize(QtCore.QSize(15, 15))
+        self.project_menu = make_menu(self.project_button, self._initial_theme)
+        self.project_menu.addAction(self.project_open_action)
+        self.project_menu.addAction(self.project_save_action)
+        self.project_menu.addSeparator()
+        self.project_menu.addAction(self.project_report_action)
+        self.project_button.setMenu(self.project_menu)
+
         self.settings_button = QtWidgets.QPushButton("")
         self.settings_button.setObjectName("iiHeaderIcon")
         self.settings_button.setAccessibleName("分析与显示设置")
@@ -183,6 +319,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.settings_button.setFixedSize(28, 26)
         self.settings_button.setIconSize(QtCore.QSize(15, 15))
         self.settings_button.clicked.connect(self.advanced.trigger)
+
         self.more = QtWidgets.QPushButton("")
         self.more.setObjectName("iiMoreButton")
         self.more.setProperty("hideMenuIndicator", True)
@@ -190,25 +327,11 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.more.setToolTip("更多操作、诊断明细、清除与关于")
         self.more.setFixedSize(28, 26)
         self.more.setIconSize(QtCore.QSize(16, 16))
-        options = self.options_menu = QtWidgets.QMenu(self.more)
-        self.change_targets = options.addAction("更改分析目标…")
-        self.change_targets.setCheckable(True)
-        self.change_targets.toggled.connect(self._edit_targets)
-        self.new_workspace_action = options.addAction("新建分析体系…", self.new_workspace)
-        options.addAction(self.advanced)
-        self._setup_extended_actions(options)
-        self.project_menu = QtWidgets.QMenu(self.project_button)
-        self.project_menu.addAction(self.project_open_action)
-        self.project_menu.addAction(self.project_save_action)
-        self.project_menu.addSeparator()
-        self.project_menu.addAction(self.project_report_action)
-        self.project_button.setMenu(self.project_menu)
+        options = self.options_menu = make_menu(self.more, self._initial_theme)
         self.atom_details = options.addAction("A/B 原子过滤明细…", self.show_atom_details)
         self.atom_details.setEnabled(False)
-        self.enlarge = options.addAction("放大审阅当前接触…", self.open_review)
-        self.enlarge.setEnabled(False)
         options.addSeparator()
-        self.language_menu = options.addMenu("语言 / Language")
+        self.language_menu = prepare_menu(options.addMenu("语言 / Language"), self._initial_theme)
         self.language_menu.setProperty("_ii_skip_i18n", True)
         if self.language_menu.menuAction() is not None:
             self.language_menu.menuAction().setProperty("_ii_skip_i18n", True)
@@ -228,7 +351,12 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         options.addSeparator()
         self.clean = QtWidgets.QAction("清除本次", self)
         self.clean.triggered.connect(self.clear)
+        options.addAction(self.clean)
+        self.clear_workspaces_action = options.addAction("清除所有体系记录", self.clear_all_workspaces)
+        options.addSeparator()
+        self.about_action = options.addAction("关于 Interaction Inspector…", self.show_about)
         self.more.setMenu(options)
+
         actions.addWidget(self.project_button)
         actions.addWidget(self.settings_button)
         actions.addWidget(self.more)
@@ -248,8 +376,9 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.context_area = QtWidgets.QWidget()
         context = QtWidgets.QVBoxLayout(self.context_area)
         context.setContentsMargins(0, 0, 0, 0)
-        context.setSpacing(6)
+        context.setSpacing(4)
         layout.addWidget(self.context_area)
+
         self.workspace_bar = QtWidgets.QWidget()
         workspace_row = QtWidgets.QHBoxLayout(self.workspace_bar)
         workspace_row.setContentsMargins(0, 0, 0, 0)
@@ -274,16 +403,18 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         workspace_row.addWidget(self.new_workspace_button)
         context.addWidget(self.workspace_bar)
         self.workspace_bar.hide()
+
+        # Compact unified Context Header (single-row on wide >= 760px, ultra-tight 2-line on narrow dock)
         self.source_row = QtWidgets.QFrame()
         self.source_row.setObjectName("iiContextCard")
         source_box = QtWidgets.QVBoxLayout(self.source_row)
-        source_box.setContentsMargins(10, 7, 10, 7)
-        source_box.setSpacing(4)
-        source = QtWidgets.QHBoxLayout()
+        source_box.setContentsMargins(8, 3, 8, 3)
+        source_box.setSpacing(1)
+        self._source_top_row = source = QtWidgets.QHBoxLayout()
         source.setContentsMargins(0, 0, 0, 0)
         source.setSpacing(6)
         self.source_caption = _ResultCaption()
-        self.source_caption.setMinimumHeight(22)
+        self.source_caption.setMinimumHeight(18)
         source.addWidget(self.source_caption, 1)
         self.source_status = QtWidgets.QLabel()
         self.source_status.setObjectName("iiMuted")
@@ -294,7 +425,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.edit_targets_button.clicked.connect(lambda: self.change_targets.setChecked(not self.change_targets.isChecked()))
         source.addWidget(self.edit_targets_button)
         source_box.addLayout(source)
-        meta_row = QtWidgets.QHBoxLayout()
+        self._source_meta_widget = QtWidgets.QWidget(self.source_row)
+        meta_row = QtWidgets.QHBoxLayout(self._source_meta_widget)
         meta_row.setContentsMargins(0, 0, 0, 0)
         meta_row.setSpacing(8)
         self.context_meta_label = _StatusLabel("")
@@ -302,16 +434,18 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.result_label = QtWidgets.QLabel()
         self.result_label.setObjectName("iiMuted")
         meta_row.addWidget(self.result_label)
-        source_box.addLayout(meta_row)
+        self._source_meta_layout = meta_row
+        source_box.addWidget(self._source_meta_widget)
         context.addWidget(self.source_row)
         self.source_row.hide()
+
         self.target_editor = QtWidgets.QFrame()
         self.target_editor.setObjectName("iiTargetCard")
         editor = QtWidgets.QVBoxLayout(self.target_editor)
-        editor.setContentsMargins(12, 10, 12, 10)
-        editor.setSpacing(6)
+        editor.setContentsMargins(10, 8, 10, 8)
+        editor.setSpacing(4)
         header = QtWidgets.QHBoxLayout()
-        header.setSpacing(8)
+        header.setSpacing(6)
         heading = QtWidgets.QLabel("分析目标")
         heading.setObjectName("iiHeading")
         header.addWidget(heading)
@@ -323,6 +457,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.advanced_targets.toggled.connect(self._set_target_advanced)
         header.addWidget(self.advanced_targets)
         refresh = QtWidgets.QPushButton("刷新选区")
+        refresh.setObjectName("iiTextAction")
         refresh.clicked.connect(self.refresh_targets)
         header.addWidget(refresh)
         editor.addLayout(header)
@@ -351,6 +486,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             box.lineEdit().setPlaceholderText("选择或搜索受体蛋白" if i == 0 else "选择配体／蛋白／残基区域")
             box.setToolTip("可搜索对象、链、配体名或残基号；需要更大范围或表达式时打开“高级选择”。")
             box.editTextChanged.connect(self.schedule_validation)
+            box.activated[int].connect(self._target_committed)
             label = QtWidgets.QLabel("受体 A" if i == 0 else "目标 B")
             label.setObjectName("ii" + name)
             label.setAlignment(QtCore.Qt.AlignCenter)
@@ -367,7 +503,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.run_button.clicked.connect(self.analyze)
         targets.setColumnStretch(1, 1)
         editor.addLayout(targets)
-        self.auto_exclude_region = QtWidgets.QCheckBox("同链区域自动从受体排除")
+        self.auto_exclude_region = StyledCheckBox("同链区域自动从受体排除")
+        self.auto_exclude_region.setObjectName("iiAutoExclude")
         self.auto_exclude_region.setChecked(True)
         self.auto_exclude_region.setToolTip(
             "当 B 是 A 同一条链内的一部分时，从 A 排除 B 涉及的完整残基；B 保持原选择。"
@@ -375,6 +512,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.auto_exclude_region.toggled.connect(self.schedule_validation)
         editor.addWidget(self.auto_exclude_region)
         context.addWidget(self.target_editor)
+
         self.status_area = QtWidgets.QStackedWidget()
         self.status_area.setObjectName("iiStatusArea")
         self.status_area.setFixedHeight(30)
@@ -387,6 +525,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         normal.addWidget(self.run_button)
         self.status_area.addWidget(self.normal_status)
         context.addWidget(self.status_area)
+
         self._build_settings(self.advanced)
         self.dirty_bar = QtWidgets.QWidget()
         dirty = QtWidgets.QHBoxLayout(self.dirty_bar)
@@ -438,7 +577,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
 
         self._evidence_filter = None
         self._temporarily_enabled_kind = None
-        self.scope_dialog = None
         self._pocket_stage = PocketSurfaceController()
         self._white_stage = WhiteStageController()
         self.cards = CompactCards(KINDS, self.filter, self._choose_evidence_filter, self._show_scope,
@@ -447,6 +585,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.filters = self.cards.filters
         self.evidence_buttons = self.cards.evidence_buttons
         self.scope_buttons = self.cards.scope_buttons
+
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setObjectName("iiResultPages")
         self.contacts = VirtualContactsTable(("A ↔ B", "类型", "距离 / Å"))
@@ -463,11 +602,10 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.summary = PairTree()
         self.summary.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.summary.customContextMenuRequested.connect(self._show_tree_context_menu)
-        self.warnings = QtWidgets.QTextBrowser()
-        self.warnings.setObjectName("iiWarnings")
-        self.warnings.setReadOnly(True)
-        self.warnings.setOpenLinks(False)
-        self.warnings.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.warnings = _WarningsPage(self._focus_clash_row)
+        self.clash_panel = self.warnings.clash_panel
+        self.clash_title = self.warnings.clash_title
+        self.clash_table = self.warnings.clash_table
         self.tabs.addTab(self.summary, "残基对")
         self.tabs.addTab(self.contacts, "接触")
         self.tabs.addTab(self.warnings, "提示")
@@ -480,79 +618,60 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.ligand_diagram.layout_finished.connect(self._complete_diagram_export)
         self.tabs.addTab(self.ligand_diagram, "配体结构图")
         self.tabs.tabBar().hide()
-        self.views_menu = options.addMenu("结果视图")
-        self.view_actions = {}
-        self.view_group = QtWidgets.QActionGroup(self)
-        for page, title in ((self.summary, "残基对"), (self.contacts, "接触列表"),
-                            (self.ligand_diagram, "配体结构图"),
-                            (self.interaction_map, "残基关系图"), (self.warnings, "结构提示")):
-            action = self.views_menu.addAction(title)
-            action.setCheckable(True)
-            self.view_group.addAction(action)
-            action.triggered.connect(lambda _checked, target=page: self.tabs.setCurrentWidget(target))
-            self.view_actions[page] = action
-        self.view_actions[self.summary].setChecked(True)
-        self.warning_action = options.addAction("结构提示", lambda: self.tabs.setCurrentWidget(self.warnings))
-        self.warning_action.setEnabled(False)
-        options.addSeparator()
-        options.addAction(self.clean)
-        self.clear_workspaces_action = options.addAction("清除所有体系记录", self.clear_all_workspaces)
-        options.addSeparator()
-        self.about_action = options.addAction("关于 Interaction Inspector…", self.show_about)
+
         self.residue_search = QtWidgets.QLineEdit()
         self.residue_search.setObjectName("iiResidueSearch")
         self.residue_search.setAccessibleName("搜索相互作用残基")
         self.residue_search.setPlaceholderText("搜索残基，如 ASP231")
         self.residue_search.setToolTip("匹配任一侧的链、残基名或编号。例如 A:ASP231、ASP、231 或 A:。")
         self.residue_search.setClearButtonEnabled(True)
-        self.residue_search.textChanged.connect(self._search_changed)
-        self.selection_action = QtWidgets.QAction("从 PyMOL 选区筛选接触", self)
-        self.selection_action.setText("从 PyMOL 选区筛选接触")
-        self.selection_action.setToolTip("从 PyMOL 选区筛选接触")
-        self.selection_action.triggered.connect(self.open_selection_menu)
-        self.selection_action.setEnabled(False)
-        search = QtWidgets.QHBoxLayout()
+        self.residue_search.textEdited.connect(self._on_search_edited)
+        self.residue_search.textChanged.connect(self._on_search_text_changed)
+        self.residue_search.returnPressed.connect(self._apply_search_now)
+
+        self._search_row = search = QtWidgets.QHBoxLayout()
         search.setContentsMargins(0, 0, 0, 0)
-        search.setSpacing(8)
+        search.setSpacing(6)
         search.addWidget(self.residue_search, 1)
-        self.selection_button = QtWidgets.QPushButton("选区")
-        self.selection_button.setObjectName("iiTextAction")
-        self.selection_button.setToolTip("从 PyMOL 当前选区或命名选区筛选接触")
-        self.selection_button.clicked.connect(self.open_selection_menu)
-        self.selection_button.setEnabled(False)
         self.filter_button = QtWidgets.QToolButton()
         self.filter_button.setObjectName("iiFilterButton")
-        self.filter_button.setText("证据/选区")
-        self.filter_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        self.filter_button.setIconSize(QtCore.QSize(13, 13))
+        self.filter_button.setProperty("iconOnly", True)
+        self.filter_button.setText("")
+        self.filter_button.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
+        self.filter_button.setFixedSize(CONTROL_HEIGHT, CONTROL_HEIGHT)
+        self.filter_button.setIconSize(QtCore.QSize(15, 15))
         self.filter_button.setAccessibleName("筛选类型、证据和PyMOL选区")
         self.filter_button.setToolTip("按相互作用类型、符合/候选证据或 PyMOL 选区筛选。")
         self.filter_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.filter_button.setMenu(self.cards.menu)
         self.cards.menu.addSeparator()
-        self.scope_menu = self.cards.menu.addMenu("PyMOL 选区")
+        self.scope_menu = prepare_menu(self.cards.menu.addMenu("PyMOL 选区"), self._initial_theme)
         self.scope_menu.aboutToShow.connect(self._populate_scope_menu)
         search.addWidget(self.filter_button)
-        self.selection_button.hide()
+
         self.results_region = QtWidgets.QWidget()
         results_layout = QtWidgets.QVBoxLayout(self.results_region)
         results_layout.setContentsMargins(0, 0, 0, 0)
-        results_layout.setSpacing(6)
+        results_layout.setSpacing(5)
         results_layout.addLayout(search)
         results_layout.addWidget(self.cards)
-        self.selection_bar = QtWidgets.QWidget()
-        bar = QtWidgets.QHBoxLayout(self.selection_bar)
-        bar.setContentsMargins(0, 0, 0, 0)
-        bar.setSpacing(4)
-        self.selection_label = QtWidgets.QLabel()
-        self.selection_label.setTextFormat(QtCore.Qt.PlainText)
-        bar.addWidget(self.selection_label, 1)
-        self.selection_clear = QtWidgets.QPushButton("清除选区筛选")
-        self.selection_clear.clicked.connect(self.clear_selection_filter)
-        bar.addWidget(self.selection_clear)
-        results_layout.addWidget(self.selection_bar)
-        self.selection_bar.hide()
-        list_header = QtWidgets.QHBoxLayout()
+
+        self.filter_summary = FilterSummary()
+        self.filter_summary.reset_requested.connect(self.reset_filters)
+        results_layout.addWidget(self.filter_summary)
+
+        self.covalent_banner = _ElidedBannerButton("")
+        self.covalent_banner.setObjectName("iiWarnPill")
+        self.covalent_banner.setProperty("hasWarnings", True)
+        self.covalent_banner.setCursor(QtCore.Qt.PointingHandCursor)
+        self.covalent_banner.clicked.connect(self._focus_next_covalent)
+        self.covalent_banner.hide()
+        self._covalent_index = 0
+        results_layout.addWidget(self.covalent_banner)
+
+        self._list_header_widget = QtWidgets.QWidget(self.results_region)
+        self._list_header_layout = list_header = QtWidgets.QHBoxLayout(self._list_header_widget)
+        list_header.setContentsMargins(0, 0, 0, 0)
         list_header.setSpacing(6)
         self.view_navigation = ViewNavigation()
         self.view_button = self.view_navigation.compact_button
@@ -567,23 +686,10 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.status_button.clicked.connect(lambda: self.tabs.setCurrentWidget(self.warnings))
         self.status_button.setEnabled(False)
         list_header.addWidget(self.status_button)
-        self.filter_summary = FilterSummary()
-        self.filter_summary.reset_requested.connect(self.reset_filters)
-        results_layout.addWidget(self.filter_summary)
+        results_layout.addWidget(self._list_header_widget)
+        self._wide_chrome = None
 
-        # Clickable covalent warhead / disulfide indicator (only shown when A–B shares direct 1–2 covalent bonds)
-        self.covalent_banner = _ElidedBannerButton("")
-        self.covalent_banner.setObjectName("iiWarnPill")
-        self.covalent_banner.setProperty("hasWarnings", True)
-        self.covalent_banner.setCursor(QtCore.Qt.PointingHandCursor)
-        self.covalent_banner.clicked.connect(self._focus_next_covalent)
-        self.covalent_banner.hide()
-        self._covalent_index = 0
-        results_layout.addWidget(self.covalent_banner)
-
-        results_layout.addLayout(list_header)
-
-        # In-diagram sub-mode bar: toggle chemical diagram vs residue map (auto-switches for PPI)
+        # In-diagram sub-mode bar: toggle chemical diagram vs residue map
         self._diagram_submode = None
         self.diagram_mode_bar = QtWidgets.QWidget()
         dm_layout = QtWidgets.QHBoxLayout(self.diagram_mode_bar)
@@ -614,22 +720,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.diagram_mode_bar.hide()
         results_layout.addWidget(self.diagram_mode_bar)
 
-        # Interactive steric clash list (shown when Warnings tab active and clashes < 1.5 Å exist)
-        self.clash_panel = QtWidgets.QFrame()
-        self.clash_panel.setObjectName("iiContextCard")
-        clash_layout = QtWidgets.QVBoxLayout(self.clash_panel)
-        clash_layout.setContentsMargins(8, 6, 8, 6)
-        clash_layout.setSpacing(4)
-        self.clash_title = QtWidgets.QLabel("空间冲突 / 异常近距（< 1.5 Å · 单击在三维中定位）")
-        self.clash_title.setObjectName("iiStepTitle")
-        clash_layout.addWidget(self.clash_title)
-        self.clash_table = _table(("A 原子", "B 原子", "距离 / Å"))
-        self.clash_table.setMaximumHeight(130)
-        self.clash_table.cellClicked.connect(self._focus_clash_row)
-        self.clash_table.cellDoubleClicked.connect(self._focus_clash_row)
-        clash_layout.addWidget(self.clash_table)
-        self.clash_panel.hide()
-        results_layout.addWidget(self.clash_panel)
         self.split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
         self.split.setHandleWidth(2)
         self.split.setChildrenCollapsible(False)
@@ -643,20 +733,17 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         zone_layout.addWidget(self.evidence_card, 1)
         zone_layout.addStretch(0)
         evidence_layout = QtWidgets.QVBoxLayout(self.evidence_card)
-        evidence_layout.setContentsMargins(12, 10, 12, 10)
-        evidence_layout.setSpacing(8)
+        evidence_layout.setContentsMargins(10, 6, 10, 6)
+        evidence_layout.setSpacing(5)
         evidence_header = QtWidgets.QHBoxLayout()
-        evidence_header.setSpacing(8)
+        evidence_header.setSpacing(6)
         self.evidence_title = _StatusLabel("几何证据")
         self.evidence_title.setObjectName("iiEvidenceTitle")
         evidence_header.addWidget(self.evidence_title, 1)
-        self.evidence_hint = QtWidgets.QLabel("选中接触后展开")
-        self.evidence_hint.setObjectName("iiMuted")
-        evidence_header.addWidget(self.evidence_hint)
         self.locate = QtWidgets.QPushButton("定位")
         self.locate.setObjectName("iiReturnView")
         self.locate.setMinimumWidth(64)
-        self.locate.setIconSize(QtCore.QSize(16, 16))
+        self.locate.setIconSize(QtCore.QSize(15, 15))
         self.locate.clicked.connect(self.locate_current)
         self.collapse_evidence = QtWidgets.QPushButton("详情")
         self.collapse_evidence.setObjectName("iiDisclosure")
@@ -667,7 +754,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.copy_button = ActionButton("复制")
         self.copy_button.setObjectName("iiDisclosure")
         self.copy_button.setToolTip("复制当前接触的论文引用或完整几何证据")
-        self.copy_menu = QtWidgets.QMenu(self.copy_button)
+        self.copy_menu = make_menu(self.copy_button, self._initial_theme)
         self.copy_citation_action = self.copy_menu.addAction(
             "复制单行论文引用（Ctrl+Shift+C）", self.copy_current_citation)
         self.copy_evidence_action = self.copy_menu.addAction(
@@ -686,6 +773,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.split.setStretchFactor(1, 0)
         self.split.splitterMoved.connect(self._remember_evidence_size)
         results_layout.addWidget(self.split, 1)
+
         self.results_stack = QtWidgets.QStackedWidget()
         self.empty_state = self._build_empty_state()
         self.results_stack.addWidget(self.empty_state)
@@ -703,7 +791,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.footer_widget = QtWidgets.QFrame()
         self.footer_widget.setObjectName("iiFooterBar")
         self.footer_layout = footer = QtWidgets.QHBoxLayout(self.footer_widget)
-        footer.setContentsMargins(0, 8, 0, 0)
+        footer.setContentsMargins(0, 6, 0, 0)
         footer.setSpacing(6)
         self._compact_footer = None
         self.tools_tool_button = ActionButton("工具")
@@ -713,13 +801,10 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.tools_tool_button.setMinimumWidth(82)
         self.tools_tool_button.setToolTip("配体接触对比、多构象接触统计与界面埋藏面积")
         self.tools_tool_button.setCursor(QtCore.Qt.PointingHandCursor)
-        self.tools_menu = QtWidgets.QMenu(self.tools_tool_button)
-        self.tools_menu.setToolTipsVisible(True)
-        self.tools_menu.addAction(self.comparison_action)
-        self.tools_menu.addAction(self.ensemble_action)
-        self.tools_menu.addAction(self.interface_area_action)
+        self.tools_menu = self.analysis_tools_menu
         self.tools_tool_button.setMenu(self.tools_menu)
         footer.addWidget(self.tools_tool_button)
+
         self.stage_tool_button = ActionButton("舞台")
         self.stage_tool_button.setObjectName("iiToolPill")
         self.stage_tool_button.setProperty("monochromeIcon", True)
@@ -727,11 +812,10 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.stage_tool_button.setMinimumWidth(82)
         self.stage_tool_button.setToolTip("可逆三维舞台：开关半透明结合口袋表面与白底汇报预览（绝不改动原结构）")
         self.stage_tool_button.setCursor(QtCore.Qt.PointingHandCursor)
-        self.stage_menu = QtWidgets.QMenu(self.stage_tool_button)
+        self.stage_menu = make_menu(self.stage_tool_button, self._initial_theme)
         self.pocket_surface_action = self.stage_menu.addAction("半透明结合口袋表面（5 Å）")
         self.pocket_surface_action.setCheckable(True)
         self.pocket_surface_action.toggled.connect(self.toggle_pocket_surface)
-        # Inline live transparency slider inside the Stage menu (0% opaque – 85% transparent, default 40%)
         slider_action = QtWidgets.QWidgetAction(self.stage_menu)
         slider_box = QtWidgets.QWidget(self.stage_menu)
         slider_box.setObjectName("iiStageSliderBox")
@@ -745,29 +829,19 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.pocket_transparency_slider.setRange(0, 85)
         self.pocket_transparency_slider.setSingleStep(5)
         self.pocket_transparency_slider.setPageStep(10)
-        self.pocket_transparency_slider.setValue(int(round(self._pocket_stage.transparency * 100)))
+        initial_pt = int(self._settings.pocket_transparency)
+        self.pocket_transparency_slider.setValue(initial_pt)
+        self._pocket_stage.set_transparency(initial_pt / 100.0)
         self.pocket_transparency_slider.setFixedWidth(104)
         self.pocket_transparency_slider.setToolTip("实时调节结合口袋表面的透明度（0% 不透明 — 85% 极透明，默认 40%）")
         sb_layout.addWidget(self.pocket_transparency_slider)
-        self.pocket_transparency_value = QtWidgets.QLabel(
-            "{}%".format(self.pocket_transparency_slider.value()), slider_box)
+        self.pocket_transparency_value = QtWidgets.QLabel("{}%".format(initial_pt), slider_box)
         self.pocket_transparency_value.setObjectName("iiMuted")
         self.pocket_transparency_value.setFixedWidth(32)
         self.pocket_transparency_value.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         sb_layout.addWidget(self.pocket_transparency_value)
         self.pocket_transparency_slider.valueChanged.connect(self._on_pocket_transparency_changed)
-        if self._persistence_enabled():
-            saved_pt = self._preferences_store().value("preferences/display/pocket_transparency")
-            if saved_pt is not None:
-                try:
-                    pct = max(0, min(85, int(saved_pt)))
-                    blocked = self.pocket_transparency_slider.blockSignals(True)
-                    self.pocket_transparency_slider.setValue(pct)
-                    self.pocket_transparency_slider.blockSignals(blocked)
-                    self.pocket_transparency_value.setText("{}%".format(pct))
-                    self._pocket_stage.set_transparency(pct / 100.0)
-                except (TypeError, ValueError):
-                    pass
+        self.pocket_transparency_slider.sliderReleased.connect(self._flush_user_preferences)
         slider_action.setDefaultWidget(slider_box)
         self.stage_menu.addAction(slider_action)
         self.stage_menu.addSeparator()
@@ -779,13 +853,14 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.stage_tool_button.setMenu(self.stage_menu)
         footer.addWidget(self.stage_tool_button)
         footer.addStretch()
+
         self.save = ActionButton("导出")
         self.save.setObjectName("iiExport")
         self.save.setProperty("monochromeIcon", True)
         self.save.setIconSize(QtCore.QSize(14, 14))
         self.save.setMinimumWidth(88)
-        self.export_menu = QtWidgets.QMenu(self.save)
-        self.detailed_export_menu = QtWidgets.QMenu("完整 CSV（含分析参数）", self.export_menu)
+        self.export_menu = make_menu(self.save, self._initial_theme)
+        self.detailed_export_menu = make_menu(self.export_menu, self._initial_theme, title="完整 CSV（含分析参数）")
         self.save.setMenu(self.export_menu)
         self._build_export_actions()
         footer.addWidget(self.save)
@@ -795,11 +870,10 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.residue_search.setEnabled(False)
         self.clean.setEnabled(False)
         self._set_evidence([])
-        install_control_style(self)
-        install_fluent(self)
         self.refresh_theme()
+
         self.display_timer = QtCore.QTimer(self)
-        self.display_timer.setInterval(450)
+        self.display_timer.setInterval(1000)
         self.display_timer.timeout.connect(self._refresh_display)
         self.display_timer.start()
         self.source_timer = QtCore.QTimer(self)
@@ -822,11 +896,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._shortcut_citation.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
         self._shortcut_citation.activated.connect(self.copy_current_citation)
 
-        # When PyMOL opens its terminal it can make the dock much shorter.
-        # Keep controls at their measured minimum and scroll the body instead
-        # of imposing that height on the host window or crushing the diagram.
-        self.panel_content.installEventFilter(self)
-        self.panel_scroll.viewport().installEventFilter(self)
         self.reflow.start(0)
         install_live_i18n(self, self._on_language_changed)
 
@@ -844,8 +913,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             panel.setVisible(bool(self.active_indices) and not self._evidence_collapsed)
             if self.active_indices and self.result is not None:
                 panel.show_rows(self.result, self.active_indices, self.current_index)
-            if not is_default_language():
-                retranslate_widget_tree(panel)
         return self._detail_panel
 
     def materialize_all(self):
@@ -865,21 +932,29 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             act.setChecked(code == cur)
         if self.contacts.model() is not None:
             self.contacts.model().refresh_i18n()
+        self.view_navigation.refresh_i18n()
         if self.result is not None:
             if self.theme is not None:
                 self.source_caption.show_result(self.result, self.theme)
             self._render_warnings(self.result)
+            self._populate_clashes(self.result.get("clashes") or ())
+            self._populate_covalent(self.result.get("covalent_bonds") or ())
             self.refresh_results()
             if hasattr(self, "ligand_diagram") and self.ligand_diagram.result is not None and not self.ligand_diagram._defer_layout:
                 self.ligand_diagram._rebuild()
             if (hasattr(self, "interaction_map") and getattr(self.interaction_map, "result", None) is not None
                     and not getattr(self.interaction_map, "_deferred_layout", False)):
                 self.interaction_map._rebuild()
+        else:
+            self.validate_selections()
         self._sync_workspace_selector()
         self._sync_status()
         self._update_dirty()
+        self._update_locate_buttons()
         self._compact_footer = None
         self._sync_footer_density()
+        if self.result is not None:
+            self._last_i18n_diagram_token = (id(self.result), cur)
         if not is_default_language() and not is_live_retranslating():
             retranslate_widget_tree(self)
 
@@ -887,9 +962,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         state = QtWidgets.QWidget()
         state.setObjectName("iiEmptyState")
         body = QtWidgets.QVBoxLayout(state)
-        body.setContentsMargins(4, 24, 4, 24)
-        body.setSpacing(12)
-        body.addStretch(1)
+        body.setContentsMargins(4, 14, 4, 14)
+        body.setSpacing(10)
         self.empty_heading = QtWidgets.QLabel("从两个目标开始")
         self.empty_heading.setObjectName("iiEmptyHeading")
         body.addWidget(self.empty_heading)
@@ -898,8 +972,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.empty_caption.setWordWrap(True)
         body.addWidget(self.empty_caption)
         steps = QtWidgets.QGridLayout()
-        steps.setHorizontalSpacing(12)
-        steps.setVerticalSpacing(14)
+        steps.setHorizontalSpacing(10)
+        steps.setVerticalSpacing(10)
         for row, (title, caption) in enumerate((
                 ("选择两侧", "在两行下拉框中搜索并选择受体 A、配体／第二蛋白 B。"),
                 ("运行分析", "核对两侧原子数，然后点击“分析”。"),
@@ -909,7 +983,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             number.setAlignment(QtCore.Qt.AlignCenter)
             steps.addWidget(number, row, 0, QtCore.Qt.AlignTop)
             copy = QtWidgets.QVBoxLayout()
-            copy.setSpacing(3)
+            copy.setSpacing(2)
             heading = QtWidgets.QLabel(title)
             heading.setObjectName("iiStepTitle")
             detail = QtWidgets.QLabel(caption)
@@ -920,7 +994,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             steps.addLayout(copy, row, 1)
         steps.setColumnStretch(1, 1)
         body.addLayout(steps)
-        body.addStretch(2)
+        body.addStretch(1)
         return state
 
     def _use_batch_result(self, payload):
@@ -930,8 +1004,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             self._notice("当前分析尚未完成，请完成后再查看对比接触。")
             return
         try:
-            # Cached chemistry stays fixed, while the receiving main panel
-            # supplies its current line and label presentation preferences.
             prepared["radius"] = self._line_width_val()
             prepared["label_mode"] = self._label_mode_val()
             result = bridge.finalize_analysis(prepared, payload["computed"])
@@ -970,8 +1042,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
     def _show_results(self, available):
         self.results_stack.setCurrentWidget(self.results_region if available else self.empty_state)
         self.footer_widget.setVisible(available)
-        for page, action in self.view_actions.items():
-            action.setEnabled(available)
         self.view_navigation.set_enabled(available)
         self.filter_button.setEnabled(available)
 
@@ -999,7 +1069,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.diagram_map_button.setChecked(page is self.interaction_map)
         candidates = getattr(self.ligand_diagram, "_candidates", None) or ()
         if page is self.interaction_map and not candidates:
-            self.diagram_mode_hint.setText("PPI 界面默认视图")
+            _set_tr_prop(self.diagram_mode_hint, "text", "PPI 界面默认视图", self.diagram_mode_hint.setText)
             self.diagram_mode_hint.show()
         else:
             self.diagram_mode_hint.setText("")
@@ -1016,13 +1086,14 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
 
     def _edit_targets(self, expanded):
         self.target_editor.setVisible(expanded or self.result is None)
-        self.change_targets.setText("收起目标编辑" if expanded else "更改分析目标…")
-        self.edit_targets_button.setText("收起编辑" if expanded else "更改目标")
+        _set_tr_prop(self.change_targets, "text", "收起目标编辑" if expanded else "更改分析目标…", self.change_targets.setText)
+        _set_tr_prop(self.edit_targets_button, "text", "收起编辑" if expanded else "更改目标", self.edit_targets_button.setText)
         if expanded and not self._busy:
             self._progress_visible = False
         self._sync_status()
         if expanded:
             self.refresh_targets()
+        self.reflow.start(0)
 
     def show_atom_details(self):
         if self.result is None:
@@ -1037,7 +1108,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
     def open_selection_menu(self):
         if self.result is None:
             return
-        menu = QtWidgets.QMenu(self.residue_search)
+        menu = make_menu(self.residue_search, self.theme)
         self._populate_selection_menu(menu)
         exec_dialog(menu, self.residue_search.mapToGlobal(QtCore.QPoint(0, self.residue_search.height())))
         menu.deleteLater()
@@ -1048,22 +1119,22 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
     def _populate_selection_menu(self, menu):
         menu.clear()
         names = set(cmd.get_names("selections")) - set(bridge.display_selections())
-        current = menu.addAction("使用当前 PyMOL 选区（sele）")
+        current = menu.addAction(tr("使用当前 PyMOL 选区（sele）"))
         current.setEnabled("sele" in names)
         current.triggered.connect(lambda: self.use_selection_filter("sele"))
         others = sorted(names - {"sele"})
         if others:
-            named = menu.addMenu("使用命名选区")
+            named = prepare_menu(menu.addMenu(tr("使用命名选区")), self.theme)
             for name in others:
                 action = named.addAction(name)
                 action.triggered.connect(lambda _checked=False, source=name: self.use_selection_filter(source))
         if self.selection_scope is not None:
             menu.addSeparator()
-            refresh = menu.addAction("重新读取选区")
+            refresh = menu.addAction(tr("重新读取选区"))
             name = self.selection_scope["name"]
             refresh.setEnabled(name in names)
             refresh.triggered.connect(lambda: self.use_selection_filter(name))
-            menu.addAction("清除选区筛选", self.clear_selection_filter)
+            menu.addAction(tr("清除选区筛选"), self.clear_selection_filter)
 
     def use_selection_filter(self, name="sele"):
         if self.result is None:
@@ -1076,11 +1147,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             return
         self.selection_scope = scope
         self._selection_indices = indices
-        self.selection_label.setText("选区筛选 · {} 个残基".format(len(scope["residues"]))
-                                     + (" · 本次无接触" if not indices else ""))
-        self.selection_label.setToolTip("选区 {} · 构象 {}\n已保存选区快照，与搜索文字及类型筛选共同生效。\n"
-                                       "改变三维选区后，可在搜索框图标菜单中重新读取。".format(name, scope["state"]))
-        self.selection_bar.hide()
         self.validate_selections()
         self._sync_status()
         if self.tabs.currentWidget() is self.warnings:
@@ -1089,7 +1155,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
 
     def clear_selection_filter(self):
         self.selection_scope = self._selection_indices = None
-        self.selection_bar.hide()
         if self.result is not None:
             self.validate_selections()
             self._sync_status()
@@ -1112,17 +1177,16 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.status_area.setFixedHeight(30 if editing else 26)
         historical = self.result is not None and (self._source_stale or self._dirty_changed or self._busy or editing)
         self.source_status.setVisible(historical)
-        self.source_status.setText("旧快照" if self._source_stale else "上次结果")
-        self.source_status.setToolTip(self._stale_reason if self._source_stale else "下方仍显示上次分析结果。")
+        _set_tr_prop(self.source_status, "text", "旧快照" if self._source_stale else "上次结果", self.source_status.setText)
+        _set_tr_prop(self.source_status, "tip", self._stale_reason if self._source_stale else "下方仍显示上次分析结果。", self.source_status.setToolTip)
         if not editing and self.result is not None:
             counts = self.result.get("atom_filter", {})
             if "selected" in counts.get("A", {}) and "selected" in counts.get("B", {}):
                 summary_atoms = "A {} 原子 · B {} 原子".format(counts["A"]["selected"], counts["B"]["selected"])
                 self.preview.setText(summary_atoms)
-                self.preview.setToolTip("本次分析的原子数\nA：{}\nB：{}".format(self.result["selection_a"], self.result["selection_b"]))
-                if hasattr(self, "context_meta_label"):
-                    self.context_meta_label.setText(summary_atoms)
-            elif hasattr(self, "context_meta_label"):
+                self.preview.setToolTip(tr("本次分析的原子数\nA：{}\nB：{}".format(self.result["selection_a"], self.result["selection_b"])))
+                self.context_meta_label.setText(summary_atoms)
+            else:
                 self.context_meta_label.setText("构象 {}".format(self.result["state"]))
         if self._busy:
             page = self.progress_area
@@ -1141,11 +1205,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.status_area.setCurrentWidget(page)
         idle_collapsed = (page is self.normal_status and not editing and self.result is not None)
         self.status_area.setVisible(not idle_collapsed)
-        if not is_default_language() and not is_live_retranslating():
-            retranslate_widget_tree(self.status_area)
-            retranslate_widget_tree(self.source_status)
-            if hasattr(self, "context_meta_label"):
-                retranslate_widget_tree(self.context_meta_label)
 
     def _update_dirty(self, *_):
         if self.result is None:
@@ -1164,7 +1223,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                    or cur_state != result["state"])
         self.dirty_label.setText("结构已变化，当前结果为旧快照。请重新分析。" if self._source_stale
                                  else "条件已更改，当前显示上次结果")
-        self.dirty_label.setToolTip(self._stale_reason if self._source_stale else "重新分析后才会使用新条件。")
+        self.dirty_label.setToolTip(tr(self._stale_reason if self._source_stale else "重新分析后才会使用新条件。"))
         self._dirty_changed = changed
         self.rerun.setEnabled(self.run_button.isEnabled() and not self._busy)
         self._sync_status()
@@ -1206,84 +1265,174 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._last_observed_view = None
         self._last_observed_state = None
         self._last_counts = (0, 0, 0, 0, False)
-        self._workspace_timer = QtCore.QTimer(self)
-        self._workspace_timer.setSingleShot(True)
-        self._workspace_timer.setInterval(250)
-        self._workspace_timer.timeout.connect(self._remember_workspace)
-        self._initial_theme = PluginTheme(host_background())
+        self._workspace_timer.stop()
         self._overview = self._focused_key = self._focused_index = None
         self._focused_indices = ()
         self._detach_focus_render()
-        self.display_timer.setInterval(450)
+        self.display_timer.setInterval(1000)
         self._update_locate_buttons()
         self._update_dirty()
         self._update_filter_summary()
         self._update_export(self._has_filters())
 
     def _remember_evidence_size(self, *_):
-        if self.active_indices and not self._evidence_collapsed:
-            self._evidence_height = self.split.sizes()[1]
-            QtCore.QSettings("PyMOL", "Interaction Inspector").setValue("evidenceHeight", self._evidence_height)
+        if self.active_indices and not self._evidence_collapsed and self.split.orientation() == QtCore.Qt.Vertical:
+            self._evidence_height = max(self._MIN_EXPANDED_EVIDENCE_H, self.split.sizes()[1])
+            if self._persistence_enabled():
+                self._preferences_store().setValue("evidenceHeight", self._evidence_height)
+
+    def _chrome_overhead_height(self):
+        """Measure visible chrome outside self.split so short docks know when to scroll."""
+        layout = self.panel_content.layout()
+        m = layout.contentsMargins()
+        overhead = m.top() + m.bottom() + 8
+        if not self.local_title.isHidden():
+            overhead += max(24, self.local_title.sizeHint().height()) + layout.spacing()
+        if not self.context_area.isHidden():
+            overhead += self.context_area.sizeHint().height() + layout.spacing()
+        if not self.footer_widget.isHidden():
+            overhead += max(34, self.footer_widget.sizeHint().height()) + layout.spacing()
+        if not self.results_region.isHidden():
+            rl = self.results_region.layout()
+            overhead += CONTROL_HEIGHT + 24 + rl.spacing() * 2
+            if not self._list_header_widget.isHidden():
+                overhead += 28 + rl.spacing()
+            for widget in (self.filter_summary, self.covalent_banner, self.diagram_mode_bar):
+                if not widget.isHidden():
+                    overhead += max(20, widget.sizeHint().height()) + rl.spacing()
+        return overhead
+
+    def _sync_wide_chrome(self, wide):
+        """Fold Context Header to 1 row and merge ViewNav + Search toolbar on wide desktop (>=760px)."""
+        if wide == self._wide_chrome:
+            return
+        self._wide_chrome = wide
+        if wide:
+            # Move result_label inline into source top row (single 34px Context Header)
+            self._source_meta_layout.removeWidget(self.result_label)
+            idx = self._source_top_row.indexOf(self.edit_targets_button)
+            self._source_top_row.insertWidget(max(0, idx), self.result_label)
+            self._source_meta_widget.hide()
+            # Combine view_navigation + residue_search + filter_button + status_button onto 1 toolbar row
+            self._list_header_layout.removeWidget(self.view_navigation)
+            self._list_header_layout.removeWidget(self.status_button)
+            self.view_navigation.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
+            self._search_row.insertWidget(0, self.view_navigation)
+            self._search_row.addWidget(self.status_button)
+            self._list_header_widget.hide()
+        else:
+            # Restore compact 2-line Context Header & full-width search row on narrow dock
+            self._source_top_row.removeWidget(self.result_label)
+            self._source_meta_layout.addWidget(self.result_label)
+            self._source_meta_widget.show()
+            self._search_row.removeWidget(self.view_navigation)
+            self._search_row.removeWidget(self.status_button)
+            self.view_navigation.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            self._list_header_layout.addWidget(self.view_navigation, 1)
+            self._list_header_layout.addWidget(self.status_button)
+            self._list_header_widget.show()
 
     def _size_evidence(self):
         if getattr(self, "_sizing_evidence", False):
             return
         self._sizing_evidence = True
         try:
+            wide = self.width() >= self._WIDE_BREAKPOINT
+            self._sync_wide_chrome(wide)
+            target_orient = QtCore.Qt.Horizontal if wide else QtCore.Qt.Vertical
+            if self.split.orientation() != target_orient:
+                self.split.setOrientation(target_orient)
+                self.split.setHandleWidth(4 if wide else 2)
+
             page = self.tabs.currentWidget()
             page_layout = page.layout() if page is not None else None
             minimum_top = max(85, page.minimumSizeHint().height() if page is not None else 85)
             if page_layout is not None and page_layout.hasHeightForWidth():
-                minimum_top = max(minimum_top, page_layout.minimumHeightForWidth(max(160, self.tabs.width()-4)))
+                minimum_top = max(minimum_top, page_layout.minimumHeightForWidth(max(160, self.tabs.width() - 4)))
+            if page in (self.interaction_map, self.ligand_diagram):
+                graph = page
+                overhead = max(0, graph.height() - graph.view.viewport().height())
+                if overhead <= 0:
+                    overhead = max(60, graph.minimumSizeHint().height() - 112)
+                minimum_top = max(minimum_top, overhead + max(112, graph.view.minimumHeight()))
             if self.tabs.minimumHeight() != minimum_top:
                 self.tabs.setMinimumHeight(minimum_top)
+
+            vp_h = self.panel_scroll.viewport().height()
+            chrome_h = self._chrome_overhead_height()
+
             if not self.active_indices:
-                self._size_panel_body()
+                self.evidence_zone.setMinimumWidth(0)
+                self.evidence_zone.setMaximumWidth(16777215)
+                required = chrome_h + minimum_top
+                target_min = required if (vp_h > 0 and required > vp_h) else 0
+                if self.panel_content.minimumHeight() != target_min:
+                    self.panel_content.setMinimumHeight(target_min)
                 return
-            height = self.split.height()
+
+            if wide:
+                self.evidence_card.setMaximumHeight(16777215)
+                self.evidence_zone.setMinimumHeight(0)
+                self.evidence_zone.setMaximumHeight(16777215)
+                split_w = max(self.width() - 24, self.split.width())
+                side_w = max(290, min(420, int(split_w * 0.35)))
+                self.evidence_zone.setMinimumWidth(260)
+                self.evidence_zone.setMaximumWidth(max(320, int(split_w * 0.44)))
+                target_sizes = [max(360, split_w - side_w), side_w]
+                if self.split.sizes() != target_sizes:
+                    self.split.setSizes(target_sizes)
+                required = chrome_h + max(minimum_top, 200)
+                target_min = required if (vp_h > 0 and required > vp_h) else 0
+                if self.panel_content.minimumHeight() != target_min:
+                    self.panel_content.setMinimumHeight(target_min)
+                return
+
+            # Narrow vertical stack (< 760px)
+            self.evidence_zone.setMinimumWidth(0)
+            self.evidence_zone.setMaximumWidth(16777215)
+
             if self._evidence_collapsed:
                 body = self.evidence_card.layout()
-                width = self.evidence_card.width()
+                width = max(200, self.evidence_card.width())
                 content = body.heightForWidth(width) if body.hasHeightForWidth() else body.sizeHint().height()
-                natural = max(self.evidence_title.sizeHint().height() + 32, content)
+                natural = max(self.evidence_title.sizeHint().height() + 28, content)
                 if self.evidence_card.maximumHeight() != natural:
                     self.evidence_card.setMaximumHeight(natural)
                 if self.evidence_zone.minimumHeight() != natural:
                     self.evidence_zone.setMinimumHeight(natural)
-                target_sizes = [max(minimum_top, height - natural), natural]
+                required = chrome_h + minimum_top + natural + 6
+                target_min = required if (vp_h > 0 and required > vp_h) else 0
+                if self.panel_content.minimumHeight() != target_min:
+                    self.panel_content.setMinimumHeight(target_min)
+                split_h = max(minimum_top + natural, self.split.height(), (target_min or vp_h) - chrome_h)
+                target_sizes = [max(minimum_top, split_h - natural), natural]
                 if self.split.sizes() != target_sizes:
                     self.split.setSizes(target_sizes)
-                self._size_panel_body()
                 return
+
+            # Expanded detail in narrow vertical dock: guarantee >= 180px floor (no 65px slit!)
             body = self.detail.scroll.widget().layout()
             width = max(160, self.detail.scroll.viewport().width())
             content = body.heightForWidth(width) if body.hasHeightForWidth() else body.sizeHint().height()
-            natural = max(100, content) + self.locate.sizeHint().height() + 24
+            natural = max(self._MIN_EXPANDED_EVIDENCE_H, content + self.locate.sizeHint().height() + 22)
+            floor_h = self._MIN_EXPANDED_EVIDENCE_H
             if self.evidence_card.maximumHeight() != natural:
                 self.evidence_card.setMaximumHeight(natural)
-            if self.evidence_zone.minimumHeight() != 120:
-                self.evidence_zone.setMinimumHeight(120)
+            if self.evidence_zone.minimumHeight() != floor_h:
+                self.evidence_zone.setMinimumHeight(floor_h)
             minimum_top = max(140, minimum_top)
-            if page in (self.interaction_map, self.ligand_diagram):
-                graph = page
-                overhead = max(0, graph.height() - graph.view.viewport().height())
-                minimum_top = max(minimum_top, overhead + max(100, graph.view.minimumHeight()))
-            evidence_height = min(self._evidence_height or natural, max(120, height - minimum_top))
-            target_sizes = [max(minimum_top, height - evidence_height), evidence_height]
+            saved_h = max(floor_h, self._evidence_height) if self._evidence_height >= floor_h else natural
+            required = chrome_h + minimum_top + floor_h + 6
+            target_min = required if (vp_h > 0 and required > vp_h) else 0
+            if self.panel_content.minimumHeight() != target_min:
+                self.panel_content.setMinimumHeight(target_min)
+            split_h = max(minimum_top + floor_h, self.split.height(), (target_min or vp_h) - chrome_h)
+            evidence_h = max(floor_h, min(saved_h, max(floor_h, split_h - minimum_top)))
+            target_sizes = [max(minimum_top, split_h - evidence_h), evidence_h]
             if self.split.sizes() != target_sizes:
                 self.split.setSizes(target_sizes)
-            self._size_panel_body()
         finally:
             self._sizing_evidence = False
-
-    def _size_panel_body(self):
-        body = self.panel_content.layout()
-        width = max(160, self.panel_scroll.viewport().width())
-        natural = body.minimumSize().height()
-        if body.hasHeightForWidth():
-            natural = max(natural, body.minimumHeightForWidth(width))
-        if self.panel_content.minimumHeight() != natural:
-            self.panel_content.setMinimumHeight(natural)
 
     def _toggle_evidence(self):
         self._evidence_collapsed = not self._evidence_collapsed
@@ -1295,6 +1444,22 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             self._sync_footer_density()
         if hasattr(self, "reflow"):
             self.reflow.start(0)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh_theme()
+        if hasattr(self, "reflow"):
+            self.reflow.start(0)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (
+            QtCore.QEvent.ApplicationPaletteChange,
+            QtCore.QEvent.PaletteChange,
+            QtCore.QEvent.StyleChange,
+        ):
+            if self.theme is not None:
+                self.refresh_theme()
 
     def _sync_footer_density(self):
         threshold = 350 if is_default_language() else 410
@@ -1337,35 +1502,41 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         )
 
     def _refresh_display(self):
-        interval = 150 if self._overview is not None else 450
+        interval = 150 if self._overview is not None else 1000
         if self.display_timer.interval() != interval:
             self.display_timer.setInterval(interval)
-        settings_visible = self._settings_dialog is not None and self._settings_dialog.isVisible()
-        if (self._overview is not None or self.isVisible() or settings_visible
-                or (self.scope_dialog is not None and self.scope_dialog.isVisible())
-                or (self.review_dialog is not None and self.review_dialog.isVisible())
-                or (self.scene_export_dialog is not None and self.scene_export_dialog.isVisible())
-                or (self.diagram_export_dialog is not None and self.diagram_export_dialog.isVisible())):
-            self.refresh_theme()
-            if self.result is not None:
-                cur_state = cmd.get_state()
-                if cur_state != self._last_observed_state:
-                    self._update_dirty()
-                cur_view = tuple(cmd.get_view())
-                if self._overview is not None or cur_view != self._last_observed_view:
-                    bridge.refresh_overview_labels(self.result)
-                    if cur_view != self._last_observed_view:
-                        self._last_observed_view = cur_view
-                        entry = next((e for e in self._workspaces.values() if e["result"] is self.result), None)
-                        if entry is not None and not self._restoring_workspace and not self._suspending_workspace:
-                            inventory = self._workspace_visibility.molecular_objects()
-                            if inventory == entry.get("inventory") or entry.get("view") is None:
-                                entry["view"] = cur_view
-            if self._focus_render_error is not None:
-                error, self._focus_render_error = self._focus_render_error, None
-                self._notice("标注同步提示 · " + error)
+        if self.result is not None and (self._overview is not None or self.isVisible()):
+            cur_state = cmd.get_state()
+            if cur_state != self._last_observed_state:
+                self._update_dirty()
+            cur_view = tuple(cmd.get_view())
+            if self._overview is not None or cur_view != self._last_observed_view:
+                bridge.refresh_overview_labels(self.result)
+                if cur_view != self._last_observed_view:
+                    self._last_observed_view = cur_view
+                    entry = next((e for e in self._workspaces.values() if e["result"] is self.result), None)
+                    if entry is not None and not self._restoring_workspace and not self._suspending_workspace:
+                        inventory = self._workspace_visibility.molecular_objects()
+                        if inventory == entry.get("inventory") or entry.get("view") is None:
+                            entry["view"] = cur_view
+        if self._focus_render_error is not None:
+            error, self._focus_render_error = self._focus_render_error, None
+            self._notice("标注同步提示 · " + error)
 
-    def _search_changed(self, _text):
+    def _on_search_edited(self, _text):
+        self._search_from_edit = True
+        if self.result is not None:
+            self._search_timer.start()
+
+    def _on_search_text_changed(self, _text):
+        if self._search_from_edit:
+            self._search_from_edit = False
+            return
+        self._search_timer.stop()
+        self._apply_search_now()
+
+    def _apply_search_now(self):
+        self._search_timer.stop()
         if self.result is not None:
             if self.tabs.currentWidget() is self.warnings:
                 self.tabs.setCurrentWidget(self.summary)
@@ -1383,11 +1554,18 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         for surface in (self.panel_scroll, self.panel_scroll.viewport(), self.panel_content):
             surface.setPalette(theme.palette(surface.palette()))
             surface.setAutoFillBackground(True)
+        self.auto_exclude_region.setPalette(theme.palette(self.auto_exclude_region.palette()))
+        # Single unified root stylesheet for the entire Inspector shell.
+        self.setStyleSheet(
+            PANEL_STYLE.substitute(theme.values) + "\n" + _SHELL_EXTRA_QSS.substitute(theme.values)
+        )
+        for menu in (
+            self.options_menu, self.project_menu, self.language_menu, self.scope_menu,
+            self.copy_menu, self.tools_menu, self.stage_menu, self.export_menu, self.detailed_export_menu,
+        ):
+            prepare_menu(menu, theme)
         if self._settings_built:
             self._apply_settings_theme(theme)
-        self.auto_exclude_region.setPalette(theme.palette(self.auto_exclude_region.palette()))
-        self.auto_exclude_region.setStyleSheet("QCheckBox {color:" + theme.values["muted"] + "; font-size:12px; spacing:6px;}")
-        self.setStyleSheet(PANEL_STYLE.substitute(theme.values))
         if self.cards._theme is not theme:
             self.cards.set_theme(theme)
         if self._detail_panel is not None:
@@ -1411,14 +1589,12 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         if self.result:
             self.source_caption.show_result(self.result, theme)
             self._render_warnings(self.result)
-        if self.review_dialog is not None:
-            self.review_detail.set_theme(theme)
         self.contacts.set_theme(theme)
         self.apply_dock_theme()
         self.project_button.setIcon(line_icon("project", theme.values["muted"], 15))
         self.settings_button.setIcon(line_icon("settings", theme.values["muted"], 15))
         self.more.setIcon(line_icon("more", theme.values["muted"], 16))
-        self.filter_button.setIcon(line_icon("filter", theme.values["muted"], 13))
+        self.filter_button.setIcon(line_icon("filter", theme.values["muted"], 15))
         self.tools_tool_button.setIcon(line_icon("tools", theme.values["text"], 14))
         self.stage_tool_button.setIcon(line_icon("stage", theme.values["text"], 14))
         warn_ink = theme.values["warn"] if self.status_button.property("hasWarnings") else theme.values["muted"]
@@ -1441,12 +1617,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                     bar._sync_icons()
 
     def eventFilter(self, watched, event):
-        if (hasattr(self, "panel_content")
-                and not getattr(self, "_sizing_evidence", False)
-                and watched in (self.panel_content, self.panel_scroll.viewport())
-                and event.type() in (QtCore.QEvent.Resize, QtCore.QEvent.LayoutRequest)):
-            if not self.reflow.isActive():
-                self.reflow.start(0)
         if isinstance(watched, QtWidgets.QDockWidget) and event.type() == QtCore.QEvent.Close:
             if self._busy:
                 self.cancel_analysis()
@@ -1455,7 +1625,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         return super().eventFilter(watched, event)
 
     def sizeHint(self):
-        # Preserve the user's dragged dock width instead of snapping back to 400 on reflow.
         if self.isVisible() and self.width() >= 320:
             width = self.width()
         else:
@@ -1464,19 +1633,26 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             width = keeper.preferred_width if keeper is not None and keeper.preferred_width >= 320 else 400
         return QtCore.QSize(width, 780)
 
+    def _target_committed(self, _index=-1):
+        """Validate synchronously on popup commit (0ms wait instead of 300ms disable)."""
+        self.debounce.stop()
+        self.validate_selections()
+
     def schedule_validation(self, *_):
         self.run_button.setEnabled(False)
         self.debounce.start()
         self._update_dirty()
 
     def _set_target_advanced(self, enabled):
-        self.advanced_targets.setText("收起高级" if enabled else "高级选择")
+        _set_tr_prop(self.advanced_targets, "text", "收起高级" if enabled else "高级选择", self.advanced_targets.setText)
         self.advanced_target_hint.setVisible(enabled)
         for side, box in enumerate(self.selectors):
             box.set_advanced(enabled)
-            box.lineEdit().setPlaceholderText(
+            ph = (
                 "选择范围或输入 PyMOL 选区" if enabled else
-                "选择或搜索受体蛋白" if side == 0 else "选择配体／蛋白／残基区域")
+                "选择或搜索受体蛋白" if side == 0 else "选择配体／蛋白／残基区域"
+            )
+            _set_tr_prop(box.lineEdit(), "ph", ph, box.lineEdit().setPlaceholderText)
         self.refresh_targets()
 
     def refresh_targets(self):
@@ -1493,6 +1669,17 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 finally:
                     box.blockSignals(False)
             self._target_labels.update((option["expression"], option["label"]) for option in options)
+            # Auto-select unambiguous 1-receptor + 1-ligand complex on fresh sessions.
+            if (self.result is None and not advanced
+                    and not self.selectors[0].currentText().strip()
+                    and not self.selectors[1].currentText().strip()):
+                proteins = [o for o in options if o["kind"] == "protein"]
+                ligands = [o for o in options if o["kind"] == "ligand"]
+                if len(proteins) == 1 and len(ligands) == 1:
+                    for box, choice in zip(self.selectors, (proteins[0], ligands[0])):
+                        box.blockSignals(True)
+                        box.setCurrentText(choice["expression"])
+                        box.blockSignals(False)
             self.validate_selections()
         except Exception as error:
             self._notice("无法读取当前选区 · " + str(error))
@@ -1506,15 +1693,18 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         for box in self.selectors:
             box.setToolTip(box.currentText())
         self.run_button.setEnabled(False)
-        self.empty_heading.setText("先选择受体与配体两侧")
-        self.empty_caption.setText("选择受体 A 与目标 B。同链区域可在 PyMOL 中标记后刷新，在 B 中选择该命名选区。")
+        _set_tr_prop(self.empty_heading, "text", "先选择受体与配体两侧", self.empty_heading.setText)
+        _set_tr_prop(self.empty_caption, "text",
+                     "选择受体 A 与目标 B。同链区域可在 PyMOL 中标记后刷新，在 B 中选择该命名选区。",
+                     self.empty_caption.setText)
         if not a or not b:
             missing = "受体 A 和配体／第二蛋白 B" if not a and not b else "受体 A" if not a else "配体／第二蛋白 B"
             self.preview.setText("请选择" + missing + "。")
-            self.target_selection_hint.setText("待选择：" + missing + "。同链分析：A 选蛋白链，B 选已标记的残基／区域。")
-            if not is_default_language():
-                retranslate_widget_tree(self.target_editor)
-                retranslate_widget_tree(self.empty_state)
+            _set_tr_prop(self.target_selection_hint, "text",
+                         "待选择：" + missing + "。同链分析：A 选蛋白链，B 选已标记的残基／区域。",
+                         self.target_selection_hint.setText)
+            self._sync_extended_actions()
+            self._sync_settings_apply_button()
             return False
         try:
             state = cmd.get_state()
@@ -1524,35 +1714,42 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 raise ValueError("PyMOL 无法解析选区。")
         except Exception as error:
             self.preview.setText("选区表达式无效 · " + str(error))
-            self.target_selection_hint.setText("请检查 A、B 的选区表达式；识别到的目标可直接从下拉框选择。")
-            if not is_default_language():
-                retranslate_widget_tree(self.target_editor)
-                retranslate_widget_tree(self.empty_state)
+            _set_tr_prop(self.target_selection_hint, "text",
+                         "请检查 A、B 的选区表达式；识别到的目标可直接从下拉框选择。",
+                         self.target_selection_hint.setText)
+            self._sync_extended_actions()
+            self._sync_settings_apply_button()
             return False
         text = "构象 {}   ·   A {} 原子   ·   B {} 原子".format(state, na, nb)
         if overlap:
             text += "   ·   重叠 {} 个原子，请调整选区。".format(overlap)
-            self.target_selection_hint.setText(resolution["reason"])
+            _set_tr_prop(self.target_selection_hint, "text", resolution["reason"], self.target_selection_hint.setText)
         elif min(na, nb) == 0:
             text += "   ·   选区为空，请检查目标和构象。"
-            self.target_selection_hint.setText("{} 为空，请重新选择并核对当前构象。".format("受体 A" if na == 0 else "配体／第二蛋白 B"))
+            _set_tr_prop(self.target_selection_hint, "text",
+                         "{} 为空，请重新选择并核对当前构象。".format("受体 A" if na == 0 else "配体／第二蛋白 B"),
+                         self.target_selection_hint.setText)
         self.preview.setText(text)
         ok = bool(na and nb and not overlap)
         self.run_button.setEnabled(ok and not self._busy)
         if ok:
             if resolution["active"]:
-                self.target_selection_hint.setText(
-                    "同链区域已就绪：受体 A 排除 {} 个残基（{} 原子），B 保持原选择。".format(
-                        resolution["excluded_residue_count"], resolution["excluded_atoms"]))
+                _set_tr_prop(self.target_selection_hint, "text",
+                             "同链区域已就绪：受体 A 排除 {} 个残基（{} 原子），B 保持原选择。".format(
+                                 resolution["excluded_residue_count"], resolution["excluded_atoms"]),
+                             self.target_selection_hint.setText)
                 self.preview.setText(text + "   ·   A 已排除 {} 残基".format(resolution["excluded_residue_count"]))
             else:
-                self.target_selection_hint.setText("受体 A 与配体／第二蛋白 B 均已就绪，可以开始分析。")
-            self.empty_heading.setText("目标已就绪")
-            self.empty_caption.setText("点击上方“分析”，查看当前构象的残基接触与几何证据。")
+                _set_tr_prop(self.target_selection_hint, "text",
+                             "受体 A 与配体／第二蛋白 B 均已就绪，可以开始分析。",
+                             self.target_selection_hint.setText)
+            _set_tr_prop(self.empty_heading, "text", "目标已就绪", self.empty_heading.setText)
+            _set_tr_prop(self.empty_caption, "text",
+                         "点击上方“分析”，查看当前构象的残基接触与几何证据。",
+                         self.empty_caption.setText)
         self._update_dirty()
-        if not is_default_language():
-            retranslate_widget_tree(self.target_editor)
-            retranslate_widget_tree(self.empty_state)
+        self._sync_extended_actions()
+        self._sync_settings_apply_button()
         return ok
 
     def analyze(self):
@@ -1579,8 +1776,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.progress_label.setText(("旧快照 · " if self._source_stale else "") + "读取结构…")
         self.progress_bar.setValue(0)
         self._update_elapsed()
-        # Allow one paint before reading PyMOL. prepare_analysis validates the
-        # freshly captured request, avoiding a second synchronous input scan.
         self._analysis_start_timer.start(16)
 
     def _set_busy(self, busy):
@@ -1594,14 +1789,16 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             self.settings_button.setEnabled(not busy)
         self.change_targets.setEnabled(not busy)
         self._sync_extended_actions()
+        self._sync_settings_apply_button()
         self.clean.setEnabled(self.result is not None and not busy)
-        self.run_button.setText("分析中…" if busy else ("重新分析" if self.result is not None else "分析"))
+        _set_tr_prop(self.run_button, "text", "分析中…" if busy else ("重新分析" if self.result is not None else "分析"),
+                     self.run_button.setText)
         self.run_button.setEnabled(not busy)
         self.rerun.setEnabled(not busy)
         self.progress_bar.setVisible(busy)
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
-        self.cancel_button.setText("取消")
+        _set_tr_prop(self.cancel_button, "text", "取消", self.cancel_button.setText)
         self.elapsed_label.setVisible(busy)
         if busy:
             if self._settings_dialog is not None:
@@ -1615,13 +1812,15 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._update_locate_buttons()
 
     def _update_elapsed(self):
-        self.elapsed_label.setText("{:.1f} 秒".format(max(0, monotonic() - self._analysis_started)))
+        raw = "{:.1f} 秒".format(max(0, monotonic() - self._analysis_started))
+        _set_tr_prop(self.elapsed_label, "text", raw, self.elapsed_label.setText)
 
     def _cancel_on_destroy(self):
-        try:
-            self._analysis_start_timer.stop()
-        except RuntimeError:
-            pass
+        for timer in (self._analysis_start_timer, self._search_timer, self._prefs_save_timer):
+            try:
+                timer.stop()
+            except RuntimeError:
+                pass
         self._detach_focus_render()
         self._pocket_stage.disable()
         self._white_stage.disable()
@@ -1631,8 +1830,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 self.diagram_export_dialog.close()
             except RuntimeError:
                 pass
-        # A host may delete the dock without sending Close. Restore only
-        # the temporary focus lease here; no calls on destroyed Qt controls.
         origin, self._overview = self._overview, None
         if origin is not None and self.result is not None:
             try:
@@ -1661,7 +1858,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             return
         self._cancel_requested = True
         self.cancel_button.setEnabled(False)
-        self.cancel_button.setText("取消中…")
+        _set_tr_prop(self.cancel_button, "text", "取消中…", self.cancel_button.setText)
         self.progress_label.setText(("旧快照 · " if self._source_stale else "") + "正在取消，不会提交部分结果…")
         if self._job is not None:
             self._job.cancel()
@@ -1780,8 +1977,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         if scene and cmd.get_state() != result["state"]:
             cmd.set("state", result["state"])
         self._reset_evidence_filter()
-        if self.scope_dialog is not None:
-            self.scope_dialog.close()
         self.result = result
         self._diagram_submode = None
         self._notice_message = ""
@@ -1791,12 +1986,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._stale_reason = ""
         self._show_results(True)
         self.selection_scope = self._selection_indices = None
-        self.selection_bar.hide()
-        self.selection_action.setEnabled(True)
-        self.selection_button.setEnabled(True)
         self.atom_details.setEnabled(True)
         self.status_button.setEnabled(True)
-        self.warning_action.setEnabled(True)
         self._evidence_collapsed = True
         if self.atom_filter_dialog is not None:
             self.atom_filter_dialog.close()
@@ -1807,8 +1998,9 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.source_row.show()
         self.change_targets.setChecked(False)
         self._edit_targets(False)
-        self.run_button.setText("重新分析")
+        _set_tr_prop(self.run_button, "text", "重新分析", self.run_button.setText)
         self._update_dirty()
+        self._search_timer.stop()
         self.residue_search.blockSignals(True)
         self.residue_search.clear()
         self.residue_search.blockSignals(False)
@@ -1823,28 +2015,29 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._populate_covalent(result.get("covalent_bonds") or ())
         warn_count = len(result["warnings"])
         self.status_button.setText(str(warn_count))
-        self.status_button.setToolTip(
+        warn_tip = (
             "查看结构提示（{} 条{}）".format(warn_count, " · 含 {} 对空间冲突".format(len(clashes)) if clashes else "")
-            if warn_count else "当前分析没有结构提示")
+            if warn_count else "当前分析没有结构提示"
+        )
+        _set_tr_prop(self.status_button, "tip", warn_tip, self.status_button.setToolTip)
         self.status_button.setProperty("hasWarnings", bool(warn_count))
         self.status_button.style().unpolish(self.status_button)
         self.status_button.style().polish(self.status_button)
         if self.theme is not None:
             warn_ink = self.theme.values["warn"] if warn_count else self.theme.values["muted"]
             self.status_button.setIcon(line_icon("warning", warn_ink, 13))
-        self.warning_action.setText("结构提示…（{}）".format(warn_count))
-        self.tabs.setTabText(2, "提示 ({})".format(warn_count))
         self.tabs.blockSignals(True)
         self.tabs.setCurrentWidget(self.summary)
         self.tabs.blockSignals(False)
-        self.view_actions[self.summary].setChecked(True)
         self.view_navigation.set_current("pair")
+        self._sync_diagram_mode_bar()
         self.refresh_results()
         self.save.setEnabled(True)
         self.clean.setEnabled(True)
         self._sync_extended_actions()
 
     def refresh_results(self):
+        self._search_timer.stop()
         if self._refreshing_results:
             return
         self._refreshing_results = True
@@ -1889,15 +2082,18 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             defer=self.tabs.currentWidget() is not self.interaction_map,
         )
         expanded = self.ligand_diagram._expanded_dialog
-        self.ligand_diagram.set_rows(self.result, self.visible_indices,
+        self.ligand_diagram.set_rows(
+            self.result, self.visible_indices,
             defer=self.tabs.currentWidget() is not self.ligand_diagram
-            and not (expanded is not None and expanded.isVisible()))
+            and not (expanded is not None and expanded.isVisible()),
+        )
+        if not is_default_language() and not is_live_retranslating():
+            diag_token = (id(self.result), get_language())
+            if self._last_i18n_diagram_token != diag_token:
+                self._last_i18n_diagram_token = diag_token
+                retranslate_widget_tree(self.ligand_diagram)
         pair_count = self.summary.topLevelItemCount()
-        if self.review_dialog is not None:
-            self._fill_review_list()
         self.cards.show_result(self.result, self._evidence_filter)
-        self.tabs.setTabText(self.tabs.indexOf(self.summary), "残基对 {}".format(pair_count))
-        self.tabs.setTabText(self.tabs.indexOf(self.contacts), "接触 {}".format(len(contacts)))
         self._last_counts = (pair_count, len(contacts), len(self.result["summary"]), len(rows), filtered)
         self._sync_tab_header()
         self._update_export(filtered)
@@ -1929,8 +2125,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         if self.active_indices:
             self.reflow.start(0)
         self._schedule_remember_workspace()
-        if not is_default_language() and not is_live_retranslating():
-            retranslate_widget_tree(self)
 
     def _sync_tab_header(self):
         if self.result is None:
@@ -1996,31 +2190,10 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         reasons = [item["message"] for item in scope.get("reasons", [])]
         if not reasons:
             return
-        if self.scope_dialog is None:
-            self.scope_dialog = QtWidgets.QDialog(self)
-            self.scope_dialog.setObjectName("iiSettings")
-            self.scope_dialog.resize(390, 220)
-            layout = QtWidgets.QVBoxLayout(self.scope_dialog)
-            self.scope_text = QtWidgets.QPlainTextEdit()
-            self.scope_text.setReadOnly(True)
-            self.scope_text.setAccessibleName("判定范围和原因")
-            layout.addWidget(self.scope_text)
-            close = QtWidgets.QPushButton("关闭")
-            close.clicked.connect(self.scope_dialog.close)
-            layout.addWidget(close, 0, QtCore.Qt.AlignRight)
-            install_live_i18n(self.scope_dialog)
         label = KINDS[kind][0]
-        title = label + " · " + self.scope_buttons[kind].text()
-        self.scope_dialog.setWindowTitle(title)
-        detail = [title]
-        if scope.get("status") != "unavailable":
-            detail.append("符合判据 {} 条，候选 {} 条。".format(scope["matched"], scope["candidate"]))
-        self.scope_text.setPlainText("\n\n".join(detail + reasons))
-        if not is_default_language():
-            retranslate_widget_tree(self.scope_dialog)
-        self.scope_dialog.show()
-        self.scope_dialog.raise_()
-        self.scope_dialog.activateWindow()
+        caption = {"unavailable": "未评估", "limited": "受限"}.get(scope.get("status", "available"), "说明")
+        self.tabs.setCurrentWidget(self.warnings)
+        self._notice("{} · {}：{}".format(label, caption, "；".join(reasons)))
 
     def filter(self, kind, visible):
         if self.result is None:
@@ -2081,11 +2254,11 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
     def reset_filters(self):
         if self.result is None:
             return
+        self._search_timer.stop()
         self.residue_search.blockSignals(True)
         self.residue_search.clear()
         self.residue_search.blockSignals(False)
         self.selection_scope = self._selection_indices = None
-        self.selection_bar.hide()
         self.show_all_types()
 
     def _set_type_visibility(self, kind, visible):
@@ -2103,13 +2276,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         panels = [self.summary_detail]
         if not self._evidence_collapsed or self._detail_panel is not None:
             panels.append(self.detail)
-        if self.review_dialog is not None:
-            panels.append(self.review_detail)
-            self.review_list.blockSignals(True)
-            self.review_list.setCurrentRow(self.visible_indices.index(current)
-                                           if current in self.visible_indices else -1)
-            self.review_list.blockSignals(False)
-            self.review_locate.setEnabled(bool(indices))
         for panel in panels:
             if self.active_indices:
                 panel.show_rows(self.result, self.active_indices, current)
@@ -2119,22 +2285,22 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         title = "几何证据"
         if opened:
             row = self.result["interactions"][self.current_index]
-            title = ("候选" if row["status"] == "candidate" else "") + KINDS[row["type"]][0] + " · 几何证据"
+            title = ("候选" if row["status"] == "candidate" else "") + KINDS[row["type"]][0] + " · 证据"
             if self._pair_selected and len(self.active_indices) > 1:
                 title = "残基对 · {} 条接触".format(len(self.active_indices))
         self.evidence_title.setText(title)
         self.evidence_card.setMaximumHeight(16777215)
         self.locate.setVisible(opened)
-        self.enlarge.setEnabled(opened)
         self.collapse_evidence.setVisible(opened)
-        self.collapse_evidence.setText("详情" if self._evidence_collapsed else "收起")
-        self.collapse_evidence.setToolTip("展开完整几何证据" if self._evidence_collapsed else "返回紧凑证据摘要")
-        self.collapse_evidence.setAccessibleName(self.collapse_evidence.toolTip())
+        _set_tr_prop(self.collapse_evidence, "text", "详情" if self._evidence_collapsed else "收起",
+                     self.collapse_evidence.setText)
+        collapse_tip = "展开完整几何证据" if self._evidence_collapsed else "返回紧凑证据摘要"
+        _set_tr_prop(self.collapse_evidence, "tip", collapse_tip, self.collapse_evidence.setToolTip)
+        _set_tr_prop(self.collapse_evidence, "acc", collapse_tip, self.collapse_evidence.setAccessibleName)
         self.copy_button.setVisible(opened)
         self.summary_detail.setVisible(opened and self._evidence_collapsed)
         if self._detail_panel is not None:
             self._detail_panel.setVisible(opened and not self._evidence_collapsed)
-        self.evidence_hint.hide()
         self.evidence_zone.setVisible(opened)
         self.evidence_zone.setMinimumHeight(0)
         self.evidence_zone.setMaximumHeight(16777215)
@@ -2142,8 +2308,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             self.reflow.start(0)
         self._update_locate_buttons()
         self._schedule_remember_workspace()
-        if not is_default_language() and not is_live_retranslating():
-            retranslate_widget_tree(self.evidence_zone)
 
     def _contact_row_source(self, row):
         if row < 0 or row >= self.contacts.rowCount():
@@ -2192,14 +2356,14 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         row = self.result["interactions"][current]
         a_short = _short_residue(row["a_residue"])
         b_short = _short_residue(row["b_residue"])
-        menu = QtWidgets.QMenu(self)
-        act_locate = menu.addAction("三维定位 / 切换聚焦")
-        act_cite = menu.addAction("复制单行论文引用（Ctrl+Shift+C）")
-        act_copy = menu.addAction("复制完整几何证据")
+        menu = make_menu(self, self.theme)
+        act_locate = menu.addAction(tr("三维定位 / 切换聚焦"))
+        act_cite = menu.addAction(tr("复制单行论文引用（Ctrl+Shift+C）"))
+        act_copy = menu.addAction(tr("复制完整几何证据"))
         menu.addSeparator()
-        act_filter_a = menu.addAction("仅筛选受体残基：" + a_short)
-        act_filter_b = menu.addAction("仅筛选配体残基：" + b_short)
-        act_clear_search = menu.addAction("清除残基搜索") if self.residue_search.text().strip() else None
+        act_filter_a = menu.addAction(tr("仅筛选受体残基：" + a_short))
+        act_filter_b = menu.addAction(tr("仅筛选配体残基：" + b_short))
+        act_clear_search = menu.addAction(tr("清除残基搜索")) if self.residue_search.text().strip() else None
         chosen = menu.exec_(global_pos) if hasattr(menu, "exec_") else menu.exec(global_pos)
         if chosen is None:
             return
@@ -2268,14 +2432,10 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
     def _tab_changed(self, _tab):
         current = self.current_index
         page = self.tabs.currentWidget()
-        self.view_actions[page].setChecked(True)
         self.view_navigation.set_current({self.summary: "pair", self.contacts: "contact",
                                           self.interaction_map: "diagram", self.ligand_diagram: "diagram",
                                           self.warnings: "warnings"}[page])
         self._sync_diagram_mode_bar()
-        if not is_default_language() and not is_live_retranslating():
-            retranslate_widget_tree(self.view_navigation)
-            retranslate_widget_tree(self.diagram_mode_bar)
         if page is self.contacts and current in self.visible_indices:
             row = self._contact_source_row(current)
             if row >= 0:
@@ -2307,6 +2467,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._sync_focus_selection()
         self._sync_tab_header()
         self._schedule_remember_workspace()
+        self.reflow.start(0)
 
     def _populate_covalent(self, bonds):
         self._covalent_index = 0
@@ -2324,8 +2485,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             label += "（共 {} 条 · 点击依次定位）".format(len(bonds))
         else:
             label += " · 点击三维定位"
-        self.covalent_banner.setText(label)
-        self.covalent_banner.setToolTip(
+        _set_tr_prop(self.covalent_banner, "text", label, self.covalent_banner.setText)
+        tip = (
             "检测到跨选区直接共价连接（不计入非共价接触统计）：\n"
             + "\n".join(
                 "{}：{}({}) — {}({}) · {:.2f} Å".format(
@@ -2334,6 +2495,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 for b in bonds[:10]
             )
         )
+        _set_tr_prop(self.covalent_banner, "tip", tip, self.covalent_banner.setToolTip)
         self.covalent_banner.show()
 
     def _focus_next_covalent(self):
@@ -2363,10 +2525,12 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 cell = QtWidgets.QTableWidgetItem(text)
                 if j == 2:
                     cell.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-                cell.setToolTip("{} ({}) ↔ {} ({}) · {:.3f} Å\n点击在 PyMOL 中三维定位该异常近距对".format(
-                    item["a_residue"], item["a_atom"], item["b_residue"], item["b_atom"], item["distance"]))
+                cell.setToolTip(tr("{} ({}) ↔ {} ({}) · {:.3f} Å\n点击在 PyMOL 中三维定位该异常近距对".format(
+                    item["a_residue"], item["a_atom"], item["b_residue"], item["b_atom"], item["distance"])))
                 self.clash_table.setItem(i, j, cell)
-        self.clash_title.setText("空间冲突 / 异常近距（{} 对 < 1.5 Å · 点击在三维中定位）".format(len(clashes)))
+        _set_tr_prop(self.clash_title, "text",
+                     "空间冲突 / 异常近距（{} 对 < 1.5 Å · 点击在三维中定位）".format(len(clashes)),
+                     self.clash_title.setText)
         row_h = self.clash_table.verticalHeader().defaultSectionSize()
         hdr_h = max(26, self.clash_table.horizontalHeader().sizeHint().height() + 4)
         self.clash_table.setFixedHeight(min(136, max(54, hdr_h + max(1, len(clashes)) * row_h + 6)))
@@ -2381,29 +2545,31 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         clashes = list(result.get("clashes") or ())
         cov = list(result.get("covalent_bonds") or ())
         blocks = []
-        summary_bits = ["提示 {} 条".format(len(items))]
+        summary_bits = [tr("提示 {} 条".format(len(items)))]
         if clashes:
-            summary_bits.append("空间冲突 {} 对".format(len(clashes)))
+            summary_bits.append(tr("空间冲突 {} 对".format(len(clashes))))
         if cov:
-            summary_bits.append("共价/二硫键 {} 条".format(len(cov)))
+            summary_bits.append(tr("共价/二硫键 {} 条".format(len(cov))))
         blocks.append(
             '<div style="margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid {divider};">'
-            '<div style="font-size:13px; font-weight:600; color:{text};">结构诊断与分析适用性</div>'
+            '<div style="font-size:13px; font-weight:600; color:{text};">{hdr}</div>'
             '<div style="font-size:12px; color:{muted}; margin-top:2px;">{bits}</div>'
-            '</div>'.format(bits=escape(" · ".join(summary_bits)), **v)
+            '</div>'.format(hdr=escape(tr("结构诊断与分析适用性")), bits=escape(" · ".join(summary_bits)), **v)
         )
         if not items:
             blocks.append(
                 '<div style="padding:10px 12px; background:{base}; border:1px solid {divider};'
                 ' border-left:3px solid {ok}; border-radius:6px; color:{text}; font-size:12px;">'
-                '✓ 当前体系结构完整，未发现需要人工复核的异常结构提示。</div>'.format(**v)
+                '{ok_msg}</div>'.format(
+                    ok_msg=escape(tr("✓ 当前体系结构完整，未发现需要人工复核的异常结构提示。")), **v
+                )
             )
         else:
             warn_keys = ("氢", "冲突", "未检测", "排除", "缺", "异常", "警告", "占有率")
             for idx, text in enumerate(items, 1):
                 is_warn = any(k in text for k in warn_keys)
                 stripe = v["warn"] if is_warn else v["accent"]
-                tag = "注意" if is_warn else "说明"
+                tag = tr("注意" if is_warn else "说明")
                 blocks.append(
                     '<table width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:8px;'
                     ' background:{base}; border:1px solid {divider}; border-radius:6px;">'
@@ -2414,15 +2580,18 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                     '{num:02d} · {tag}</div>'
                     '<div style="font-size:12px; line-height:1.5; color:{text};">{body}</div>'
                     '</td></tr></table>'.format(
-                        num=idx, tag=tag, stripe=stripe, body=escape(text).replace("\n", "<br>"), **v
+                        num=idx, tag=escape(tag), stripe=stripe,
+                        body=escape(tr(text)).replace("\n", "<br>"), **v
                     )
                 )
-        self.warnings.setHtml("".join(blocks))
+        html = "".join(blocks)
+        self.warnings.browser.setProperty("_ii_src_html", html)
+        self.warnings.browser.setProperty("_ii_last_html", html)
+        self.warnings.setHtml(html)
 
     def _sync_clash_visibility(self):
         clashes = (self.result or {}).get("clashes") or ()
-        show = bool(clashes and self.tabs.currentWidget() is self.warnings)
-        self.clash_panel.setVisible(show)
+        self.clash_panel.setVisible(bool(clashes))
 
     def _focus_clash_row(self, row, _col=0):
         if self.result is None or self._source_stale:
@@ -2445,7 +2614,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             self.residue_search.selectAll()
 
     def _escape_focus(self):
-        if self.result is not None and getattr(self, "_focused", False):
+        if self.result is not None and self._overview is not None:
             self._return_to_overview()
 
     def copy_current_citation(self):
@@ -2462,13 +2631,14 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
 
     def _sync_stage_button(self):
         active = self._pocket_stage.active or self._white_stage.active
-        self.stage_tool_button.setText("舞台 ●" if active else "舞台")
+        _set_tr_prop(self.stage_tool_button, "text", "舞台 ●" if active else "舞台", self.stage_tool_button.setText)
 
     def _on_pocket_transparency_changed(self, percent):
-        self.pocket_transparency_value.setText("{}%".format(int(percent)))
-        self._pocket_stage.set_transparency(percent / 100.0)
-        if self._persistence_enabled():
-            self.save_user_preferences()
+        pct = int(percent)
+        self.pocket_transparency_value.setText("{}%".format(pct))
+        self._pocket_stage.set_transparency(pct / 100.0)
+        self._settings.pocket_transparency = pct
+        self._schedule_save_preferences()
 
     def toggle_pocket_surface(self, checked):
         if checked:
@@ -2549,11 +2719,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._last_observed_view = None
         self._last_observed_state = None
         self._last_counts = (0, 0, 0, 0, False)
-        self._workspace_timer = QtCore.QTimer(self)
-        self._workspace_timer.setSingleShot(True)
-        self._workspace_timer.setInterval(250)
-        self._workspace_timer.timeout.connect(self._remember_workspace)
-        self._initial_theme = PluginTheme(host_background())
+        self._workspace_timer.stop()
+        self._search_timer.stop()
         self._source_stale = False
         self._stale_reason = ""
         self._notice_message = ""
@@ -2562,9 +2729,6 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.filter_summary.set_summary("")
         self._show_results(False)
         self.selection_scope = self._selection_indices = None
-        self.selection_bar.hide()
-        self.selection_action.setEnabled(False)
-        self.selection_button.setEnabled(False)
         self.atom_details.setEnabled(False)
         self.status_button.setEnabled(False)
         self.status_button.setText("0")
@@ -2573,18 +2737,11 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.status_button.style().polish(self.status_button)
         if self.theme is not None:
             self.status_button.setIcon(line_icon("warning", self.theme.values["muted"], 13))
-        if hasattr(self, "context_meta_label"):
-            self.context_meta_label.setText("")
-        self.warning_action.setEnabled(False)
+        self.context_meta_label.setText("")
         if self.atom_filter_dialog is not None:
             self.atom_filter_dialog.close()
         self._reset_evidence_filter()
-        if self.scope_dialog is not None:
-            self.scope_dialog.close()
         self.visible_indices = []
-        if self.review_dialog is not None:
-            self._fill_review_list()
-            self.review_dialog.close()
         _fill(self.contacts, [])
         self.summary.set_rows(None, [])
         self.interaction_map.set_rows(None, [])
@@ -2599,32 +2756,30 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             self.pocket_surface_action.setChecked(False)
             self.pocket_surface_action.blockSignals(False)
             self._sync_stage_button()
+        self.residue_search.blockSignals(True)
         self.residue_search.clear()
+        self.residue_search.blockSignals(False)
         self.residue_search.setEnabled(False)
-        for page, title in ((self.summary, "残基对"), (self.contacts, "接触"),
-                            (self.warnings, "提示"), (self.interaction_map, "二维关系图"),
-                            (self.ligand_diagram, "配体结构图")):
-            self.tabs.setTabText(self.tabs.indexOf(page), title)
         self.cards.show_result(None)
         self._set_evidence([])
         self.source_row.hide()
         self.change_targets.setChecked(False)
         self._edit_targets(True)
-        self.run_button.setText("分析")
+        _set_tr_prop(self.run_button, "text", "分析", self.run_button.setText)
         self._sync_status()
         self.result_label.clear()
-        self.view_actions[self.summary].setChecked(True)
         self.view_navigation.set_current("pair")
         self.tabs.setCurrentWidget(self.summary)
+        self._sync_diagram_mode_bar()
         self.clean.setEnabled(False)
         self._export_menu_state = None
-        self.save.setText("导出")
+        _set_tr_prop(self.save, "text", "导出", self.save.setText)
         self.save.setEnabled(False)
         self._sync_extended_actions()
+
 
 def show_dialog():
     from .dock import present_panel
     global _window
     _window = present_panel(Inspector)
     return _window
-

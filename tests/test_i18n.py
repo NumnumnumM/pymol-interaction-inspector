@@ -471,7 +471,6 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
         from interaction_inspector.interface_area_dialog import InterfaceAreaDialog
         from interaction_inspector.ligand_diagram import LigandDiagram
         from interaction_inspector.scene_export import SceneExportDialog
-        from interaction_inspector.targets import LigandTargetDialog
         from interaction_inspector.theme import PluginTheme
         from interaction_inspector.ui import Inspector
 
@@ -523,7 +522,6 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
             ("InterfaceAreaDialog", InterfaceAreaDialog()),
             ("BatchScreeningDialog", BatchScreeningDialog()),
             ("SceneExportDialog", SceneExportDialog(res)),
-            ("LigandTargetDialog", LigandTargetDialog(1)),
             ("AtomFilterDialog", AtomFilterDialog()),
             ("DiagramWindow", DiagramWindow(diag)),
             ("DiagramExportDialog", DiagramExportDialog(diag)),
@@ -559,7 +557,6 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
         from interaction_inspector.ensemble_dialog import EnsembleDialog
         from interaction_inspector.fingerprint_dialog import FingerprintDialog
         from interaction_inspector.interface_area_dialog import InterfaceAreaDialog
-        from interaction_inspector.targets import LigandTargetDialog
         from interaction_inspector.theme import PluginTheme
         from interaction_inspector.ui import Inspector
 
@@ -718,12 +715,35 @@ class I18nQtLiveSwitchTests(unittest.TestCase):
 
         for tag, dlg in (
             ("BatchLive", BatchScreeningDialog(theme=PluginTheme("#2b2e34"))),
-            ("LigandTargetLive", LigandTargetDialog(1)),
         ):
             self.addCleanup(_clean, dlg)
             dlg.show()
             _pump(6)
             leaks.extend(_scan_widget_cjk_leaks(dlg, tag))
+
+        # Verify focus_ui._update_locate_buttons stays ASCII in en_US and roundtrips losslessly to zh_CN
+        i18n.set_language("en_US", persist=False)
+        _pump(4)
+        insp._navigate_view("pair")
+        _pump(4)
+        if insp.visible_indices:
+            first_idx = insp.visible_indices[0]
+            insp._set_evidence([first_idx], first_idx)
+            insp._update_locate_buttons()
+            self.assertEqual(insp.locate.text(), "Locate")
+            insp._overview = (cmd.get_view(), 1)
+            insp._focused_key = insp._current_key()
+            insp._focused_indices = tuple(sorted(insp.active_indices))
+            insp._update_locate_buttons()
+            self.assertEqual(insp.locate.text(), "Back")
+            i18n.set_language("zh_CN", persist=False)
+            _pump(4)
+            self.assertEqual(insp.locate.text(), "返回")
+            insp._return_to_overview()
+            self.assertEqual(insp.locate.text(), "定位")
+            i18n.set_language("en_US", persist=False)
+            _pump(4)
+            self.assertEqual(insp.locate.text(), "Locate")
 
         self.assertEqual(leaks, [], f"Live interactive English CJK leaks: {leaks[:15]}")
 

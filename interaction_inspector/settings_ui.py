@@ -1,15 +1,14 @@
-"""Analysis-threshold and 3D display settings dialog mixin for Inspector."""
+"""Analysis-threshold and 3D display settings store and modeless dialog mixin."""
 
 import os
 
 from . import bridge
-from .controls import ChevronDoubleSpinBox, TargetComboBox, install_control_style
+from .controls import ChevronDoubleSpinBox, StyledCheckBox, TargetComboBox
+from .dialog_kit import configure_dialog
 from .engine import DEFAULTS
-from .fluent import install_fluent
-from .i18n import (available_languages, get_language, install_live_i18n,
-                   language_bus, set_language)
+from .i18n import available_languages, get_language, language_bus, set_language
 from .qt_compat import QtCore, QtWidgets
-from .theme import apply_dialog_theme, build_dialog_header, uniform_form_fields
+from .theme import align_form_labels, apply_dialog_theme, uniform_form_fields
 
 
 CRITERION_PRESETS = {
@@ -77,6 +76,127 @@ _THRESHOLD_TOOLTIPS = {
 }
 
 
+def _threshold_bounds(key):
+    angle = key.endswith("angle")
+    minimum = 2.4 if key == "water_distance" else 0.1
+    maximum = 45.0 if key == "ring_angle" else (180.0 if angle else 20.0)
+    return minimum, maximum, angle
+
+
+def _parse_bool(raw, default=False):
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() in ("true", "1", "yes")
+
+
+class SettingsStore:
+    """Single source of truth for cutoffs, display options, and QSettings persistence."""
+
+    def __init__(self):
+        self.thresholds = {key: float(val) for key, val in DEFAULTS.items()}
+        self.occupancy_policy = "auto"
+        self.water_selection = ""
+        self.line_width = float(bridge.DEFAULT_LINE_RADIUS)
+        self.label_mode = "auto"
+        self.focus_mode = "local"
+        self.focus_radius = 5.0
+        self.atom_labels = True
+        self.lock_camera = False
+        self.pocket_transparency = 40
+
+    def parameters(self):
+        params = {key: float(self.thresholds[key]) for key in DEFAULTS}
+        params["occupancy_policy"] = self.occupancy_policy
+        return params
+
+    def apply_preset(self, preset_key):
+        spec = CRITERION_PRESETS.get(preset_key)
+        if spec is None:
+            return False
+        _title, values = spec
+        for key in DEFAULTS:
+            if key in values:
+                self.thresholds[key] = float(values[key])
+        if preset_key == "default":
+            self.occupancy_policy = "auto"
+        return True
+
+    def reset(self):
+        self.apply_preset("default")
+        self.line_width = float(bridge.DEFAULT_LINE_RADIUS)
+        self.label_mode = "auto"
+        self.focus_mode = "local"
+        self.focus_radius = 5.0
+        self.atom_labels = True
+        self.lock_camera = False
+        self.pocket_transparency = 40
+
+    def load(self, store):
+        """Restore all persisted preferences from QSettings (exact 11 key families)."""
+        store.beginGroup("preferences")
+        try:
+            for key in DEFAULTS:
+                raw = store.value("threshold/" + key)
+                if raw is not None:
+                    try:
+                        val = float(raw)
+                        lo, hi, _angle = _threshold_bounds(key)
+                        if lo <= val <= hi:
+                            self.thresholds[key] = val
+                    except (TypeError, ValueError):
+                        pass
+            policy = store.value("occupancy_policy")
+            if policy in ("auto", "strict"):
+                self.occupancy_policy = str(policy)
+            raw_lw = store.value("display/line_width")
+            if raw_lw is not None:
+                try:
+                    lw = float(raw_lw)
+                    if bridge.MIN_LINE_RADIUS <= lw <= bridge.MAX_LINE_RADIUS:
+                        self.line_width = lw
+                except (TypeError, ValueError):
+                    pass
+            raw_lm = store.value("display/label_mode")
+            if raw_lm in ("auto", "all", "focus"):
+                self.label_mode = str(raw_lm)
+            raw_fm = store.value("display/focus_mode")
+            if raw_fm in ("local", "contact"):
+                self.focus_mode = str(raw_fm)
+            raw_al = store.value("display/atom_labels")
+            if raw_al is not None:
+                self.atom_labels = _parse_bool(raw_al, True)
+            raw_lc = store.value("display/lock_camera")
+            if raw_lc is not None:
+                self.lock_camera = _parse_bool(raw_lc, False)
+            raw_pt = store.value("display/pocket_transparency")
+            if raw_pt is not None:
+                try:
+                    self.pocket_transparency = max(0, min(85, int(raw_pt)))
+                except (TypeError, ValueError):
+                    pass
+        finally:
+            store.endGroup()
+
+    def save(self, store):
+        """Persist all preferences to QSettings without requiring any dialog widgets."""
+        store.beginGroup("preferences")
+        try:
+            for key in DEFAULTS:
+                store.setValue("threshold/" + key, float(self.thresholds[key]))
+            store.setValue("occupancy_policy", str(self.occupancy_policy or "auto"))
+            store.setValue("display/line_width", float(self.line_width))
+            store.setValue("display/label_mode", str(self.label_mode or "auto"))
+            store.setValue("display/focus_mode", str(self.focus_mode or "local"))
+            store.setValue("display/atom_labels", bool(self.atom_labels))
+            store.setValue("display/lock_camera", bool(self.lock_camera))
+            store.setValue("display/pocket_transparency", int(self.pocket_transparency))
+        finally:
+            store.endGroup()
+        store.sync()
+
+
 class SettingsMixin:
     """Build and synchronize threshold and 3D display controls for Inspector."""
 
@@ -90,99 +210,119 @@ class SettingsMixin:
     def _preferences_store():
         return QtCore.QSettings("PyMOL", "Interaction Inspector")
 
-    def _settings_values(self):
+    def _pull_widgets_to_store(self):
         if not getattr(self, "_settings_built", False):
-            cache = self._settings_cache
-            settings = {key: float(cache[key]) for key in DEFAULTS}
-            settings["occupancy_policy"] = cache["occupancy_policy"]
-            return settings
-        settings = {key: spin.value() for key, spin in self._thresholds.items()}
-        settings["occupancy_policy"] = self._occupancy_policy.currentData()
-        return settings
+            return
+        st = self._settings
+        for key, spin in self._thresholds.items():
+            st.thresholds[key] = float(spin.value())
+        st.occupancy_policy = str(self._occupancy_policy.currentData() or "auto")
+        st.water_selection = self._water_selection.text()
+        st.line_width = float(self._line_width.value())
+        st.label_mode = str(self._label_mode.currentData() or "auto")
+        st.focus_mode = str(self._focus_mode.currentData() or "local")
+        st.atom_labels = bool(self._atom_label_mode.currentData())
+        st.lock_camera = bool(self._lock_camera.isChecked())
+
+    def _push_store_to_widgets(self):
+        if not getattr(self, "_settings_built", False):
+            return
+        st = self._settings
+        for key, spin in self._thresholds.items():
+            blocked = spin.blockSignals(True)
+            spin.setValue(float(st.thresholds[key]))
+            spin.blockSignals(blocked)
+        for combo, value in (
+            (self._occupancy_policy, st.occupancy_policy),
+            (self._label_mode, st.label_mode),
+            (self._focus_mode, st.focus_mode),
+            (self._atom_label_mode, st.atom_labels),
+        ):
+            idx = combo.findData(value)
+            if idx >= 0:
+                blocked = combo.blockSignals(True)
+                combo.setCurrentIndex(idx)
+                combo.blockSignals(blocked)
+        blocked = self._line_width.blockSignals(True)
+        self._line_width.setValue(float(st.line_width))
+        self._line_width.blockSignals(blocked)
+        blocked = self._lock_camera.blockSignals(True)
+        self._lock_camera.setChecked(bool(st.lock_camera))
+        self._lock_camera.blockSignals(blocked)
+        blocked = self._water_selection.blockSignals(True)
+        self._water_selection.setText(str(st.water_selection or ""))
+        self._water_selection.blockSignals(blocked)
+
+    def _settings_values(self):
+        self._pull_widgets_to_store()
+        return self._settings.parameters()
 
     def _water_selection_text(self):
-        if not getattr(self, "_settings_built", False):
-            return str(self._settings_cache.get("water_selection") or "")
-        return self._water_selection.text()
+        if getattr(self, "_settings_built", False):
+            self._settings.water_selection = self._water_selection.text()
+        return str(self._settings.water_selection or "")
 
     def _line_width_val(self):
-        if not getattr(self, "_settings_built", False):
-            return float(self._settings_cache.get("line_width", bridge.DEFAULT_LINE_RADIUS))
-        return self._line_width.value()
+        if getattr(self, "_settings_built", False):
+            self._settings.line_width = float(self._line_width.value())
+        return float(self._settings.line_width)
 
     def _label_mode_val(self):
-        if not getattr(self, "_settings_built", False):
-            return self._settings_cache.get("label_mode", "auto")
-        return self._label_mode.currentData()
+        if getattr(self, "_settings_built", False):
+            self._settings.label_mode = str(self._label_mode.currentData() or "auto")
+        return self._settings.label_mode
 
     def _focus_mode_val(self):
-        if not getattr(self, "_settings_built", False):
-            return self._settings_cache.get("focus_mode", "local")
-        return self._focus_mode.currentData()
+        if getattr(self, "_settings_built", False):
+            self._settings.focus_mode = str(self._focus_mode.currentData() or "local")
+        return self._settings.focus_mode
 
     def _focus_radius_val(self):
-        if not getattr(self, "_settings_built", False):
-            return float(self._settings_cache.get("focus_radius", 5.0))
-        return self._focus_radius.value()
+        return float(self._settings.focus_radius)
 
     def _atom_labels_val(self):
-        if not getattr(self, "_settings_built", False):
-            return bool(self._settings_cache.get("atom_labels", True))
-        return self._atom_label_mode.currentData()
+        if getattr(self, "_settings_built", False):
+            self._settings.atom_labels = bool(self._atom_label_mode.currentData())
+        return bool(self._settings.atom_labels)
 
     def _lock_camera_val(self):
-        if not getattr(self, "_settings_built", False):
-            return bool(self._settings_cache.get("lock_camera", False))
-        return self._lock_camera.isChecked()
+        if getattr(self, "_settings_built", False):
+            self._settings.lock_camera = bool(self._lock_camera.isChecked())
+        return bool(self._settings.lock_camera)
 
     def _apply_result_to_settings(self, result):
         params = result["parameters"]
-        water = result.get("water_selection") or ""
-        if not getattr(self, "_settings_built", False):
-            for key in DEFAULTS:
-                if key in params:
-                    self._settings_cache[key] = float(params[key])
-            if "occupancy_policy" in params:
-                self._settings_cache["occupancy_policy"] = params["occupancy_policy"]
-            self._settings_cache["water_selection"] = water
-            return
-        for key, spin in self._thresholds.items():
-            spin.blockSignals(True)
-            spin.setValue(params[key])
-            spin.blockSignals(False)
-        self._occupancy_policy.blockSignals(True)
-        self._occupancy_policy.setCurrentIndex(self._occupancy_policy.findData(params["occupancy_policy"]))
-        self._occupancy_policy.blockSignals(False)
-        self._water_selection.setText(water)
+        st = self._settings
+        for key in DEFAULTS:
+            if key in params:
+                st.thresholds[key] = float(params[key])
+        if "occupancy_policy" in params:
+            st.occupancy_policy = str(params["occupancy_policy"])
+        st.water_selection = str(result.get("water_selection") or "")
+        self._push_store_to_widgets()
 
     def _restore_workspace_settings(self, settings, ui):
-        water = ui.get("water", (self.result or {}).get("water_selection") or "")
-        if not getattr(self, "_settings_built", False):
-            cache = self._settings_cache
-            for key in DEFAULTS:
-                if key in settings:
-                    cache[key] = float(settings[key])
-            cache["occupancy_policy"] = settings.get("occupancy_policy", "auto")
-            cache["label_mode"] = ui.get("label_mode", "auto")
-            cache["focus_mode"] = ui.get("focus_mode", "local")
-            cache["atom_labels"] = ui.get("atom_labels", True)
-            cache["line_width"] = float(ui.get("line_width", bridge.DEFAULT_LINE_RADIUS))
-            cache["focus_radius"] = float(ui.get("radius", 5.0))
-            cache["lock_camera"] = bool(ui.get("lock_camera", False))
-            cache["water_selection"] = water
-            return
-        for key, spin in self._thresholds.items():
-            spin.blockSignals(True); spin.setValue(settings[key]); spin.blockSignals(False)
-        for widget, value in ((self._occupancy_policy, settings["occupancy_policy"]),
-                              (self._label_mode, ui.get("label_mode", "auto")),
-                              (self._focus_mode, ui.get("focus_mode", "local")),
-                              (self._atom_label_mode, ui.get("atom_labels", True))):
-            widget.blockSignals(True); widget.setCurrentIndex(widget.findData(value)); widget.blockSignals(False)
-        for widget, value in ((self._line_width, ui.get("line_width", bridge.DEFAULT_LINE_RADIUS)),
-                              (self._focus_radius, ui.get("radius", 5.0))):
-            widget.blockSignals(True); widget.setValue(value); widget.blockSignals(False)
-        self._lock_camera.blockSignals(True); self._lock_camera.setChecked(ui.get("lock_camera", False)); self._lock_camera.blockSignals(False)
-        self._water_selection.blockSignals(True); self._water_selection.setText(water); self._water_selection.blockSignals(False)
+        st = self._settings
+        for key in DEFAULTS:
+            if key in settings:
+                st.thresholds[key] = float(settings[key])
+        st.occupancy_policy = str(settings.get("occupancy_policy", "auto"))
+        st.label_mode = str(ui.get("label_mode", "auto"))
+        st.focus_mode = str(ui.get("focus_mode", "local"))
+        st.atom_labels = bool(ui.get("atom_labels", True))
+        st.line_width = float(ui.get("line_width", bridge.DEFAULT_LINE_RADIUS))
+        st.focus_radius = float(ui.get("radius", 5.0))
+        st.lock_camera = bool(ui.get("lock_camera", False))
+        st.water_selection = str(ui.get("water", (self.result or {}).get("water_selection") or ""))
+        self._push_store_to_widgets()
+
+    @property
+    def focus_radius(self):
+        return float(self._settings.focus_radius)
+
+    @focus_radius.setter
+    def focus_radius(self, value):
+        self._settings.focus_radius = max(3.0, min(10.0, float(value)))
 
     @property
     def settings_dialog(self):
@@ -225,11 +365,6 @@ class SettingsMixin:
         return self._focus_mode
 
     @property
-    def focus_radius(self):
-        self._ensure_settings_built()
-        return self._focus_radius
-
-    @property
     def atom_label_mode(self):
         self._ensure_settings_built()
         return self._atom_label_mode
@@ -249,213 +384,93 @@ class SettingsMixin:
         self._ensure_settings_built()
         return self._reset_defaults_button
 
+    @property
+    def apply_reanalyze_button(self):
+        self._ensure_settings_built()
+        return self._apply_reanalyze_button
+
     def apply_criterion_preset(self, preset_key):
         """Apply a named threshold preset cleanly and flag dirty state if changed."""
-        spec = CRITERION_PRESETS.get(preset_key)
-        if spec is None:
+        if not self._settings.apply_preset(preset_key):
             return
-        _title, values = spec
-        for key, spin in self.thresholds.items():
-            if key in values:
-                blocked = spin.blockSignals(True)
-                spin.setValue(float(values[key]))
-                spin.blockSignals(blocked)
-        if preset_key == "default":
-            blocked = self.occupancy_policy.blockSignals(True)
-            self.occupancy_policy.setCurrentIndex(self.occupancy_policy.findData("auto"))
-            self.occupancy_policy.blockSignals(blocked)
+        self._push_store_to_widgets()
         self._update_dirty()
 
     def reset_default_settings(self):
         """Restore all geometry cutoffs and 3D display options to factory defaults."""
-        self.apply_criterion_preset("default")
-        if hasattr(self, "settings_preset"):
-            blocked = self.settings_preset.blockSignals(True)
-            self.settings_preset.setCurrentIndex(0)
-            self.settings_preset.blockSignals(blocked)
-        for control, value in (
-            (self.line_width, bridge.DEFAULT_LINE_RADIUS),
-            (self.label_mode, "auto"),
-            (self.focus_mode, "local"),
-            (self.atom_label_mode, True),
-            (self.lock_camera, False),
-        ):
-            blocked = control.blockSignals(True)
-            if isinstance(control, QtWidgets.QComboBox):
-                idx = control.findData(value)
-                if idx >= 0:
-                    control.setCurrentIndex(idx)
-            elif isinstance(control, QtWidgets.QCheckBox):
-                control.setChecked(bool(value))
-            else:
-                control.setValue(float(value))
-            control.blockSignals(blocked)
-        self._line_width_changed(self.line_width.value())
-        self._label_mode_changed(self.label_mode.currentIndex())
+        self._settings.reset()
+        self._push_store_to_widgets()
+        if getattr(self, "_settings_built", False):
+            blocked = self._settings_preset.blockSignals(True)
+            self._settings_preset.setCurrentIndex(0)
+            self._settings_preset.blockSignals(blocked)
+        self._line_width_changed(self._settings.line_width)
+        self._label_mode_changed()
         self._focus_display_changed()
         if hasattr(self, "pocket_transparency_slider"):
+            pct = int(self._settings.pocket_transparency)
             blocked = self.pocket_transparency_slider.blockSignals(True)
-            self.pocket_transparency_slider.setValue(40)
+            self.pocket_transparency_slider.setValue(pct)
             self.pocket_transparency_slider.blockSignals(blocked)
-            self._on_pocket_transparency_changed(40)
+            self.pocket_transparency_value.setText("{}%".format(pct))
+            self._pocket_stage.set_transparency(pct / 100.0)
+        if self._persistence_enabled():
+            self.save_user_preferences()
+
+    def _schedule_save_preferences(self):
+        if self._persistence_enabled() and hasattr(self, "_prefs_save_timer"):
+            self._prefs_save_timer.start()
+
+    def _flush_user_preferences(self):
         if self._persistence_enabled():
             self.save_user_preferences()
 
     def save_user_preferences(self, store=None):
-        """Persist thresholds and 3D display options to QSettings."""
-        store = store or self._preferences_store()
-        store.beginGroup("preferences")
-        try:
-            for key, spin in self.thresholds.items():
-                store.setValue("threshold/" + key, float(spin.value()))
-            store.setValue("occupancy_policy", str(self.occupancy_policy.currentData() or "auto"))
-            store.setValue("display/line_width", float(self.line_width.value()))
-            store.setValue("display/label_mode", str(self.label_mode.currentData() or "auto"))
-            store.setValue("display/focus_mode", str(self.focus_mode.currentData() or "local"))
-            store.setValue("display/atom_labels", bool(self.atom_label_mode.currentData()))
-            store.setValue("display/lock_camera", bool(self.lock_camera.isChecked()))
-            if hasattr(self, "pocket_transparency_slider"):
-                store.setValue("display/pocket_transparency", int(self.pocket_transparency_slider.value()))
-        finally:
-            store.endGroup()
-        store.sync()
+        """Persist thresholds and 3D display options to QSettings without forcing dialog build."""
+        self._pull_widgets_to_store()
+        if hasattr(self, "pocket_transparency_slider"):
+            self._settings.pocket_transparency = int(self.pocket_transparency_slider.value())
+        self._settings.save(store or self._preferences_store())
 
     def load_user_preferences(self, store=None):
         """Restore persisted thresholds and 3D display preferences safely."""
-        store = store or self._preferences_store()
-        store.beginGroup("preferences")
-        try:
-            for key, spin in self.thresholds.items():
-                raw = store.value("threshold/" + key)
-                if raw is not None:
-                    try:
-                        val = float(raw)
-                        if spin.minimum() <= val <= spin.maximum():
-                            blocked = spin.blockSignals(True)
-                            spin.setValue(val)
-                            spin.blockSignals(blocked)
-                    except (TypeError, ValueError):
-                        pass
-            policy = store.value("occupancy_policy")
-            if policy in ("auto", "strict"):
-                idx = self.occupancy_policy.findData(policy)
-                if idx >= 0:
-                    blocked = self.occupancy_policy.blockSignals(True)
-                    self.occupancy_policy.setCurrentIndex(idx)
-                    self.occupancy_policy.blockSignals(blocked)
-            raw_lw = store.value("display/line_width")
-            if raw_lw is not None:
-                try:
-                    lw = float(raw_lw)
-                    if self.line_width.minimum() <= lw <= self.line_width.maximum():
-                        blocked = self.line_width.blockSignals(True)
-                        self.line_width.setValue(lw)
-                        self.line_width.blockSignals(blocked)
-                except (TypeError, ValueError):
-                    pass
-            for control, key in ((self.label_mode, "display/label_mode"),
-                                 (self.focus_mode, "display/focus_mode")):
-                raw = store.value(key)
-                if raw is not None:
-                    idx = control.findData(str(raw))
-                    if idx >= 0:
-                        blocked = control.blockSignals(True)
-                        control.setCurrentIndex(idx)
-                        control.blockSignals(blocked)
-            raw_al = store.value("display/atom_labels")
-            if raw_al is not None:
-                val = raw_al if isinstance(raw_al, bool) else str(raw_al).lower() in ("true", "1", "yes")
-                idx = self.atom_label_mode.findData(val)
-                if idx >= 0:
-                    blocked = self.atom_label_mode.blockSignals(True)
-                    self.atom_label_mode.setCurrentIndex(idx)
-                    self.atom_label_mode.blockSignals(blocked)
-            raw_lc = store.value("display/lock_camera")
-            if raw_lc is not None:
-                val = raw_lc if isinstance(raw_lc, bool) else str(raw_lc).lower() in ("true", "1", "yes")
-                blocked = self.lock_camera.blockSignals(True)
-                self.lock_camera.setChecked(val)
-                self.lock_camera.blockSignals(blocked)
-            raw_pt = store.value("display/pocket_transparency")
-            if raw_pt is not None and hasattr(self, "pocket_transparency_slider"):
-                try:
-                    pct = max(0, min(85, int(raw_pt)))
-                    blocked = self.pocket_transparency_slider.blockSignals(True)
-                    self.pocket_transparency_slider.setValue(pct)
-                    self.pocket_transparency_slider.blockSignals(blocked)
-                    self.pocket_transparency_value.setText("{}%".format(pct))
-                    self._pocket_stage.set_transparency(pct / 100.0)
-                except (TypeError, ValueError):
-                    pass
-        finally:
-            store.endGroup()
-
-    def _load_preferences_into_cache(self, store=None):
-        store = store or self._preferences_store()
-        store.beginGroup("preferences")
-        cache = self._settings_cache
-        try:
-            for key in DEFAULTS:
-                raw = store.value("threshold/" + key)
-                if raw is not None:
-                    try:
-                        val = float(raw)
-                        angle = key.endswith("angle")
-                        maximum = 45 if key == "ring_angle" else (180 if angle else 20)
-                        minimum = 2.4 if key == "water_distance" else 0.1
-                        if minimum <= val <= maximum:
-                            cache[key] = val
-                    except (TypeError, ValueError):
-                        pass
-            policy = store.value("occupancy_policy")
-            if policy in ("auto", "strict"):
-                cache["occupancy_policy"] = str(policy)
-            raw_lw = store.value("display/line_width")
-            if raw_lw is not None:
-                try:
-                    lw = float(raw_lw)
-                    if bridge.MIN_LINE_RADIUS <= lw <= bridge.MAX_LINE_RADIUS:
-                        cache["line_width"] = lw
-                except (TypeError, ValueError):
-                    pass
-            raw_lm = store.value("display/label_mode")
-            if raw_lm in ("auto", "all", "focus"):
-                cache["label_mode"] = str(raw_lm)
-            raw_fm = store.value("display/focus_mode")
-            if raw_fm in ("local", "contact"):
-                cache["focus_mode"] = str(raw_fm)
-            raw_al = store.value("display/atom_labels")
-            if raw_al is not None:
-                cache["atom_labels"] = raw_al if isinstance(raw_al, bool) else str(raw_al).lower() in ("true", "1", "yes")
-            raw_lc = store.value("display/lock_camera")
-            if raw_lc is not None:
-                cache["lock_camera"] = raw_lc if isinstance(raw_lc, bool) else str(raw_lc).lower() in ("true", "1", "yes")
-        finally:
-            store.endGroup()
+        self._settings.load(store or self._preferences_store())
+        self._push_store_to_widgets()
+        if hasattr(self, "pocket_transparency_slider"):
+            pct = int(self._settings.pocket_transparency)
+            blocked = self.pocket_transparency_slider.blockSignals(True)
+            self.pocket_transparency_slider.setValue(pct)
+            self.pocket_transparency_slider.blockSignals(blocked)
+            self.pocket_transparency_value.setText("{}%".format(pct))
+            self._pocket_stage.set_transparency(pct / 100.0)
 
     def _build_settings(self, advanced):
         self._settings_built = False
         self._settings_building = False
         self._settings_dialog = None
         self._advanced_action = advanced
-        self._settings_cache = dict(DEFAULTS)
-        self._settings_cache.update({
-            "occupancy_policy": "auto",
-            "water_selection": "",
-            "line_width": bridge.DEFAULT_LINE_RADIUS,
-            "label_mode": "auto",
-            "focus_mode": "local",
-            "focus_radius": 5.0,
-            "atom_labels": True,
-            "lock_camera": False,
-        })
+        self._settings = SettingsStore()
+        self._prefs_save_timer = QtCore.QTimer(self)
+        self._prefs_save_timer.setSingleShot(True)
+        self._prefs_save_timer.setInterval(250)
+        self._prefs_save_timer.timeout.connect(self._flush_user_preferences)
         if self._persistence_enabled():
-            self._load_preferences_into_cache()
+            self._settings.load(self._preferences_store())
         advanced.triggered.connect(self._open_settings_dialog)
 
     def _open_settings_dialog(self):
         self._ensure_settings_built()
-        self._settings_dialog.open()
+        self._sync_settings_apply_button()
+        self._settings_dialog.show()
+        self._settings_dialog.raise_()
+        self._settings_dialog.activateWindow()
+
+    def _sync_settings_apply_button(self):
+        if not getattr(self, "_settings_built", False):
+            return
+        a, b = (box.currentText().strip() for box in self.selectors)
+        can_run = bool(a and b) and not getattr(self, "_busy", False)
+        self._apply_reanalyze_button.setEnabled(can_run)
 
     def _ensure_settings_built(self):
         if self._settings_built or self._settings_building:
@@ -468,20 +483,24 @@ class SettingsMixin:
             self._settings_building = False
 
     def _create_settings_dialog(self):
-        cache = self._settings_cache
+        st = self._settings
         dlg = self._settings_dialog = QtWidgets.QDialog(self)
-        dlg.setObjectName("iiSettings")
-        dlg.setWindowTitle("分析与显示设置")
-        dlg.setMinimumWidth(520)
-        settings_layout = QtWidgets.QVBoxLayout(dlg)
-        settings_layout.setContentsMargins(16, 14, 16, 14)
-        settings_layout.setSpacing(10)
-
-        head, _title_lbl, _sub_lbl = build_dialog_header(
+        theme = getattr(self, "theme", None) or getattr(self, "_initial_theme", None)
+        chrome = configure_dialog(
+            dlg,
             "分析与显示设置",
             "判据修改下次分析生效；显示选项即时生效并自动保存。",
+            theme=theme,
+            size=(468, 470),
+            min_size=(380, 360),
+            object_name="iiSettings",
+            margins=(16, 12, 16, 12),
+            spacing=10,
+            modal=False,
         )
-        settings_layout.addLayout(head)
+        if theme is not None:
+            chrome.apply_theme(theme, extra_qss="QDialog#iiSettings QTabBar::tab {padding:6px 8px;}")
+        settings_layout = chrome.layout
 
         # Top preset strip
         preset_bar = QtWidgets.QHBoxLayout()
@@ -490,6 +509,8 @@ class SettingsMixin:
         preset_lbl.setObjectName("iiSectionTitle")
         preset_bar.addWidget(preset_lbl)
         self._settings_preset = TargetComboBox()
+        self._settings_preset.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self._settings_preset.setMinimumContentsLength(10)
         for key, (label, _vals) in CRITERION_PRESETS.items():
             self._settings_preset.addItem(label, key)
         self._settings_preset.setToolTip("快速切换常用几何判据组合；也可在下方逐项微调，重启 PyMOL 后自动保留偏好。")
@@ -511,48 +532,48 @@ class SettingsMixin:
             "卤键 / 金属": (("halogen_distance", "卤键 X···Y 上限"), ("halogen_angle", "C–X···Y 角下限"),
                          ("metal_distance", "金属配位距离上限")),
         }
-        grids = {}
+        forms = {}
         for title, fields in tab_settings.items():
             page = QtWidgets.QWidget()
-            grid = QtWidgets.QGridLayout(page)
-            grid.setContentsMargins(14, 14, 14, 12)
-            grid.setHorizontalSpacing(12)
-            grid.setVerticalSpacing(10)
-            grid.setColumnStretch(1, 1)
-            grid.setColumnStretch(3, 1)
-            grids[title] = grid
+            form = QtWidgets.QFormLayout(page)
+            form.setContentsMargins(12, 12, 12, 10)
+            form.setHorizontalSpacing(12)
+            form.setVerticalSpacing(8)
+            forms[title] = form
             thresholds.addTab(page, title)
-            for i, (key, label) in enumerate(fields):
+            spins = []
+            for key, label in fields:
                 spin = ChevronDoubleSpinBox()
-                angle = key.endswith("angle")
-                maximum = 45 if key == "ring_angle" else (180 if angle else 20)
-                spin.setRange(2.4 if key == "water_distance" else 0.1, maximum)
+                lo, hi, angle = _threshold_bounds(key)
+                spin.setRange(lo, hi)
                 spin.setDecimals(1 if angle else 2)
                 spin.setSingleStep(1.0 if angle else 0.1)
                 spin.setSuffix("°" if angle else " Å")
-                spin.setValue(float(cache.get(key, DEFAULTS[key])))
+                spin.setValue(float(st.thresholds.get(key, DEFAULTS[key])))
                 spin.setMinimumWidth(104)
                 tip = _THRESHOLD_TOOLTIPS.get(key, "")
                 if tip:
                     spin.setToolTip(tip)
-                spin.valueChanged.connect(self._update_dirty)
+                spin.valueChanged.connect(lambda val, k=key: self._threshold_changed(k, val))
                 self._thresholds[key] = spin
-                row, col = divmod(i, 2)
+                spins.append(spin)
                 lbl = QtWidgets.QLabel(label)
+                lbl.setBuddy(spin)
                 if tip:
                     lbl.setToolTip(tip)
-                grid.addWidget(lbl, row, 2 * col)
-                grid.addWidget(spin, row, 2 * col + 1)
-            grid.setRowStretch(len(fields) + 3, 1)
+                form.addRow(lbl, spin)
+            uniform_form_fields(form, *spins)
 
         self._occupancy_policy = TargetComboBox()
+        self._occupancy_policy.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self._occupancy_policy.setMinimumContentsLength(10)
         self._occupancy_policy.addItem("自动（Auto，默认）", "auto")
         self._occupancy_policy.addItem("严格（Strict）", "strict")
         self._occupancy_policy.setMinimumWidth(200)
-        pol_idx = self._occupancy_policy.findData(cache.get("occupancy_policy", "auto"))
+        pol_idx = self._occupancy_policy.findData(st.occupancy_policy)
         if pol_idx >= 0:
             self._occupancy_policy.setCurrentIndex(pol_idx)
-        self._occupancy_policy.currentIndexChanged.connect(self._update_dirty)
+        self._occupancy_policy.currentIndexChanged.connect(self._occupancy_changed)
         occupancy_label = QtWidgets.QLabel("零占有率处理")
         occupancy_label.setBuddy(self._occupancy_policy)
         occupancy_help = (
@@ -562,21 +583,24 @@ class SettingsMixin:
         )
         self._occupancy_policy.setToolTip(occupancy_help)
         occupancy_label.setToolTip(occupancy_help)
-        grids["基本"].addWidget(occupancy_label, 2, 0)
-        grids["基本"].addWidget(self._occupancy_policy, 2, 1, 1, 3)
+        forms["基本"].addRow(occupancy_label, self._occupancy_policy)
+        uniform_form_fields(forms["基本"], self._occupancy_policy)
+
         self._water_selection = QtWidgets.QLineEdit()
         self._water_selection.setPlaceholderText("留空时使用目标对象内的水")
-        self._water_selection.setText(str(cache.get("water_selection") or ""))
-        self._water_selection.textChanged.connect(self._update_dirty)
+        self._water_selection.setText(str(st.water_selection or ""))
+        self._water_selection.textChanged.connect(self._water_changed)
         self._water_selection.setToolTip("可输入独立溶剂对象、命名选区或 PyMOL 表达式。程序会识别选区内的水分子。")
-        grids["水桥"].addWidget(QtWidgets.QLabel("水选区（可选）"), 2, 0)
-        grids["水桥"].addWidget(self._water_selection, 2, 1, 1, 3)
+        water_label = QtWidgets.QLabel("水选区（可选）")
+        water_label.setBuddy(self._water_selection)
+        forms["水桥"].addRow(water_label, self._water_selection)
+        uniform_form_fields(forms["水桥"], self._water_selection)
 
         display = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(display)
-        form.setContentsMargins(14, 14, 14, 12)
+        form.setContentsMargins(12, 12, 12, 10)
         form.setHorizontalSpacing(12)
-        form.setVerticalSpacing(10)
+        form.setVerticalSpacing(8)
 
         self._language_combo = TargetComboBox()
         self._language_combo.setProperty("_ii_skip_i18n", True)
@@ -589,14 +613,14 @@ class SettingsMixin:
             self._language_combo.setCurrentIndex(cur_idx)
         self._language_combo.currentIndexChanged.connect(self._language_combo_changed)
         form.addRow("界面语言", self._language_combo)
-        language_bus().changed.connect(self._sync_language_combo)
+        language_bus().changed.connect(self._sync_language_combo, owner=dlg)
 
         self._line_width = ChevronDoubleSpinBox()
         self._line_width.setRange(bridge.MIN_LINE_RADIUS, bridge.MAX_LINE_RADIUS)
         self._line_width.setDecimals(2)
         self._line_width.setSingleStep(0.01)
         self._line_width.setSuffix(" Å")
-        self._line_width.setValue(float(cache.get("line_width", bridge.DEFAULT_LINE_RADIUS)))
+        self._line_width.setValue(float(st.line_width))
         self._line_width.setKeyboardTracking(False)
         self._line_width.setAccessibleName("相互作用指示线半径")
         self._line_width.valueChanged.connect(self._line_width_changed)
@@ -606,7 +630,7 @@ class SettingsMixin:
         self._label_mode.setAccessibleName("总览残基标签")
         for title, value in (("自动", "auto"), ("全部", "all"), ("仅选中", "focus")):
             self._label_mode.addItem(title, value)
-        lm_idx = self._label_mode.findData(cache.get("label_mode", "auto"))
+        lm_idx = self._label_mode.findData(st.label_mode)
         if lm_idx >= 0:
             self._label_mode.setCurrentIndex(lm_idx)
         self._label_mode.setToolTip("自动模式在密集界面中显示少量分散的名称。点选接触可查看两端名称。")
@@ -615,38 +639,31 @@ class SettingsMixin:
 
         self._focus_mode = TargetComboBox()
         self._focus_mode.setAccessibleName("接触局部展示")
+        self._focus_mode.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self._focus_mode.setMinimumContentsLength(12)
         self._focus_mode.addItem("接触两端 · 淡化主体", "local")
         self._focus_mode.addItem("接触两端 · 保持主体", "contact")
-        fm_idx = self._focus_mode.findData(cache.get("focus_mode", "local"))
+        fm_idx = self._focus_mode.findData(st.focus_mode)
         if fm_idx >= 0:
             self._focus_mode.setCurrentIndex(fm_idx)
         self._focus_mode.setToolTip("仅显示当前相互作用两端完整残基的 sticks；蛋白–配体接触保留完整配体。淡化模式暂时提高主体透明度，返回总览时恢复。")
         form.addRow("局部展示", self._focus_mode)
 
-        self._focus_radius = ChevronDoubleSpinBox()
-        self._focus_radius.setRange(3.0, 10.0)
-        self._focus_radius.setDecimals(1)
-        self._focus_radius.setSingleStep(0.5)
-        self._focus_radius.setSuffix(" Å")
-        self._focus_radius.setValue(float(cache.get("focus_radius", 5.0)))
-        self._focus_radius.setKeyboardTracking(False)
-        self._focus_radius.setAccessibleName("局部环境半径")
-        self._focus_radius.setToolTip("以当前接触的完整两端残基为中心，显示该范围内的邻近残基。")
-        self._focus_radius.setParent(display)
-        self._focus_radius.hide()
-
         self._atom_label_mode = TargetComboBox()
         self._atom_label_mode.setAccessibleName("关键原子标签")
+        self._atom_label_mode.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self._atom_label_mode.setMinimumContentsLength(10)
         self._atom_label_mode.addItem("显示关键原子", True)
         self._atom_label_mode.addItem("隐藏原子名", False)
-        al_idx = self._atom_label_mode.findData(bool(cache.get("atom_labels", True)))
+        al_idx = self._atom_label_mode.findData(bool(st.atom_labels))
         if al_idx >= 0:
             self._atom_label_mode.setCurrentIndex(al_idx)
         self._atom_label_mode.setToolTip("原子名称贴近对应原子显示，与简洁 CSV 对应；密集时优先保留当前接触的标注。")
         form.addRow("关键原子标签", self._atom_label_mode)
 
-        self._lock_camera = QtWidgets.QCheckBox("定位时保持当前取景")
-        self._lock_camera.setChecked(bool(cache.get("lock_camera", False)))
+        self._lock_camera = StyledCheckBox("定位时保持当前取景")
+        self._lock_camera.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self._lock_camera.setChecked(bool(st.lock_camera))
         self._lock_camera.setToolTip("保留当前朝向、位置与缩放，只更新高亮和标注。")
         form.addRow("相机", self._lock_camera)
         uniform_form_fields(
@@ -654,11 +671,12 @@ class SettingsMixin:
             self._label_mode, self._focus_mode, self._atom_label_mode,
         )
 
-        for signal in (self._focus_mode.currentIndexChanged, self._focus_radius.valueChanged,
-                       self._lock_camera.toggled, self._atom_label_mode.currentIndexChanged):
+        for signal in (self._focus_mode.currentIndexChanged,
+                       self._lock_camera.toggled,
+                       self._atom_label_mode.currentIndexChanged):
             signal.connect(self._focus_display_changed)
         thresholds.addTab(display, "显示")
-        settings_layout.addWidget(thresholds)
+        settings_layout.addWidget(thresholds, 1)
 
         footer = QtWidgets.QHBoxLayout()
         footer.setSpacing(8)
@@ -668,26 +686,40 @@ class SettingsMixin:
         self._reset_defaults_button.clicked.connect(self.reset_default_settings)
         footer.addWidget(self._reset_defaults_button)
         footer.addStretch(1)
+        self._apply_reanalyze_button = QtWidgets.QPushButton("应用并重新分析")
+        self._apply_reanalyze_button.setObjectName("iiRun")
+        self._apply_reanalyze_button.setToolTip("保存当前设置并立即重新分析")
+        self._apply_reanalyze_button.clicked.connect(self._apply_and_reanalyze)
+        footer.addWidget(self._apply_reanalyze_button)
         done = QtWidgets.QPushButton("完成")
-        done.setObjectName("iiRun")
-        done.setMinimumWidth(88)
+        done.setObjectName("iiSecondaryBtn")
+        done.setMinimumWidth(68)
         done.setDefault(True)
         done.clicked.connect(self._accept_settings)
         footer.addWidget(done)
         settings_layout.addLayout(footer)
         done.setFocus()
 
-        theme = getattr(self, "theme", None) or getattr(self, "_initial_theme", None)
-        install_control_style(dlg)
-        install_fluent(dlg)
-        if theme is not None:
-            apply_dialog_theme(dlg, theme)
-        install_live_i18n(dlg)
+        chrome.finalize()
+        for f in (*forms.values(), form):
+            align_form_labels(f)
+
+    def _threshold_changed(self, key, value):
+        self._settings.thresholds[key] = float(value)
+        self._update_dirty()
+
+    def _occupancy_changed(self, _index):
+        self._settings.occupancy_policy = str(self._occupancy_policy.currentData() or "auto")
+        self._update_dirty()
+
+    def _water_changed(self, text):
+        self._settings.water_selection = str(text)
+        self._update_dirty()
 
     def _apply_settings_theme(self, theme):
         if not getattr(self, "_settings_built", False) or self._settings_dialog is None:
             return
-        apply_dialog_theme(self._settings_dialog, theme)
+        apply_dialog_theme(self._settings_dialog, theme, extra_qss="QDialog#iiSettings QTabBar::tab {padding:6px 8px;}")
 
     def _language_combo_changed(self, index):
         code = self._language_combo.itemData(index)
@@ -710,48 +742,55 @@ class SettingsMixin:
             self.save_user_preferences()
         self.settings_dialog.accept()
 
-    def _label_mode_changed(self, _index):
+    def _apply_and_reanalyze(self):
+        if self._persistence_enabled():
+            self.save_user_preferences()
+        if self._settings_dialog is not None:
+            self._settings_dialog.accept()
+        if not getattr(self, "_busy", False):
+            a, b = (box.currentText().strip() for box in self.selectors)
+            if a and b:
+                self.analyze()
+
+    def _label_mode_changed(self, _index=0):
+        mode = self._label_mode_val()
         if self._persistence_enabled():
             self.save_user_preferences()
         if self.result is not None:
             try:
-                bridge.set_label_mode(self.result, self.label_mode.currentData())
+                bridge.set_label_mode(self.result, mode)
             except Exception as error:
                 self._notice("无法调整残基标签 · " + str(error))
 
     def _focus_display_changed(self, *_):
-        self.focus_radius.setEnabled(self.focus_mode.currentData() == "local")
+        mode = self._focus_mode_val()
+        radius = self._focus_radius_val()
+        lock = self._lock_camera_val()
+        atom_labels = self._atom_labels_val()
         if self._persistence_enabled():
             self.save_user_preferences()
         if self.result is not None and not self._source_stale:
             try:
                 notice = bridge.configure_focus(
                     self.result,
-                    mode=self.focus_mode.currentData(),
-                    radius=self.focus_radius.value(),
-                    lock_camera=self.lock_camera.isChecked(),
-                    atom_labels=self.atom_label_mode.currentData(),
+                    mode=mode,
+                    radius=radius,
+                    lock_camera=lock,
+                    atom_labels=atom_labels,
                 )
                 if notice:
                     self._notice(notice)
             except Exception as error:
                 options = bridge.focus_options(self.result)
-                for control, value in ((self.focus_mode, options["mode"]),
-                                       (self.focus_radius, options["radius"]),
-                                       (self.lock_camera, options["lock_camera"]),
-                                       (self.atom_label_mode, options["atom_labels"])):
-                    blocked = control.blockSignals(True)
-                    if control in (self.focus_mode, self.atom_label_mode):
-                        control.setCurrentIndex(control.findData(value))
-                    elif control is self.focus_radius:
-                        control.setValue(value)
-                    else:
-                        control.setChecked(value)
-                    control.blockSignals(blocked)
-                self.focus_radius.setEnabled(options["mode"] == "local")
+                self._settings.focus_mode = options["mode"]
+                self._settings.focus_radius = float(options["radius"])
+                self._settings.lock_camera = bool(options["lock_camera"])
+                self._settings.atom_labels = bool(options["atom_labels"])
+                self._push_store_to_widgets()
                 self._notice("无法调整局部展示 · " + str(error))
 
     def _line_width_changed(self, radius):
+        self._settings.line_width = float(radius)
         if self._persistence_enabled():
             self.save_user_preferences()
         if self.result is not None:

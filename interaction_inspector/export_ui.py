@@ -1,18 +1,26 @@
-"""Export menu and CSV/JSON/map/scene/diagram export workflows for Inspector."""
+"""Export menu and CSV/JSON/map/scene/diagram/report export workflows for Inspector."""
 
 from pathlib import Path
 import sys
 
 from .export_names import suggested_export_stem
+from .i18n import get_language, tr
 from .qt_compat import QAction, QtCore, QtWidgets, exec_dialog
 from .report import export_result as _default_export_result, filtered_result
+
+
+def _set_tr_prop(obj, key, zh_text, setter):
+    rendered = tr(zh_text)
+    obj.setProperty("_ii_src_" + key, zh_text)
+    obj.setProperty("_ii_last_" + key, rendered)
+    setter(rendered)
 
 
 class ExportMixin:
     """Manage export actions and export dialogs without duplicating state."""
 
     def _build_export_actions(self):
-        """Connect a stable menu once, before installing application filters."""
+        """Connect a stable menu once, before any dynamic filter updates."""
         self._export_actions = {}
         self._detailed_actions = {}
         self._export_menu_state = None
@@ -25,7 +33,7 @@ class ExportMixin:
             action = QAction(self)
             action.triggered.connect(lambda _checked, subset=scope: self.export("csv", subset, csv_mode="detailed"))
             self._detailed_actions[scope] = action
-        self._export_separators = [QAction(self) for _ in range(4)]
+        self._export_separators = [QAction(self) for _ in range(5)]
         for action in self._export_separators:
             action.setSeparator(True)
         self._export_map_action = QAction("导出二维关系图 · PNG / SVG…（当前筛选）", self)
@@ -38,15 +46,16 @@ class ExportMixin:
     def _update_export(self, filtered):
         n = len(self.visible_indices)
         total = len(self.result["interactions"])
-        state = (bool(filtered), n, total, self._source_stale)
+        state = (bool(filtered), n, total, self._source_stale, get_language())
         if self._export_menu_state == state:
             return
         self._export_menu_state = state
-        self.save.setText("导出")
-        self.save.setToolTip(
+        _set_tr_prop(self.save, "text", "导出", self.save.setText)
+        tip_zh = (
             ("当前导出为结构变化前的旧快照。\n" if self._source_stale else "")
             + "导出当前筛选 {} 条或全部 {} 条记录。CSV 使用简洁表格；JSON 和完整 CSV 保留全部数据。".format(n, total)
         )
+        _set_tr_prop(self.save, "tip", tip_zh, self.save.setToolTip)
         if self._export_menu_order != bool(filtered) or not self.export_menu.actions():
             # Actions belong to the Inspector, so removing/reordering them does
             # not destroy their connections or retain an old result closure.
@@ -67,6 +76,9 @@ class ExportMixin:
             self.export_menu.addAction(self._export_diagram_action)
             self.export_menu.addAction(self._export_separators[3])
             self.export_menu.addAction(self._export_scene_action)
+            if hasattr(self, "project_report_action"):
+                self.export_menu.addAction(self._export_separators[4])
+                self.export_menu.addAction(self.project_report_action)
             self._export_menu_order = bool(filtered)
         for scope in (filtered, not filtered):
             label = "导出当前筛选" if scope else "导出全部"
@@ -75,12 +87,17 @@ class ExportMixin:
             count = n if scope else total
             for extension in ("csv", "json"):
                 format_title = "CSV 简洁表格" if extension == "csv" else "JSON 完整数据"
-                self._export_actions[scope, extension].setText("{} · {}…（{} 条）".format(label, format_title, count))
+                act = self._export_actions[scope, extension]
+                _set_tr_prop(act, "text", "{} · {}…（{} 条）".format(label, format_title, count), act.setText)
         for scope in (filtered, not filtered):
             title = "当前筛选" if scope else "全部结果"
             if self._source_stale:
                 title += "（旧快照）"
-            self._detailed_actions[scope].setText("{}…（{} 条）".format(title, n if scope else total))
+            act = self._detailed_actions[scope]
+            _set_tr_prop(act, "text", "{}…（{} 条）".format(title, n if scope else total), act.setText)
+        _set_tr_prop(self._export_map_action, "text", "导出二维关系图 · PNG / SVG…（当前筛选）", self._export_map_action.setText)
+        _set_tr_prop(self._export_diagram_action, "text", "配体结构图出图预览 · PNG / SVG / PDF…", self._export_diagram_action.setText)
+        _set_tr_prop(self._export_scene_action, "text", "导出当前三维视图 · PNG…", self._export_scene_action.setText)
         self._export_map_action.setEnabled(bool(self.visible_indices))
         self._export_diagram_action.setEnabled(bool(self.visible_indices))
         self._export_scene_action.setEnabled(not self._source_stale)
@@ -142,7 +159,6 @@ class ExportMixin:
         if self.result is None or not self.visible_indices:
             return
         self._check_structure(force=True)
-        from .i18n import tr
         dialog = QtWidgets.QFileDialog(self, tr("导出二维关系图（当前筛选）"))
         dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
         dialog.setNameFilter(tr("PNG 图片 (*.png);;SVG 矢量图 (*.svg)"))
@@ -171,7 +187,6 @@ class ExportMixin:
     def export(self, extension, filtered=False, csv_mode="concise"):
         if self.result is None:
             return
-        from .i18n import tr
         self._check_structure(force=True)
         file_filter = tr(("CSV 完整表格 (*.csv)" if csv_mode == "detailed" else "CSV 简洁表格 (*.csv)")
                          if extension == "csv" else "JSON 完整结果 (*.json)")

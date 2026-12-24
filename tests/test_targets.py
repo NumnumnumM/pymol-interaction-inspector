@@ -11,7 +11,7 @@ try:
     QtTest = import_qt_submodule("QtTest")
     from interaction_inspector import bridge
     from interaction_inspector.targets import (Target, available_targets, target_options,
-                                               TargetSelectionComboBox, LigandTargetDialog)
+                                               TargetSelectionComboBox)
 except ImportError:
     cmd = None
 
@@ -48,14 +48,6 @@ class TargetTests(unittest.TestCase):
         cmd.delete("_target_receptor")
         cmd.delete("_target_ligand")
         return model
-
-    def dialog(self, **kwargs):
-        widget = LigandTargetDialog(1, **kwargs)
-        widget.setAttribute(QtCore.Qt.WA_DontShowOnScreen)
-        self.widgets.append(widget)
-        widget.show()
-        self.app.processEvents()
-        return widget
 
     def combo(self, choices=None):
         widget = TargetSelectionComboBox()
@@ -290,44 +282,6 @@ class TargetTests(unittest.TestCase):
         self.assertEqual(combo.currentText(), "")
         self.assertTrue(combo.search_message.isVisible())
 
-    def test_dialog_places_receptor_first_and_keeps_single_ligand_list_compact(self):
-        dialog = self.dialog()
-        self.assertLess(dialog.protein.mapTo(dialog.scroll.widget(), QtCore.QPoint()).y(),
-                        dialog.ligands.mapTo(dialog.scroll.widget(), QtCore.QPoint()).y())
-        self.assertLess(dialog.ligands.height(), 120)
-        self.assertTrue(dialog.apply_button.isEnabled())
-        dialog._apply()
-        self.assertEqual(dialog.result(), QtWidgets.QDialog.Accepted)
-        a, b = dialog.selections()
-        self.assertEqual(bridge.selection_counts(a, b, 1), (10, 2, 0))
-
-    def test_dialog_preselects_equivalent_existing_pair_and_preserves_receptor_choice(self):
-        self.make_complex("another")
-        dialog = self.dialog(selections=("example and chain A", "example and resn UNL"))
-        self.assertEqual(dialog.protein.currentData().model, "example")
-        self.assertEqual(dialog.ligands.currentItem().data(QtCore.Qt.UserRole).model, "example")
-        other = next(i for i in range(dialog.ligands.count())
-                     if dialog.ligands.item(i).data(QtCore.Qt.UserRole).model == "another")
-        dialog.ligands.setCurrentRow(other)
-        self.assertEqual(dialog.protein.currentData().model, "example")
-        self.assertTrue(dialog.apply_button.isEnabled())
-        dialog._apply()
-        self.assertEqual(dialog.result(), QtWidgets.QDialog.Accepted)
-        self.assertIn('model "example"', dialog.selections()[0])
-        self.assertIn('model "another"', dialog.selections()[1])
-
-    def test_dialog_requires_both_targets_and_hidden_filtered_ligand_cannot_apply(self):
-        dialog = self.dialog()
-        dialog.protein.setCurrentIndex(0)
-        self.assertFalse(dialog.apply_button.isEnabled())
-        self.assertIn("受体 A", dialog.summary.text())
-        dialog.protein.setCurrentIndex(1)
-        dialog.search.setText("unmatched ligand name")
-        self.assertFalse(dialog.apply_button.isEnabled())
-        self.assertIn("配体 B", dialog.summary.text())
-        dialog.search.clear()
-        self.assertTrue(dialog.apply_button.isEnabled())
-
     def test_clicking_basic_field_opens_search_without_changing_committed_target(self):
         combo = self.combo()
         choice = next(o for o in target_options() if o["kind"] == "ligand")
@@ -344,20 +298,6 @@ class TargetTests(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(combo._search_popup.isVisible())
         self.assertEqual(combo.currentText(), choice["expression"])
-
-    def test_changed_or_overlapping_source_is_not_applied(self):
-        receptor = available_targets()[0][0]
-        overlapping = Target(receptor.model, "overlapping ligand", receptor.expression,
-                             receptor.state, receptor.indices)
-        with patch("interaction_inspector.targets.available_targets", return_value=([receptor], [overlapping], [])):
-            dialog = self.dialog()
-        self.assertFalse(dialog.apply_button.isEnabled())
-        self.assertIn("重叠", dialog.message.text())
-        dialog = self.dialog()
-        cmd.delete("example")
-        dialog._apply()
-        self.assertNotEqual(dialog.result(), QtWidgets.QDialog.Accepted)
-        self.assertTrue(dialog.message.isVisible())
 
 
 if __name__ == "__main__":

@@ -3,19 +3,23 @@ from collections import defaultdict
 from copy import deepcopy
 
 from . import bridge, __version__
+from .dialog_kit import make_menu
+from .qt_compat import QAction
 from .report import referenced_atom_ids
 from .workspaces import workspace_identity
 
 
 class AnalysisToolsMixin:
-    def _setup_extended_actions(self, options):
+    def _setup_extended_actions(self):
         self._tool_dialogs = {}
-        project = options.addMenu("项目")
-        self.project_open_action = project.addAction("打开分析项目…", self.open_project_dialog)
-        self.project_save_action = project.addAction("保存分析项目…", self.save_project_dialog)
-        project.addSeparator()
-        self.project_report_action = project.addAction("导出离线交互报告…", self.export_report_dialog)
-        tools = options.addMenu("分析工具")
+        self.project_open_action = QAction("打开分析项目…", self)
+        self.project_open_action.triggered.connect(self.open_project_dialog)
+        self.project_save_action = QAction("保存分析项目…", self)
+        self.project_save_action.triggered.connect(self.save_project_dialog)
+        self.project_report_action = QAction("导出离线交互报告…", self)
+        self.project_report_action.triggered.connect(self.export_report_dialog)
+
+        tools = make_menu(self, getattr(self, "_initial_theme", None))
         self.analysis_tools_menu = tools
         tools.setToolTipsVisible(True)
         self.comparison_action = tools.addAction("配体接触对比…", self.open_fingerprint)
@@ -28,6 +32,19 @@ class AnalysisToolsMixin:
         self.interface_area_action.setToolTip("计算受体 A 与配体／第二蛋白 B 界面的溶剂可及表面遮蔽量，以及每残基埋藏面积。")
         self._sync_extended_actions()
 
+    def _has_valid_targets(self):
+        if self.result is not None:
+            return True
+        selectors = getattr(self, "selectors", None)
+        run_button = getattr(self, "run_button", None)
+        if not selectors or run_button is None:
+            return False
+        return bool(
+            run_button.isEnabled()
+            and selectors[0].currentText().strip()
+            and selectors[1].currentText().strip()
+        )
+
     def _sync_extended_actions(self):
         if not hasattr(self, "project_open_action"):
             return
@@ -39,16 +56,12 @@ class AnalysisToolsMixin:
         self.project_report_action.setEnabled(idle and bool(entries) and diagram_ready)
         self.comparison_action.setEnabled(idle)
         self.interface_area_action.setEnabled(idle and self.result is not None)
-        # Opening this tool requires a completed, interpretable target pair.
-        self.ensemble_action.setEnabled(idle and self.result is not None)
+        # Allow multi-state ensemble launch from either a completed result or valid A/B targets.
+        self.ensemble_action.setEnabled(idle and self._has_valid_targets())
         if hasattr(self, "project_button"):
             self.project_button.setEnabled(idle)
         if hasattr(self, "tools_tool_button"):
             self.tools_tool_button.setEnabled(idle)
-        if hasattr(self, "compare_tool_button"):
-            self.compare_tool_button.setEnabled(self.comparison_action.isEnabled())
-            self.ensemble_tool_button.setEnabled(self.ensemble_action.isEnabled())
-            self.area_tool_button.setEnabled(self.interface_area_action.isEnabled())
 
     def _show_tool(self, key, factory, *, replace=False):
         old = self._tool_dialogs.get(key)
@@ -72,7 +85,7 @@ class AnalysisToolsMixin:
         if self._busy:
             return
         settings = self._settings_values() if hasattr(self, "_settings_values") else {}
-        water = self.water_selection.text().strip() if hasattr(self, "water_selection") else None
+        water = self._water_selection_text().strip() if hasattr(self, "_water_selection_text") else None
         def build():
             dialog = BatchScreeningDialog(
                 self, settings=settings, water_selection=water or None, theme=self.theme)
@@ -172,12 +185,12 @@ class AnalysisToolsMixin:
         failed = []
         last_result = None
         last_committed = None
-        radius = self.line_width.value()
-        label_mode = self.label_mode.currentData()
-        focus_mode = self.focus_mode.currentData()
-        focus_radius = self.focus_radius.value()
-        lock_camera = self.lock_camera.isChecked()
-        atom_labels = self.atom_label_mode.currentData()
+        radius = self._line_width_val()
+        label_mode = self._label_mode_val()
+        focus_mode = self._focus_mode_val()
+        focus_radius = self._focus_radius_val()
+        lock_camera = self._lock_camera_val()
+        atom_labels = self._atom_labels_val()
         can_defer = (
             len(items) > 1
             and hasattr(bridge, "_SUSPENDED")
@@ -296,13 +309,22 @@ class AnalysisToolsMixin:
 
     def open_ensemble(self, _checked=False):
         from .ensemble_dialog import EnsembleDialog
-        if self._busy or self.result is None:
+        if self._busy:
             return
-        result = self.result
-        args = dict(selection_a=result.get("requested_selection_a", result["selection_a"]),
-                    selection_b=result.get("requested_selection_b", result["selection_b"]),
-                    settings=dict(result["parameters"]), water_selection=result.get("water_selection"),
-                    overlap_mode=result.get("overlap_mode", "auto"), theme=self.theme)
+        if self.result is not None:
+            result = self.result
+            args = dict(selection_a=result.get("requested_selection_a", result["selection_a"]),
+                        selection_b=result.get("requested_selection_b", result["selection_b"]),
+                        settings=dict(result["parameters"]), water_selection=result.get("water_selection"),
+                        overlap_mode=result.get("overlap_mode", "auto"), theme=self.theme)
+        else:
+            a, b = (box.currentText().strip() for box in self.selectors)
+            if not a or not b or not self.validate_selections():
+                return
+            args = dict(selection_a=a, selection_b=b,
+                        settings=self._settings_values(),
+                        water_selection=self._water_selection_text().strip() or None,
+                        overlap_mode=self._overlap_mode(), theme=self.theme)
         token = (args["selection_a"], args["selection_b"], repr(sorted(args["settings"].items())), args["water_selection"])
         existing = self._tool_dialogs.get("ensemble")
         if existing is not None and getattr(existing, "_busy", False):
@@ -335,7 +357,7 @@ class AnalysisToolsMixin:
             self._use_batch_result(dict(prepared=prepared, computed=deepcopy(dict(record)),
                                        contact_index=payload.get("contact_index")))
         except Exception as error:
-            self._notice("未定位多构象记录 · "+str(error))
+            self._notice("未定位多构象记录 · " + str(error))
         finally:
             if prepared is not None:
                 bridge.discard_analysis(prepared)

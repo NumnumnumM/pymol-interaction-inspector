@@ -22,21 +22,23 @@ class WorkspaceMixin:
                 title += tr(" · 旧快照")
             box.addItem(tr(title), name)
             result = entry["result"]
-            box.setItemData(box.count()-1, tr("{}\nA: {}\nB: {}\n{} 条接触".format(
+            box.setItemData(box.count() - 1, tr("{}\nA: {}\nB: {}\n{} 条接触".format(
                 title, result["selection_a"], result["selection_b"], len(result["interactions"]))), QtCore.Qt.ToolTipRole)
         target = self.result.get("name") if self.result is not None else None
         box.setCurrentIndex(max(0, box.findData(target)))
         box.blockSignals(False)
         if hasattr(self, "workspace_count_badge"):
             count = len(self._workspaces)
-            self.workspace_count_badge.setText(tr("{} 体系".format(count)))
+            raw = "{} 体系".format(count)
+            rendered = tr(raw)
+            self.workspace_count_badge.setProperty("_ii_src_text", raw)
+            self.workspace_count_badge.setProperty("_ii_last_text", rendered)
+            self.workspace_count_badge.setText(rendered)
             self.workspace_count_badge.setVisible(count > 0)
         if hasattr(self, "workspace_bar"):
             # Progressive disclosure: hide workspace switcher on fresh/single-system sessions.
             count = len(self._workspaces)
             self.workspace_bar.setVisible(count > 1 or (count >= 1 and self.result is None))
-        if hasattr(self, "new_workspace_action"):
-            self.new_workspace_action.setEnabled(not self._busy)
         self.clear_workspaces_action.setEnabled(bool(self._workspaces) and not self._busy)
         self._sync_extended_actions()
 
@@ -48,14 +50,14 @@ class WorkspaceMixin:
             self.switch_workspace(name)
 
     def _workspace_ui_state(self):
-        return dict(selectors=[self.result.get("requested_selection_"+side, self.result["selection_"+side])
+        return dict(selectors=[self.result.get("requested_selection_" + side, self.result["selection_" + side])
                                for side in ("a", "b")],
                     overlap_mode=self.result.get("overlap_mode", "auto"),
                     settings=dict(self.result["parameters"]), water=self.result.get("water_selection") or "",
                     line_width=self._line_width_val(), label_mode=self._label_mode_val(),
                     focus_mode=self._focus_mode_val(), radius=self._focus_radius_val(),
                     lock_camera=self._lock_camera_val(), atom_labels=self._atom_labels_val(),
-                    query=self.residue_search.text(), types=[k for k,v in self.filters.items() if v.isChecked()],
+                    query=self.residue_search.text(), types=[k for k, v in self.filters.items() if v.isChecked()],
                     visible_indices=list(self.visible_indices),
                     evidence=self._evidence_filter, scope=deepcopy(self.selection_scope),
                     selection_indices=None if self._selection_indices is None else set(self._selection_indices),
@@ -113,20 +115,23 @@ class WorkspaceMixin:
         self.auto_exclude_region.blockSignals(True)
         self.auto_exclude_region.setChecked(ui.get("overlap_mode", result.get("overlap_mode", "auto")) == "auto")
         self.auto_exclude_region.blockSignals(False)
-        requested = [result.get("requested_selection_"+side, result["selection_"+side]) for side in ("a", "b")]
+        requested = [result.get("requested_selection_" + side, result["selection_" + side]) for side in ("a", "b")]
         for box, text in zip(self.selectors, ui.get("selectors", requested)):
-            box.blockSignals(True); box.setCurrentText(text); box.blockSignals(False)
+            box.blockSignals(True)
+            box.setCurrentText(text)
+            box.blockSignals(False)
         settings = ui.get("settings", result["parameters"])
         self._restore_workspace_settings(settings, ui)
-        self.residue_search.blockSignals(True); self.residue_search.setText(ui.get("query", "")); self.residue_search.blockSignals(False)
+        self.residue_search.blockSignals(True)
+        self.residue_search.setText(ui.get("query", ""))
+        self.residue_search.blockSignals(False)
         self._evidence_filter = ui.get("evidence")
         self.selection_scope = deepcopy(ui.get("scope"))
         self._selection_indices = ui.get("selection_indices")
-        self.selection_bar.setVisible(self.selection_scope is not None)
-        if self.selection_scope is not None:
-            self.selection_label.setText("选区 · " + str(self.selection_scope.get("name", "已保存选区")))
         for kind, button in self.filters.items():
-            button.blockSignals(True); button.setChecked(kind in ui.get("types", self.filters)); button.blockSignals(False)
+            button.blockSignals(True)
+            button.setChecked(kind in ui.get("types", self.filters))
+            button.blockSignals(False)
             if not self._source_stale:
                 bridge.set_visible(result, kind, button.isChecked())
         if not self._source_stale:
@@ -134,11 +139,13 @@ class WorkspaceMixin:
             bridge.set_label_mode(result, self._label_mode_val())
             bridge.configure_focus(result, self._focus_mode_val(), self._focus_radius_val(),
                                    self._lock_camera_val(), atom_labels=self._atom_labels_val(), refresh=False)
-        self.tabs.blockSignals(True); self.tabs.setCurrentWidget(ui.get("page", self.summary)); self.tabs.blockSignals(False)
+        self.tabs.blockSignals(True)
+        self.tabs.setCurrentWidget(ui.get("page", self.summary))
+        self.tabs.blockSignals(False)
         page = self.tabs.currentWidget()
-        self.view_actions[page].setChecked(True)
-        self.view_navigation.set_current({self.summary:"pair", self.contacts:"contact", self.ligand_diagram:"diagram",
-                                          self.interaction_map:"diagram", self.warnings:"warnings"}[page])
+        self.view_navigation.set_current({self.summary: "pair", self.contacts: "contact",
+                                          self.ligand_diagram: "diagram", self.interaction_map: "diagram",
+                                          self.warnings: "warnings"}[page])
         if hasattr(self, "_sync_diagram_mode_bar"):
             self._sync_diagram_mode_bar()
         self._evidence_collapsed = ui.get("collapsed", True)
@@ -155,7 +162,9 @@ class WorkspaceMixin:
             self._locate(toggle=False, move_camera=False)
             self._overview = deepcopy(entry.get("overview"))
             self._update_locate_buttons()
-        self.change_targets.blockSignals(True); self.change_targets.setChecked(ui.get("editing", False)); self.change_targets.blockSignals(False)
+        self.change_targets.blockSignals(True)
+        self.change_targets.setChecked(ui.get("editing", False))
+        self.change_targets.blockSignals(False)
         self._edit_targets(ui.get("editing", False))
         self._update_dirty()
 
@@ -172,7 +181,9 @@ class WorkspaceMixin:
         try:
             self._suspend_current_workspace()
         except Exception as error:
-            self._notice("无法切换体系 · " + str(error)); self._sync_workspace_selector(); return False
+            self._notice("无法切换体系 · " + str(error))
+            self._sync_workspace_selector()
+            return False
         self._restoring_workspace = True
         try:
             stale, reason = entry.get("stale", False), entry.get("reason", "")
@@ -212,7 +223,9 @@ class WorkspaceMixin:
         self._reset_result_ui()
         self._workspace_visibility.draft()
         for box in self.selectors:
-            box.blockSignals(True); box.setCurrentText(""); box.blockSignals(False)
+            box.blockSignals(True)
+            box.setCurrentText("")
+            box.blockSignals(False)
         known = {obj for entry in self._workspaces.values() for obj in source_objects(entry["result"])}
         fresh = [obj for obj in cmd.get_object_list("all") if cmd.get_type(obj) == "object:molecule" and obj not in known]
         if fresh:
@@ -226,7 +239,7 @@ class WorkspaceMixin:
                     expression_a, expression_b = a.resolved(), b.resolved()
                     self.selectors[0].setCurrentText(expression_a)
                     self.selectors[1].setCurrentText(expression_b)
-                    self._target_labels.update({expression_a:a.label, expression_b:b.label})
+                    self._target_labels.update({expression_a: a.label, expression_b: b.label})
             except (AttributeError, RuntimeError, ValueError):
                 pass
         self._sync_workspace_selector()

@@ -78,13 +78,21 @@ class WorkbenchUITests(unittest.TestCase):
         self.assertFalse(predicate(), "Timed out waiting for async job")
 
     def test_header_actions_context_card_chips_and_bottom_tool_dock(self):
-        # Before analysis: workspace bar hidden on fresh session; comparison & batch enabled, single-target tools disabled
+        # Before analysis: workspace bar hidden; unique 1-receptor+1-ligand pair auto-selected -> ensemble enabled
         self.assertTrue(self.panel.workspace_bar.isHidden())
         self.assertTrue(self.panel.workspace_count_badge.isHidden())
         self.assertTrue(self.panel.tools_tool_button.isEnabled())
         self.assertTrue(self.panel.comparison_action.isEnabled())
-        self.assertFalse(self.panel.ensemble_action.isEnabled())
+        self.assertTrue(self.panel.ensemble_action.isEnabled())
         self.assertFalse(self.panel.interface_area_action.isEnabled())
+        # Clearing target B disables pre-analysis ensemble launch
+        saved_b = self.panel.selectors[1].currentText()
+        self.panel.selectors[1].setCurrentText("")
+        self.panel.validate_selections()
+        self.assertFalse(self.panel.ensemble_action.isEnabled())
+        self.panel.selectors[1].setCurrentText(saved_b)
+        self.panel.validate_selections()
+        self.assertTrue(self.panel.ensemble_action.isEnabled())
         self.assertIn(self.panel.project_open_action, self.panel.project_menu.actions())
         self.assertIn(self.panel.project_save_action, self.panel.project_menu.actions())
         self.assertIn(self.panel.project_report_action, self.panel.project_menu.actions())

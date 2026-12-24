@@ -22,7 +22,6 @@ try:
     from interaction_inspector.fingerprint_dialog import FingerprintDialog
     from interaction_inspector.interface_area_dialog import InterfaceAreaDialog
     from interaction_inspector.scene_export import SceneExportDialog
-    from interaction_inspector.targets import LigandTargetDialog
     from interaction_inspector.theme import CONTROL_HEIGHT, PANEL_STYLE, PluginTheme
     from interaction_inspector.ui import Inspector
 except ImportError:

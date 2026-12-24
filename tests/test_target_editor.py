@@ -93,7 +93,16 @@ class TargetEditorTests(unittest.TestCase):
         self.assertTrue(self.owner.validate_selections())
         self.assertTrue(self.owner.run_button.isEnabled())
 
+    def test_unique_single_receptor_and_ligand_auto_selected_on_startup(self):
+        self.assertTrue(self.owner.selectors[0].currentText().strip())
+        self.assertTrue(self.owner.selectors[1].currentText().strip())
+        self.assertIn("UNL 1", self.owner.selectors[1].displayText())
+        self.assertTrue(self.owner.run_button.isEnabled())
+
     def test_both_sides_are_required_and_overlapping_targets_cannot_run(self):
+        for box in self.owner.selectors:
+            box.setCurrentText("")
+        self.owner.debounce.stop()
         self.assertFalse(self.owner.validate_selections())
         self.pick(1, "ligand")
         self.assertFalse(self.owner.validate_selections())
@@ -208,6 +217,8 @@ class TargetEditorTests(unittest.TestCase):
                 if not box.search_list.item(i).isHidden()]
 
     def test_search_query_is_not_an_expression_and_enter_commits_the_ligand_without_running(self):
+        self.owner.selectors[1].setCurrentText("")
+        self.owner.debounce.stop()
         self.pick(0, "protein")
         box = self.open_search(1, "uNl")
         items = self.visible_search_items(box)
@@ -217,7 +228,8 @@ class TargetEditorTests(unittest.TestCase):
         self.assertFalse(self.owner.validate_selections())
         QtTest.QTest.keyClick(box.search_edit, QtCore.Qt.Key_Return)
         self.pump()
-        self.owner.debounce.stop()
+        # Popup commit validates synchronously (0ms wait — run_button immediately enabled).
+        self.assertTrue(self.owner.run_button.isEnabled())
         self.assertTrue(self.owner.validate_selections())
         self.assertEqual(cmd.count_atoms(box.currentText()), 12)
         self.assertIn("UNL 1", box.displayText())
@@ -240,6 +252,8 @@ class TargetEditorTests(unittest.TestCase):
         self.assertTrue(self.owner.validate_selections())
 
     def test_empty_uncommitted_search_cannot_enable_or_start_analysis(self):
+        self.owner.selectors[1].setCurrentText("")
+        self.owner.debounce.stop()
         self.pick(0, "protein")
         box = self.open_search(1, "not_a_molecule_846")
         QtTest.QTest.keyClick(box.search_edit, QtCore.Qt.Key_Return)

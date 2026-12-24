@@ -3,9 +3,8 @@
 from html import escape
 from math import cos, radians, sin
 
+from .i18n import language_bus, tr
 from .qt_compat import QtCore, QtGui, QtWidgets
-
-from .i18n import is_default_language, is_live_retranslating, language_bus, retranslate_widget_tree, tr
 from .theme import EVIDENCE_STYLE, PluginTheme, host_background
 
 
@@ -20,6 +19,30 @@ _CITATION_NAMES = {
     "pi_stacking": "π–π stacking", "cation_pi": "Cation–π", "water_bridge": "Water bridge",
     "halogen_bond": "Halogen bond", "metal_coordination": "Metal coordination",
 }
+
+
+def _inherits_root_qss(widget):
+    win = widget.window()
+    return win is not None and win is not widget and (
+        win.objectName() == "iiPanel" or bool(win.property("iiDialog"))
+    )
+
+
+def _set_tr_prop(widget, key, zh_text, setter):
+    rendered = tr(zh_text)
+    widget.setProperty("_ii_src_" + key, zh_text)
+    widget.setProperty("_ii_last_" + key, rendered)
+    setter(rendered)
+
+
+def _set_label_palette(label, color):
+    """Apply ink via QPalette roles (WindowText + Text for selectable labels) without QSS churn."""
+    qc = QtGui.QColor(color)
+    pal = label.palette()
+    if pal.color(QtGui.QPalette.WindowText) != qc or pal.color(QtGui.QPalette.Text) != qc:
+        pal.setColor(QtGui.QPalette.WindowText, qc)
+        pal.setColor(QtGui.QPalette.Text, qc)
+        label.setPalette(pal)
 
 
 def format_contact_citation(result, row):
@@ -56,6 +79,7 @@ def format_contact_citation(result, row):
             parts.append("ring angle {:.1f}°".format(float(g["ring_angle_deg"])))
     return " | ".join(parts)
 
+
 _SALT_GROUP_NAMES = {
     ("ASP", frozenset(("OD1", "OD2")), -1): "羧酸根⁻",
     ("GLU", frozenset(("OE1", "OE2")), -1): "羧酸根⁻",
@@ -81,12 +105,6 @@ def _short_residue(atom):
 def _salt_group(members, sign):
     key = (members[0]["resn"].strip().upper(), frozenset(atom["name"].strip().upper() for atom in members), sign)
     return _SALT_GROUP_NAMES.get(key, "正电基团⁺" if sign > 0 else "负电基团⁻")
-
-
-def _label_ink(label, color):
-    # Selectable QLabel text has a QTextControl of its own. A direct color rule
-    # keeps both that control and a normal label on the same host-derived ink.
-    label.setStyleSheet("color:{}; background:transparent;".format(color))
 
 
 def _measurements(row):
@@ -219,7 +237,7 @@ def _compact_details(result, row):
 
 
 def _evidence_text(result, row, measures=None, sections=None):
-    """Use the same complete evidence text in summary, dock and review views."""
+    """Use the same complete evidence text in summary and dock views."""
     a, b = (result["atoms"][row[side][0]] for side in ("a_ids", "b_ids"))
     title = "{}  ↔  {}".format(_short_residue(a), _short_residue(b))
     if measures is None:
@@ -244,12 +262,15 @@ class _SummaryEndpoint(QtWidgets.QLabel):
         self.setTextFormat(QtCore.Qt.PlainText)
         self.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        self.setMinimumHeight(22)
+        self.setMinimumHeight(20)
 
     def set_caption(self, text, tooltip):
-        self.full_text = text
-        self.setToolTip(tooltip)
-        self.setAccessibleName(tooltip)
+        rendered = tr(text)
+        self.setProperty("_ii_src_fulltext", text)
+        self.setProperty("_ii_last_fulltext", rendered)
+        self.full_text = rendered
+        _set_tr_prop(self, "tip", tooltip, self.setToolTip)
+        _set_tr_prop(self, "acc", tooltip, self.setAccessibleName)
         self._fit()
 
     def _fit(self):
@@ -271,16 +292,13 @@ class EvidenceSummary(QtWidgets.QWidget):
         self.setObjectName("evidenceSummary")
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self._result, self._indices, self.current_index, self._text = None, [], None, ""
-        body_font = QtGui.QFont()
-        body_font.setFamilies(["Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI"])
-        body_font.setPixelSize(13)
-        self.setFont(body_font)
         box = QtWidgets.QVBoxLayout(self)
-        box.setContentsMargins(0, 2, 0, 2)
-        box.setSpacing(6)
-        self.placeholder = QtWidgets.QLabel("选择接触查看几何摘要。")
+        box.setContentsMargins(0, 1, 0, 1)
+        box.setSpacing(4)
+        self.placeholder = QtWidgets.QLabel()
         self.placeholder.setObjectName("summaryCaption")
         self.placeholder.setWordWrap(True)
+        _set_tr_prop(self.placeholder, "text", "选择接触查看几何摘要。", self.placeholder.setText)
         box.addWidget(self.placeholder)
         self.readings = QtWidgets.QWidget()
         row = QtWidgets.QHBoxLayout(self.readings)
@@ -288,7 +306,7 @@ class EvidenceSummary(QtWidgets.QWidget):
         row.setSpacing(10)
         self.primary = QtWidgets.QLabel()
         self.primary.setObjectName("summaryValue")
-        self.primary.setMinimumHeight(29)
+        self.primary.setMinimumHeight(26)
         self.primary.setTextFormat(QtCore.Qt.PlainText)
         self.primary.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         row.addWidget(self.primary, 0, QtCore.Qt.AlignVCenter)
@@ -296,7 +314,7 @@ class EvidenceSummary(QtWidgets.QWidget):
         notes.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         captions = QtWidgets.QVBoxLayout(notes)
         captions.setContentsMargins(0, 0, 0, 0)
-        captions.setSpacing(2)
+        captions.setSpacing(1)
         self.measurement = QtWidgets.QLabel()
         self.secondary = QtWidgets.QLabel()
         for label in (self.measurement, self.secondary):
@@ -311,7 +329,7 @@ class EvidenceSummary(QtWidgets.QWidget):
         self.endpoints = QtWidgets.QWidget()
         endpoint_row = QtWidgets.QHBoxLayout(self.endpoints)
         endpoint_row.setContentsMargins(0, 0, 0, 0)
-        endpoint_row.setSpacing(12)
+        endpoint_row.setSpacing(10)
         self.endpoint_labels = []
         for _ in range(2):
             label = _SummaryEndpoint()
@@ -326,18 +344,19 @@ class EvidenceSummary(QtWidgets.QWidget):
         self.theme = theme
         self.setPalette(theme.palette(self.palette()))
         self.setAutoFillBackground(False)
-        self.setStyleSheet("""
-          QWidget#evidenceSummary {background:transparent; border:0;}
-          QLabel {background:transparent; border:0;
-            font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:13px; font-weight:400;}
-          QLabel#summaryValue {font-size:18px; font-weight:600;}
-          QLabel#summaryCaption {font-size:12px; font-weight:400;}
-          QLabel#summaryEndpoint {font-size:13px; font-weight:500;}
-        """)
+        if not _inherits_root_qss(self):
+            self.setStyleSheet("""
+              QWidget#evidenceSummary {background:transparent; border:0;}
+              QLabel {background:transparent; border:0;
+                font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+                font-size:13px; font-weight:400;}
+              QLabel#summaryValue {font-size:18px; font-weight:600;}
+              QLabel#summaryCaption {font-size:12px; font-weight:400;}
+              QLabel#summaryEndpoint {font-size:13px; font-weight:500;}
+            """)
         for label in self.findChildren(QtWidgets.QLabel):
             ink = "muted" if label.objectName() == "summaryCaption" else "text"
-            _label_ink(label, theme.values[ink])
+            _set_label_palette(label, theme.values[ink])
         for label in self.endpoint_labels:
             label._fit()
         self.updateGeometry()
@@ -353,7 +372,7 @@ class EvidenceSummary(QtWidgets.QWidget):
         self.readings.hide()
         self.endpoints.hide()
         self.placeholder.show()
-        self.setAccessibleName("几何证据摘要")
+        _set_tr_prop(self, "acc", "几何证据摘要", self.setAccessibleName)
         self.setAccessibleDescription("")
         self.updateGeometry()
         self.layout_changed.emit()
@@ -398,13 +417,13 @@ class EvidenceSummary(QtWidgets.QWidget):
             statuses = ["候选" if geo["leg_" + side]["status"] == "candidate" else "符合" for side in ("a", "b")]
             secondary = "B 至水氧 {} · 水氧角 {} · 两段 {} / {}".format(
                 _number(geo["leg_b"]["distance"]), _number(geo["water_angle"], True), *statuses)
-        self.primary.setText(value)
-        self.primary.setAccessibleName(caption + " " + value)
-        self.measurement.setText(caption)
-        self.secondary.setText(secondary)
+        _set_tr_prop(self.primary, "text", value, self.primary.setText)
+        _set_tr_prop(self.primary, "acc", caption + " " + value, self.primary.setAccessibleName)
+        _set_tr_prop(self.measurement, "text", caption, self.measurement.setText)
+        _set_tr_prop(self.secondary, "text", secondary, self.secondary.setText)
         self._text = _evidence_text(result, row)
         for label in (self.primary, self.measurement, self.secondary):
-            label.setToolTip(self._text)
+            _set_tr_prop(label, "tip", self._text, label.setToolTip)
         for side, label in zip(("a", "b"), self.endpoint_labels):
             members = [result["atoms"][i] for i in row[side + "_ids"]]
             first = members[0]
@@ -415,10 +434,8 @@ class EvidenceSummary(QtWidgets.QWidget):
         self.placeholder.hide()
         self.readings.show()
         self.endpoints.show()
-        self.setAccessibleName(_kind(row) + " · 几何证据摘要")
-        self.setAccessibleDescription(self._text)
-        if not is_default_language() and not is_live_retranslating():
-            retranslate_widget_tree(self)
+        _set_tr_prop(self, "acc", _kind(row) + " · 几何证据摘要", self.setAccessibleName)
+        self.setAccessibleDescription(tr(self._text))
         self.updateGeometry()
         self.layout_changed.emit()
 
@@ -437,8 +454,6 @@ class _GeometryView(QtWidgets.QWidget):
             return
         p = QtGui.QPainter(self)
         p.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.TextAntialiasing)
-        # PyMOL's global UI font can be scaled separately from Qt's logical
-        # pixels. These annotations share the diagram's pixel coordinates.
         annotation_font = QtGui.QFont()
         annotation_font.setFamilies(["Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI"])
         annotation_font.setPixelSize(12)
@@ -462,52 +477,52 @@ class _GeometryView(QtWidgets.QWidget):
             p.drawEllipse(pt(*point), 4.2, 4.2)
         def label(x, y, value, align=QtCore.Qt.AlignLeft, width=100):
             p.setPen(c(colors["muted"]))
-            p.drawText(QtCore.QRectF(x,y,width,20), int(align | QtCore.Qt.AlignVCenter), tr(value))
+            p.drawText(QtCore.QRectF(x, y, width, 20), int(align | QtCore.Qt.AlignVCenter), tr(value))
 
         g, kind = self.row["geometry"], self.row["type"]
         side_colors = {"A": colors["side_a"], "B": colors["side_b"]}
         if kind == "cation_pi":
-            label(12,5,"环面投影示意")
+            label(12, 5, "环面投影示意")
             height, offset = g["height_A"], g["offset_A"]
-            scale = min(62/max(height,0.01), (w*0.40)/max(offset,0.01))
-            x, y = (w-offset*scale)*0.46, h-27
-            foot = (x+offset*scale,y)
-            center, top = (x,y), (foot[0],y-height*scale)
-            line((18,y), (w-18,y), colors["muted"])
+            scale = min(62 / max(height, 0.01), (w * 0.40) / max(offset, 0.01))
+            x, y = (w - offset * scale) * 0.46, h - 27
+            foot = (x + offset * scale, y)
+            center, top = (x, y), (foot[0], y - height * scale)
+            line((18, y), (w - 18, y), colors["muted"])
             line(top, foot, colors["accent"], True)
-            line(center,foot,colors["water"])
-            line(center,top)
+            line(center, foot, colors["water"])
+            line(center, top)
             cation_side = self.row["cation_side"]
             dot(center, side_colors["B" if cation_side == "A" else "A"])
             dot(top, side_colors[cation_side])
-            label(x-45,y+3,"芳香环中心",QtCore.Qt.AlignHCenter,90)
-            label(top[0]+8,top[1]-13,"阳离子中心",width=w-top[0]-10)
+            label(x - 45, y + 3, "芳香环中心", QtCore.Qt.AlignHCenter, 90)
+            label(top[0] + 8, top[1] - 13, "阳离子中心", width=w - top[0] - 10)
         elif kind == "water_bridge":
-            label(12,5,"单水桥示意")
-            half = radians(g["water_angle"])/2
+            label(12, 5, "单水桥示意")
+            half = radians(g["water_angle"]) / 2
             la, lb = g["leg_a"]["distance"], g["leg_b"]["distance"]
-            scale = min((w-80)/((la+lb)*sin(half)), 54/max(la*cos(half), lb*cos(half)))
-            ox = (w+(la-lb)*sin(half)*scale)*0.5
-            water = (ox, h-29)
-            a = (ox-la*sin(half)*scale,water[1]-la*cos(half)*scale)
-            b = (ox+lb*sin(half)*scale,water[1]-lb*cos(half)*scale)
-            for endpoint, side in [(a,"A"),(b,"B")]:
+            scale = min((w - 80) / ((la + lb) * sin(half)), 54 / max(la * cos(half), lb * cos(half)))
+            ox = (w + (la - lb) * sin(half) * scale) * 0.5
+            water = (ox, h - 29)
+            a = (ox - la * sin(half) * scale, water[1] - la * cos(half) * scale)
+            b = (ox + lb * sin(half) * scale, water[1] - lb * cos(half) * scale)
+            for endpoint, side in [(a, "A"), (b, "B")]:
                 tone = side_colors[side]
-                leg = g["leg_"+side.lower()]
-                line(endpoint,water,tone,leg["status"]=="candidate")
-                dot(endpoint,tone)
-                label(endpoint[0]-24, endpoint[1]-22, "目标 "+side,QtCore.Qt.AlignHCenter,48)
-            dot(water,colors["water"])
-            label(ox-38,water[1]+3,"水氧 Ow",QtCore.Qt.AlignHCenter,76)
+                leg = g["leg_" + side.lower()]
+                line(endpoint, water, tone, leg["status"] == "candidate")
+                dot(endpoint, tone)
+                label(endpoint[0] - 24, endpoint[1] - 22, "目标 " + side, QtCore.Qt.AlignHCenter, 48)
+            dot(water, colors["water"])
+            label(ox - 38, water[1] + 3, "水氧 Ow", QtCore.Qt.AlignHCenter, 76)
         else:
-            label(12,5,"环面夹角示意")
+            label(12, 5, "环面夹角示意")
             angle = radians(g["ring_angle_deg"])
-            x, y, length = w*0.5, 74, min(44,w*0.20)
-            dx,dy = length*cos(angle),length*sin(angle)
-            line((x-length-25,y),(x+length+25,y),side_colors["A"])
-            line((x-dx,y+dy),(x+dx,y-dy),side_colors["B"])
-            label(x+length+28,y-10,"A",width=25)
-            label(x+dx+6,max(0,y-dy-24),"B",width=25)
+            x, y, length = w * 0.5, 74, min(44, w * 0.20)
+            dx, dy = length * cos(angle), length * sin(angle)
+            line((x - length - 25, y), (x + length + 25, y), side_colors["A"])
+            line((x - dx, y + dy), (x + dx, y - dy), side_colors["B"])
+            label(x + length + 28, y - 10, "A", width=25)
+            label(x + dx + 6, max(0, y - dy - 24), "B", width=25)
         p.end()
 
 
@@ -583,16 +598,19 @@ class _Endpoints(_ResponsiveColumns):
 
     def set_theme(self, theme):
         v = theme.values
-        self.setStyleSheet(
-            "QFrame#evidenceSideA {background:%(base)s; border:1px solid %(divider)s;"
-            " border-left:3px solid %(side_a)s; border-radius:6px;}"
-            "QFrame#evidenceSideB {background:%(base)s; border:1px solid %(divider)s;"
-            " border-left:3px solid %(side_b)s; border-radius:6px;}" % v
-        )
+        if not _inherits_root_qss(self):
+            self.setStyleSheet(
+                "QFrame#evidenceSideA {background:%(base)s; border:1px solid %(divider)s;"
+                " border-left:3px solid %(side_a)s; border-radius:6px;}"
+                "QFrame#evidenceSideB {background:%(base)s; border:1px solid %(divider)s;"
+                " border-left:3px solid %(side_b)s; border-radius:6px;}"
+                "QFrame#evidenceSideA QLabel#evidenceCaption {color:%(side_a)s;}"
+                "QFrame#evidenceSideB QLabel#evidenceCaption {color:%(side_b)s;}" % v
+            )
         for idx, (caption, residue, names) in enumerate(self.labels):
-            _label_ink(caption, v["side_a" if idx == 0 else "side_b"])
-            _label_ink(residue, v["text"])
-            _label_ink(names, v["muted"])
+            _set_label_palette(caption, v["side_a" if idx == 0 else "side_b"])
+            _set_label_palette(residue, v["text"])
+            _set_label_palette(names, v["muted"])
 
     def show_row(self, result, row):
         for side, labels in zip(("a", "b"), self.labels):
@@ -610,9 +628,9 @@ class _Endpoints(_ResponsiveColumns):
             members = [result["atoms"][i] for i in row[side + "_ids"]]
             first = members[0]
             caption, residue, names = labels
-            caption.setText("目标 " + side.upper() + (" · " + role if role else ""))
+            _set_tr_prop(caption, "text", "目标 " + side.upper() + (" · " + role if role else ""), caption.setText)
             chain = " · " + first["chain"] + " 链" if first["chain"] else ""
-            residue.setText("{}{}{}".format(first["resn"], first["resi"], chain))
+            _set_tr_prop(residue, "text", "{}{}{}".format(first["resn"], first["resi"], chain), residue.setText)
             names.setText(" / ".join(atom["name"] for atom in members))
             for label in labels:
                 label.setToolTip(row[side + "_residue"])
@@ -627,12 +645,18 @@ class _SaltColumns(QtWidgets.QWidget):
         self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
+        layout.setSpacing(10)
         self.columns = []
-        for _ in range(3):
+        role_names = (
+            ("saltResidue", "saltMuted", "saltMuted"),
+            ("saltMuted", "saltDistance", "saltMuted"),
+            ("saltResidue", "saltMuted", "saltMuted"),
+        )
+        for col_idx in range(3):
             labels = []
-            for _ in range(3):
+            for row_idx in range(3):
                 label = QtWidgets.QLabel()
+                label.setObjectName(role_names[col_idx][row_idx])
                 label.setTextFormat(QtCore.Qt.PlainText)
                 label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
                 label.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
@@ -664,12 +688,10 @@ class _SaltColumns(QtWidgets.QWidget):
 
     def set_theme(self, theme):
         colors = theme.values
-        self.setStyleSheet("#evidenceSaltGrid {border:0; background:transparent;}")
         for index, column in enumerate(self.columns):
-            styles = [("muted", 12, 400), ("text", 20, 400), ("muted", 12, 400)] if index == 1 else [
-                ("text", 14, 600), ("muted", 12, 400), ("muted", 12, 400)]
-            for label, (ink, size, weight) in zip(column, styles):
-                label.setStyleSheet('background:transparent; color:%s; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif; font-size:%dpx; font-weight:%d;' % (colors[ink], size, weight))
+            inks = ("muted", "text", "muted") if index == 1 else ("text", "muted", "muted")
+            for label, ink in zip(column, inks):
+                _set_label_palette(label, colors[ink])
 
     def show_row(self, result, row):
         atoms = result["atoms"]
@@ -679,14 +701,14 @@ class _SaltColumns(QtWidgets.QWidget):
             first = members[0]
             chain = first["chain"] + " 链" if first["chain"] else "目标 " + side.upper()
             residue, group, names = self.columns[index]
-            residue.setText("{}{} · {}".format(first["resn"], first["resi"], chain))
-            residue.setToolTip("目标 {} · {}".format(side.upper(), row[side + "_residue"]))
-            group.setText(_salt_group(members, row[side + "_charge_sign"]))
+            _set_tr_prop(residue, "text", "{}{} · {}".format(first["resn"], first["resi"], chain), residue.setText)
+            _set_tr_prop(residue, "tip", "目标 {} · {}".format(side.upper(), row[side + "_residue"]), residue.setToolTip)
+            _set_tr_prop(group, "text", _salt_group(members, row[side + "_charge_sign"]), group.setText)
             names.setText(" / ".join(atom["name"] for atom in members))
         caption, distance, threshold = self.columns[1]
-        caption.setText("中心距")
-        distance.setText(_number(row["distance"]))
-        threshold.setText("判据 ≤ " + _number(result["parameters"]["salt_distance"]))
+        _set_tr_prop(caption, "text", "中心距", caption.setText)
+        _set_tr_prop(distance, "text", _number(row["distance"]), distance.setText)
+        _set_tr_prop(threshold, "text", "判据 ≤ " + _number(result["parameters"]["salt_distance"]), threshold.setText)
 
 
 class EvidencePanel(QtWidgets.QWidget):
@@ -697,23 +719,21 @@ class EvidencePanel(QtWidgets.QWidget):
 
     def __init__(self, parent=None, compact=False, theme=None):
         super().__init__(parent)
-        self.compact = compact
+        self.compact = bool(compact)
         self._result = None
         self._indices = []
         self.current_index = None
         self._text = ""
         self.setObjectName("evidencePanel")
-        body_font = QtGui.QFont()
-        body_font.setFamilies(["Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI"])
-        body_font.setPixelSize(13)
-        self.setFont(body_font)
+        self.setProperty("compact", self.compact)
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0,0,0,0)
-        self.placeholder = QtWidgets.QLabel("选择一条接触，查看测量值和参与原子。")
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.placeholder = QtWidgets.QLabel()
         self.placeholder.setObjectName("evidenceCaption")
         self.placeholder.setWordWrap(True)
         self.placeholder.setMargin(10)
         self.placeholder.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
+        _set_tr_prop(self.placeholder, "text", "选择一条接触，查看测量值和参与原子。", self.placeholder.setText)
         layout.addWidget(self.placeholder)
         self.scroll = QtWidgets.QScrollArea()
         self.scroll.setObjectName("evidenceScroll")
@@ -725,9 +745,9 @@ class EvidencePanel(QtWidgets.QWidget):
         layout.addWidget(self.scroll)
         body = QtWidgets.QWidget()
         body.setObjectName("evidenceBody")
-        body.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred)
+        body.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         box = QtWidgets.QVBoxLayout(body)
-        if compact:
+        if self.compact:
             box.setContentsMargins(0, 4, 0, 4)
         else:
             box.setContentsMargins(8, 8, 8, 8)
@@ -738,11 +758,11 @@ class EvidencePanel(QtWidgets.QWidget):
         self.title.setTextFormat(QtCore.Qt.PlainText)
         self.title.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.title.setWordWrap(True)
-        self.title.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred)
-        top.addWidget(self.title,1)
+        self.title.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        top.addWidget(self.title, 1)
         self.copy = QtWidgets.QToolButton()
-        self.copy.setText("复制")
-        self.copy.setToolTip("复制当前记录的完整证据")
+        _set_tr_prop(self.copy, "text", "复制", self.copy.setText)
+        _set_tr_prop(self.copy, "tip", "复制当前记录的完整证据", self.copy.setToolTip)
         self.copy.clicked.connect(self._copy)
         top.addWidget(self.copy)
         box.addLayout(top)
@@ -750,11 +770,11 @@ class EvidencePanel(QtWidgets.QWidget):
         self.kind.setObjectName("evidenceKind")
         box.addWidget(self.kind)
         self.choices = QtWidgets.QComboBox()
-        self.choices.setAccessibleName("此残基对的相互作用记录")
+        _set_tr_prop(self.choices, "acc", "此残基对的相互作用记录", self.choices.setAccessibleName)
         self.choices.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         self.choices.activated[int].connect(self._choose)
         box.addWidget(self.choices)
-        self.salt_card = _SaltColumns() if compact else None
+        self.salt_card = _SaltColumns() if self.compact else None
         if self.salt_card is not None:
             box.addWidget(self.salt_card)
             self.salt_card.hide()
@@ -768,20 +788,20 @@ class EvidencePanel(QtWidgets.QWidget):
             column.setSpacing(4)
             value, caption = QtWidgets.QLabel(), QtWidgets.QLabel()
             value.setObjectName("evidenceValue")
-            value.setProperty("primaryMetric", compact and metric == 0)
+            value.setProperty("primaryMetric", self.compact and metric == 0)
             caption.setObjectName("evidenceCaption")
-            for label in (value,caption):
+            for label in (value, caption):
                 label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
                 column.addWidget(label)
-            if compact:
+            if self.compact:
                 value.setFixedHeight(28)
                 value.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
                 caption.setWordWrap(True)
                 caption.setMinimumHeight(18)
-            metric_layout.addWidget(cell,1)
-            self.metric_cells.append((cell,caption,value))
+            metric_layout.addWidget(cell, 1)
+            self.metric_cells.append((cell, caption, value))
         box.addLayout(metric_layout)
-        self.endpoints = _Endpoints() if compact else None
+        self.endpoints = _Endpoints() if self.compact else None
         if self.endpoints is not None:
             box.addWidget(self.endpoints)
             self.endpoints.layout_changed.connect(self.layout_changed)
@@ -799,48 +819,27 @@ class EvidencePanel(QtWidgets.QWidget):
         self.scroll.setWidget(body)
         self.clear()
         self.set_theme(theme or PluginTheme(host_background()))
-        language_bus().changed.connect(lambda _lang: self.diagram.update(), owner=self.diagram)
+        language_bus().changed.connect(self._on_language_changed, owner=self)
+
+    def _on_language_changed(self, _lang):
+        self.diagram.update()
+        if self._result is not None and self.current_index is not None:
+            self.show_rows(self._result, self._indices, self.current_index)
 
     def set_theme(self, theme):
         self.theme = theme
         self.diagram.colors = theme.values
-        style = EVIDENCE_STYLE.substitute(theme.values)
-        style += """
-          QWidget#evidencePanel, QWidget#evidenceBody, QScrollArea#evidenceScroll,
-          QWidget#evidenceViewport {background:transparent;}
-          QLabel {background:transparent; color:%(text)s;
-            font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:13px; font-weight:400;}
-          QLabel#evidenceTitle {font-size:15px; font-weight:600;}
-          QLabel#evidenceValue {font-size:18px; font-weight:600;}
-          QLabel#evidenceKind, QLabel#evidenceCaption {color:%(muted)s; font-size:12px; font-weight:400;}
-          QToolButton {background:transparent; color:%(text)s; border:1px solid transparent; border-radius:6px;
-            min-height:24px; max-height:24px; padding:0 9px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:12px; font-weight:500;}
-          QToolButton:hover {background:%(hover)s; border-color:%(border)s; color:%(text)s;}
-          QComboBox {background:%(surface)s; color:%(text)s; border:1px solid %(border)s; border-radius:6px;
-            min-height:28px; max-height:28px; padding:0 28px 0 10px; font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
-            font-size:13px; font-weight:400;}
-        """ % theme.values
-        if self.compact:
-            style += """
-              QLabel#evidenceValue {font-size:15px; font-weight:600;}
-              QLabel#evidenceValue[primaryMetric="true"] {font-size:18px; font-weight:600;}
-              QLabel#evidenceValue[missingMetric="true"] {color:%(muted)s; font-size:13px; font-weight:400;}
-              QLabel#evidenceEndpoint {font-size:13px; font-weight:600;}
-              QLabel#evidenceAtoms {color:%(muted)s; font-size:12px; font-weight:400;}
-              QToolButton {color:%(muted)s; min-height:24px; max-height:24px; padding:0 8px; font-size:12px;}
-              QToolButton:hover {color:%(text)s;}
-            """ % theme.values
-        self.setStyleSheet(style)
         self.setPalette(theme.palette(self.palette()))
         self.setAutoFillBackground(False)
         self.scroll.setAutoFillBackground(False)
         self.scroll.viewport().setAutoFillBackground(False)
         self.scroll.widget().setAutoFillBackground(False)
+        # Rely on root PANEL_STYLE when hosted in Inspector/Dialog (0 setStyleSheet calls).
+        if not _inherits_root_qss(self):
+            self.setStyleSheet(EVIDENCE_STYLE.substitute(theme.values))
         for label in self.findChildren(QtWidgets.QLabel):
-            muted = label.objectName() in {"evidenceKind", "evidenceCaption", "evidenceAtoms"}
-            _label_ink(label, theme.values["muted" if muted else "text"])
+            muted = label.objectName() in {"evidenceKind", "evidenceCaption", "evidenceAtoms", "saltMuted"}
+            _set_label_palette(label, theme.values["muted" if muted else "text"])
         if self.salt_card is not None:
             self.salt_card.set_theme(theme)
         if self.endpoints is not None:
@@ -877,10 +876,14 @@ class EvidencePanel(QtWidgets.QWidget):
         if len(indices) > 1:
             for index in indices:
                 row = result["interactions"][index]
-                a,b = (result["atoms"][row[side][0]]["name"] for side in ("a_ids","b_ids"))
-                self.choices.addItem("{}　{} ↔ {}　{}".format(_kind(row),a,b,_number(row["distance"])))
+                a, b = (result["atoms"][row[side][0]]["name"] for side in ("a_ids", "b_ids"))
+                raw_choice = "{}　{} ↔ {}　{}".format(_kind(row), a, b, _number(row["distance"]))
+                self.choices.addItem(tr(raw_choice))
+                idx = self.choices.count() - 1
+                self.choices.setProperty("_ii_src_cb_{}".format(idx), raw_choice)
+                self.choices.setProperty("_ii_last_cb_{}".format(idx), self.choices.itemText(idx))
             self.choices.setCurrentIndex(indices.index(self.current_index))
-        self.choices.setVisible(len(indices)>1)
+        self.choices.setVisible(len(indices) > 1)
         self.placeholder.hide()
         self.scroll.show()
         self._render()
@@ -893,7 +896,7 @@ class EvidencePanel(QtWidgets.QWidget):
     def _render(self):
         record = self._result
         row = record["interactions"][self.current_index]
-        a,b = (record["atoms"][row[s][0]] for s in ("a_ids","b_ids"))
+        a, b = (record["atoms"][row[s][0]] for s in ("a_ids", "b_ids"))
         title = "{}  ↔  {}".format(_short_residue(a), _short_residue(b))
         compact_salt = self.compact and row["type"] == "salt_bridge"
         self.title.setText(title)
@@ -901,7 +904,7 @@ class EvidencePanel(QtWidgets.QWidget):
         target = self.details_layout if self.compact else self.heading_layout
         if target.indexOf(self.copy) < 0:
             target.addWidget(self.copy)
-        self.kind.setText(_kind(row))
+        _set_tr_prop(self.kind, "text", _kind(row), self.kind.setText)
         self.kind.setVisible(not self.compact)
         measures = _measurements(row)
         if self.salt_card is not None:
@@ -909,62 +912,65 @@ class EvidencePanel(QtWidgets.QWidget):
             if compact_salt:
                 self.salt_card.show_row(record, row)
         shown = [] if compact_salt else measures
-        for i,(cell,caption,value) in enumerate(self.metric_cells):
-            cell.setVisible(i<len(shown))
-            if i<len(shown):
+        for i, (cell, caption, value) in enumerate(self.metric_cells):
+            cell.setVisible(i < len(shown))
+            if i < len(shown):
                 name, number = shown[i]
-                caption.setText(name)
-                value.setText(number)
+                _set_tr_prop(caption, "text", name, caption.setText)
+                _set_tr_prop(value, "text", number, value.setText)
                 missing = number == "未测"
                 reason = ("当前记录未提供可用的 {} 测量值。".format(name) +
                           (row.get("notes") or "请在完整证据中核对输入坐标与键连接。")) if missing else ""
-                caption.setToolTip(reason)
-                value.setToolTip(reason)
-                value.setAccessibleDescription(reason)
+                _set_tr_prop(caption, "tip", reason, caption.setToolTip)
+                _set_tr_prop(value, "tip", reason, value.setToolTip)
+                value.setAccessibleDescription(tr(reason))
                 if value.property("missingMetric") != missing:
                     value.setProperty("missingMetric", missing)
                     value.style().unpolish(value)
                     value.style().polish(value)
-                _label_ink(value, self.theme.values["muted" if self.compact and missing else "text"])
+                _set_label_palette(value, self.theme.values["muted" if self.compact and missing else "text"])
         if self.endpoints is not None:
             self.endpoints.setVisible(not compact_salt)
             if not compact_salt:
                 self.endpoints.show_row(record, row)
         self.diagram.row = row
-        self.diagram.setVisible(not self.compact and row["type"] in {"pi_stacking","cation_pi","water_bridge"})
+        self.diagram.setVisible(not self.compact and row["type"] in {"pi_stacking", "cation_pi", "water_bridge"})
         self.diagram.update()
         nearest = None
         if row["type"] == "salt_bridge" and row["atom_pairs"]:
             a_id, b_id, distance = min(row["atom_pairs"], key=lambda pair: pair[2])
             nearest = ("最近原子对", "{} ↔ {}　{}".format(record["atoms"][a_id]["name"],
                                                      record["atoms"][b_id]["name"], _number(distance)))
-        sections = _details(record,row,nearest)
+        sections = _details(record, row, nearest)
         paragraphs = []
         if compact_salt:
             if nearest:
                 colors = self.theme.values
                 paragraphs.append('<table width="100%" cellspacing="0"><tr><td>'
-                                  '<span style="color:{}; font-size:12px">最近原子</span>　{} ↔ {}</td>'
+                                  '<span style="color:{}; font-size:12px">{}</span>　{} ↔ {}</td>'
                                   '<td align="right">{}</td></tr></table>'.format(
-                                      colors["muted"], escape(record["atoms"][a_id]["name"]),
-                                      escape(record["atoms"][b_id]["name"]), _number(distance)))
+                                      colors["muted"], escape(tr("最近原子")),
+                                      escape(record["atoms"][a_id]["name"]),
+                                      escape(record["atoms"][b_id]["name"]),
+                                      escape(tr(_number(distance)))))
         else:
             colors = self.theme.values
             is_candidate = row.get("status") == "candidate"
             badge_ink = colors["warn"] if is_candidate else colors["ok"]
-            badge_text = "候选 · 建议结合加氢/几何复核" if is_candidate else "符合几何判据 ✓"
+            badge_text = tr("候选 · 建议结合加氢/几何复核" if is_candidate else "符合几何判据 ✓")
             paragraphs.append(
                 '<p style="margin:2px 0 8px"><span style="color:{}; font-size:12px; font-weight:600">{}</span></p>'.format(
                     badge_ink, escape(badge_text)))
             visible_sections = _compact_details(record, row)[2:] if self.compact else sections
-            for name,value in visible_sections:
-                content = escape(value).replace("\n","<br>")
+            for name, val in visible_sections:
+                content = escape(tr(val)).replace("\n", "<br>")
                 paragraphs.append('<p style="margin:4px 0 8px"><span style="color:{}; font-size:12px">{}</span><br>{}</p>'.format(
-                    colors["muted"],escape(name),content))
-        self.details.setText("".join(paragraphs))
+                    colors["muted"], escape(tr(name)), content))
+        rendered_html = "".join(paragraphs)
+        self.details.setProperty("_ii_src_text", rendered_html)
+        self.details.setProperty("_ii_last_text", rendered_html)
+        self.details.setText(rendered_html)
         self._text = _evidence_text(record, row, measures, sections)
         self.scroll.verticalScrollBar().setValue(0)
-        if not is_default_language() and not is_live_retranslating():
-            retranslate_widget_tree(self)
         if self.compact:
             self.layout_changed.emit()
