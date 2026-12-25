@@ -7,7 +7,7 @@ from functools import wraps
 from math import ceil, isfinite, sqrt
 import re
 
-from pymol import cgo, cmd
+from pymol import CmdException, cgo, cmd
 
 from .engine import _WATER, analyze
 from .report import referenced_atom_ids
@@ -19,6 +19,10 @@ from .focus_display import FocusDisplay
 _NATIVE_GET_MODEL = cmd.get_model
 _NATIVE_GET_COORDS = getattr(cmd, "get_coords", None)
 _NATIVE_GET_BONDS = getattr(cmd, "get_bonds", None)
+_NATIVE_GET_OBJECT_LIST = getattr(cmd, "get_object_list", None)
+_NATIVE_GET_NAMES_OF_TYPE = getattr(cmd, "get_names_of_type", None)
+_SAFE_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
+_WATER_RESN = "+".join(sorted(_WATER))
 _NATIVE_COPY_KEYS = frozenset((
     "id", "object", "index", "segi", "chain", "resi", "resn", "name",
     "elem", "alt", "coord", "formal_charge", "occupancy", "is_protein",
@@ -114,11 +118,37 @@ def _model_selection(obj):
     return 'model "{}"'.format(obj.replace("\\", "\\\\").replace('"', '\\"'))
 
 
+def _safe_count_states(model):
+    name = str(model)
+    if _SAFE_MODEL_NAME_RE.fullmatch(name):
+        return cmd.count_states(name)
+    return cmd.count_states(_model_selection(name))
+
+
+def _molecular_objects():
+    get_by_type = getattr(cmd, "get_names_of_type", None)
+    if (_NATIVE_GET_NAMES_OF_TYPE is not None
+            and get_by_type is not None
+            and getattr(cmd, "get_object_list", None) is _NATIVE_GET_OBJECT_LIST):
+        return list(get_by_type("object:molecule", public=0))
+    if hasattr(cmd, "get_type"):
+        return [obj for obj in cmd.get_object_list("(all)")
+                if cmd.get_type(obj) == "object:molecule"]
+    return list(cmd.get_object_list("(all)"))
+
+
 def _static_objects(state):
     if state <= 1:
         return ""
-    return " or ".join(_model_selection(obj) for obj in cmd.get_object_list("(all)")
-                       if cmd.count_states(_model_selection(obj)) == 1)
+    static = []
+    for obj in _molecular_objects():
+        try:
+            count = _safe_count_states(obj)
+        except CmdException:
+            continue
+        if count == 1:
+            static.append(_model_selection(obj))
+    return " or ".join(static)
 
 
 def _selection_snapshot(expression, state, static_objects, stack):
@@ -135,7 +165,7 @@ def _selection_snapshot(expression, state, static_objects, stack):
         # selector registration, which may be absent after native commands.
         from .region_selection import rewrite_model_clauses
         objects, scopes = {}, {}
-        for obj in cmd.get_object_list("(all)"):
+        for obj in _molecular_objects():
             objects[_model_selection(obj).split(" ", 1)[1]] = obj
             single = "'" + obj.replace("\\", "\\\\").replace("'", "\\'") + "'"
             objects[single] = obj
@@ -159,11 +189,27 @@ def _selection_snapshot(expression, state, static_objects, stack):
     if static_objects:
         static_name = cmd.get_unused_name("_ia_static")
         stack.callback(cmd.delete, static_name)
-        cmd.select(static_name, "({}) and ({})".format(state_expression, static_objects),
-                   enable=0, state=1)
-        # merge=1 at state 1 discards state-2 members in discrete objects.
-        # Combine the two snapshots in the all-state atom domain instead.
-        cmd.select(name, "(%{} or %{})".format(name, static_name), enable=0, state=0)
+        try:
+            cmd.select(static_name, "({}) and ({})".format(state_expression, static_objects),
+                       enable=0, state=1)
+        except CmdException:
+            # A removed-atoms molecule remains in get_names_of_type with
+            # count_states == 1 yet raises invalid model in selection syntax.
+            filtered = " or ".join(
+                _model_selection(obj) for obj in cmd.get_object_list("(all)")
+                if _safe_count_states(obj) == 1
+            )
+            if filtered == static_objects:
+                raise
+            if filtered:
+                cmd.select(static_name, "({}) and ({})".format(state_expression, filtered),
+                           enable=0, state=1)
+            else:
+                static_name = None
+        if static_name is not None:
+            # merge=1 at state 1 discards state-2 members in discrete objects.
+            # Combine the two snapshots in the all-state atom domain instead.
+            cmd.select(name, "(%{} or %{})".format(name, static_name), enable=0, state=0)
     indices = cmd.index("%" + name)
     return name, {f"{obj}`{index}" for obj, index in indices}
 
@@ -265,6 +311,25 @@ def _read_object_columns(obj, obj_sel, effective_state):
     return records, raw_coords, raw_bonds
 
 
+def _materialize_water_context(water_source, stack):
+    """Materialize water-bridge residue context once via temporary selections."""
+    seed_name = cmd.get_unused_name("_ia_water_seed")
+    try:
+        count = cmd.select(
+            seed_name,
+            "({}) and resn {}".format(water_source, _WATER_RESN),
+            enable=0, state=0,
+        )
+        if count == 0:
+            return [], ""
+        water_name = cmd.get_unused_name("_ia_water")
+        stack.callback(cmd.delete, water_name)
+        cmd.select(water_name, "byres %{}".format(seed_name), enable=0, state=0)
+    finally:
+        cmd.delete(seed_name)
+    return cmd.index("%" + water_name), "%" + water_name
+
+
 @contextmanager
 def _read_structure_with_context(selection_a, selection_b, state, water_selection=None,
                                  allow_overlap=False, *, pre_a=None, pre_b=None,
@@ -272,6 +337,7 @@ def _read_structure_with_context(selection_a, selection_b, state, water_selectio
     """Read detached structure while keeping its materialized context selection alive."""
     from .structure_guard import (
         _binary_digest, _coords_to_bytes, _hash_native_columns, _numpy, _object_matrices,
+        _pause_undo,
     )
 
     atoms, bonds, object_states = [], [], {}
@@ -281,6 +347,7 @@ def _read_structure_with_context(selection_a, selection_b, state, water_selectio
     static = _static_objects(state)
     columnar = _use_columnar_read()
     with ExitStack() as stack:
+        stack.enter_context(_pause_undo())
         if pre_a is not None:
             a, ids_a = pre_a[0], set(pre_a[1])
         else:
@@ -299,138 +366,143 @@ def _read_structure_with_context(selection_a, selection_b, state, water_selectio
             water_source = "%" + water_snapshot
         else:
             water_source = " or ".join(_model_selection(obj) for obj in objects)
-        water_context = "(byres (({}) and resn {}))".format(water_source, "+".join(sorted(_WATER)))
-        waters_raw = cmd.index(water_context)
-        waters = set(waters_raw)
         # Classify with complete residues and bonded neighbors, even when the
         # user selected just a side-chain atom. Only the original targets count.
         residues = "(byres {})".format(targets)
-        context = "({0} or (neighbor {0}) or {1})".format(residues, water_context)
         context_name = cmd.get_unused_name("_ia_context")
         stack.callback(cmd.delete, context_name)
-        # All queries use the same atom-domain context. Resolving byres and
-        # bonded neighbors once avoids reparsing it for every classification
-        # and per-object model read; state 0 retains discrete/static members.
-        cmd.select(context_name, context, enable=0, state=0)
-        context = "%" + context_name
-        donors_raw = cmd.index("{} and donors".format(context))
-        acceptors_raw = cmd.index("{} and acceptors".format(context))
-        protein_raw = cmd.index("{} and polymer.protein".format(context))
-        donors = set(donors_raw)
-        acceptors = set(acceptors_raw)
-        protein = set(protein_raw)
-        waters_by_obj = _group_index_by_object(waters_raw) if columnar and waters_raw else {}
-        donors_by_obj = _group_index_by_object(donors_raw) if columnar else {}
-        acceptors_by_obj = _group_index_by_object(acceptors_raw) if columnar else {}
-        protein_by_obj = _group_index_by_object(protein_raw) if columnar else {}
-        per_obj_digest_data = {} if (compute_digest and columnar) else None
-        np = _numpy() if per_obj_digest_data is not None else None
-        for obj in cmd.get_object_list(context):
-            count = cmd.count_states(_model_selection(obj))
-            effective_state = 1 if count == 1 else state
-            if effective_state > count:
-                raise ValueError("对象 {} 没有状态 {}。".format(obj, state))
-            object_states[obj] = effective_state
-            obj_sel = "({}) and {}".format(_model_selection(obj), context)
-            used_col = False
-            if columnar:
-                records, raw_coords, raw_bonds = _read_object_columns(obj, obj_sel, effective_state)
-                if records is not None:
-                    used_col = True
-                    if records:
-                        if any(r[9] == 0 for r in records):
-                            space = {"scopes": nonzero_scopes}
-                            cmd.iterate_state(effective_state, _model_selection(obj),
-                                              "scopes.add((model,)) if q != 0 else None", space=space)
-                            cmd.iterate_state(effective_state, _model_selection(obj) + " and polymer.protein",
-                                              "scopes.add((model, segi.strip(), chain.strip())) if q != 0 else None", space=space)
-                        coords_list = raw_coords.tolist()
-                        prefix = obj + "`"
-                        local_ids = []
-                        append_atom = atoms.append
-                        append_id = local_ids.append
-                        obj_meta = [] if per_obj_digest_data is not None else None
-                        obj_waters = waters_by_obj.get(obj)
-                        obj_donors = donors_by_obj.get(obj, ())
-                        obj_acceptors = acceptors_by_obj.get(obj, ())
-                        obj_protein = protein_by_obj.get(obj, ())
-                        all_protein = len(obj_protein) == len(records)
-                        prev_idx = -1
-                        monotonic = True
-                        for (idx, segi, chain, resi, resn, name, elem, alt, fc, q), coord in zip(records, coords_list):
-                            if idx < prev_idx:
-                                monotonic = False
-                            prev_idx = idx
-                            aid = prefix + str(idx)
-                            append_id(aid)
-                            in_waters = (idx in obj_waters) if obj_waters else False
-                            in_protein = True if all_protein else (idx in obj_protein)
-                            water_sel_hit = in_waters and aid in selected_water_atoms
-                            in_donors = idx in obj_donors
-                            in_acceptors = idx in obj_acceptors
-                            append_atom({
-                                "id": aid, "object": obj, "index": idx,
-                                "segi": segi, "chain": chain, "resi": resi,
-                                "resn": resn, "name": name, "elem": elem,
-                                "alt": alt, "coord": coord,
-                                "formal_charge": fc, "occupancy": q,
-                                "is_protein": in_protein, "bridge_water": in_waters,
-                                "water_scope_selected": water_sel_hit,
-                                "donor": in_donors, "acceptor": in_acceptors,
-                            })
-                            if obj_meta is not None:
-                                obj_meta.append((
-                                    aid, obj, idx, segi, chain, resi, resn, name, elem, alt,
-                                    int(fc), float(q), in_protein, in_waters, water_sel_hit,
-                                    in_donors, in_acceptors,
-                                ))
-                        if raw_bonds:
-                            bonds.extend((local_ids[first], local_ids[second], order)
-                                         for first, second, order in raw_bonds)
-                        if per_obj_digest_data is not None:
-                            if monotonic and np is not None:
-                                arr64 = np.ascontiguousarray(raw_coords, dtype="<f8")
-                                if not np.isfinite(arr64).all():
-                                    raise ValueError("原子坐标包含非有限数值。")
-                                cbytes = arr64.tobytes()
-                            elif monotonic:
-                                cbytes = _coords_to_bytes(coords_list)
-                            else:
-                                order_idx = sorted(range(len(obj_meta)), key=lambda k: obj_meta[k][2])
-                                obj_meta = [obj_meta[k] for k in order_idx]
-                                cbytes = _coords_to_bytes([coords_list[k] for k in order_idx])
-                            per_obj_digest_data[obj] = (obj_meta, cbytes)
-                    elif per_obj_digest_data is not None:
-                        per_obj_digest_data[obj] = ([], b"")
-            if not used_col:
-                per_obj_digest_data = None
-                model = cmd.get_model(obj_sel, effective_state)
-                if any(atom.q == 0 for atom in model.atom):
-                    # Query the entire object at this state, even for an atom-only
-                    # input selection. One observed atom disqualifies its scope.
-                    space = {"scopes": nonzero_scopes}
-                    cmd.iterate_state(effective_state, _model_selection(obj),
-                                      "scopes.add((model,)) if q != 0 else None", space=space)
-                    cmd.iterate_state(effective_state, _model_selection(obj) + " and polymer.protein",
-                                      "scopes.add((model, segi.strip(), chain.strip())) if q != 0 else None", space=space)
-                local_ids = []
-                for atom in model.atom:
-                    key = (obj, atom.index)
-                    aid = _atom_id(*key)
-                    local_ids.append(aid)
-                    atoms.append({
-                        "id": aid, "object": obj, "index": atom.index,
-                        "segi": atom.segi, "chain": atom.chain, "resi": atom.resi,
-                        "resn": atom.resn, "name": atom.name, "elem": atom.symbol,
-                        "alt": atom.alt, "coord": list(atom.coord),
-                        "formal_charge": atom.formal_charge, "occupancy": atom.q,
-                        "is_protein": key in protein, "bridge_water": key in waters,
-                        "water_scope_selected": key in waters and aid in selected_water_atoms,
-                        "donor": key in donors, "acceptor": key in acceptors,
-                    })
-                for bond in model.bond:
-                    first, second = bond.index
-                    bonds.append((local_ids[first], local_ids[second], bond.order))
+        with ExitStack() as read_stack:
+            waters_raw, water_expr = _materialize_water_context(water_source, read_stack)
+            waters = set(waters_raw)
+            if water_expr:
+                context = "({0} or (neighbor {0}) or {1})".format(residues, water_expr)
+            else:
+                context = "({0} or (neighbor {0}))".format(residues)
+            # All queries use the same atom-domain context. Resolving byres and
+            # bonded neighbors once avoids reparsing it for every classification
+            # and per-object model read; state 0 retains discrete/static members.
+            cmd.select(context_name, context, enable=0, state=0)
+            context = "%" + context_name
+            donors_raw = cmd.index("{} and donors".format(context))
+            acceptors_raw = cmd.index("{} and acceptors".format(context))
+            protein_raw = cmd.index("{} and polymer.protein".format(context))
+            donors = set(donors_raw)
+            acceptors = set(acceptors_raw)
+            protein = set(protein_raw)
+            waters_by_obj = _group_index_by_object(waters_raw) if columnar and waters_raw else {}
+            donors_by_obj = _group_index_by_object(donors_raw) if columnar else {}
+            acceptors_by_obj = _group_index_by_object(acceptors_raw) if columnar else {}
+            protein_by_obj = _group_index_by_object(protein_raw) if columnar else {}
+            per_obj_digest_data = {} if (compute_digest and columnar) else None
+            np = _numpy() if per_obj_digest_data is not None else None
+            context_objects = cmd.get_object_list(context)
+            single_context_object = len(context_objects) == 1
+            for obj in context_objects:
+                count = _safe_count_states(obj)
+                effective_state = 1 if count == 1 else state
+                if effective_state > count:
+                    raise ValueError("对象 {} 没有状态 {}。".format(obj, state))
+                object_states[obj] = effective_state
+                obj_sel = context if single_context_object else "({}) and {}".format(_model_selection(obj), context)
+                used_col = False
+                if columnar:
+                    records, raw_coords, raw_bonds = _read_object_columns(obj, obj_sel, effective_state)
+                    if records is not None:
+                        used_col = True
+                        if records:
+                            if any(r[9] == 0 for r in records):
+                                space = {"scopes": nonzero_scopes}
+                                cmd.iterate_state(effective_state, _model_selection(obj),
+                                                  "scopes.add((model,)) if q != 0 else None", space=space)
+                                cmd.iterate_state(effective_state, _model_selection(obj) + " and polymer.protein",
+                                                  "scopes.add((model, segi.strip(), chain.strip())) if q != 0 else None", space=space)
+                            coords_list = raw_coords.tolist()
+                            prefix = obj + "`"
+                            local_ids = []
+                            append_atom = atoms.append
+                            append_id = local_ids.append
+                            obj_meta = [] if per_obj_digest_data is not None else None
+                            obj_waters = waters_by_obj.get(obj)
+                            obj_donors = donors_by_obj.get(obj, ())
+                            obj_acceptors = acceptors_by_obj.get(obj, ())
+                            obj_protein = protein_by_obj.get(obj, ())
+                            all_protein = len(obj_protein) == len(records)
+                            prev_idx = -1
+                            monotonic = True
+                            for (idx, segi, chain, resi, resn, name, elem, alt, fc, q), coord in zip(records, coords_list):
+                                if idx < prev_idx:
+                                    monotonic = False
+                                prev_idx = idx
+                                aid = prefix + str(idx)
+                                append_id(aid)
+                                in_waters = (idx in obj_waters) if obj_waters else False
+                                in_protein = True if all_protein else (idx in obj_protein)
+                                water_sel_hit = in_waters and aid in selected_water_atoms
+                                in_donors = idx in obj_donors
+                                in_acceptors = idx in obj_acceptors
+                                append_atom({
+                                    "id": aid, "object": obj, "index": idx,
+                                    "segi": segi, "chain": chain, "resi": resi,
+                                    "resn": resn, "name": name, "elem": elem,
+                                    "alt": alt, "coord": coord,
+                                    "formal_charge": fc, "occupancy": q,
+                                    "is_protein": in_protein, "bridge_water": in_waters,
+                                    "water_scope_selected": water_sel_hit,
+                                    "donor": in_donors, "acceptor": in_acceptors,
+                                })
+                                if obj_meta is not None:
+                                    obj_meta.append((
+                                        aid, obj, idx, segi, chain, resi, resn, name, elem, alt,
+                                        int(fc), float(q), in_protein, in_waters, water_sel_hit,
+                                        in_donors, in_acceptors,
+                                    ))
+                            if raw_bonds:
+                                bonds.extend((local_ids[first], local_ids[second], order)
+                                             for first, second, order in raw_bonds)
+                            if per_obj_digest_data is not None:
+                                if monotonic and np is not None:
+                                    arr64 = np.ascontiguousarray(raw_coords, dtype="<f8")
+                                    if not np.isfinite(arr64).all():
+                                        raise ValueError("原子坐标包含非有限数值。")
+                                    cbytes = arr64.tobytes()
+                                elif monotonic:
+                                    cbytes = _coords_to_bytes(coords_list)
+                                else:
+                                    order_idx = sorted(range(len(obj_meta)), key=lambda k: obj_meta[k][2])
+                                    obj_meta = [obj_meta[k] for k in order_idx]
+                                    cbytes = _coords_to_bytes([coords_list[k] for k in order_idx])
+                                per_obj_digest_data[obj] = (obj_meta, cbytes)
+                        elif per_obj_digest_data is not None:
+                            per_obj_digest_data[obj] = ([], b"")
+                if not used_col:
+                    per_obj_digest_data = None
+                    model = cmd.get_model(obj_sel, effective_state)
+                    if any(atom.q == 0 for atom in model.atom):
+                        # Query the entire object at this state, even for an atom-only
+                        # input selection. One observed atom disqualifies its scope.
+                        space = {"scopes": nonzero_scopes}
+                        cmd.iterate_state(effective_state, _model_selection(obj),
+                                          "scopes.add((model,)) if q != 0 else None", space=space)
+                        cmd.iterate_state(effective_state, _model_selection(obj) + " and polymer.protein",
+                                          "scopes.add((model, segi.strip(), chain.strip())) if q != 0 else None", space=space)
+                    local_ids = []
+                    for atom in model.atom:
+                        key = (obj, atom.index)
+                        aid = _atom_id(*key)
+                        local_ids.append(aid)
+                        atoms.append({
+                            "id": aid, "object": obj, "index": atom.index,
+                            "segi": atom.segi, "chain": atom.chain, "resi": atom.resi,
+                            "resn": atom.resn, "name": atom.name, "elem": atom.symbol,
+                            "alt": atom.alt, "coord": list(atom.coord),
+                            "formal_charge": atom.formal_charge, "occupancy": atom.q,
+                            "is_protein": key in protein, "bridge_water": key in waters,
+                            "water_scope_selected": key in waters and aid in selected_water_atoms,
+                            "donor": key in donors, "acceptor": key in acceptors,
+                        })
+                    for bond in model.bond:
+                        first, second = bond.index
+                        bonds.append((local_ids[first], local_ids[second], bond.order))
 
         present = {atom["id"] for atom in atoms}
         ids_a.intersection_update(present)
@@ -485,10 +557,12 @@ def _live_binary_digest(selection_a, selection_b, state, water_selection=None, a
             water_source = "%" + water_snapshot
         else:
             water_source = " or ".join(_model_selection(obj) for obj in objects)
-        water_context = "(byres (({}) and resn {}))".format(water_source, "+".join(sorted(_WATER)))
-        waters_raw = cmd.index(water_context)
+        waters_raw, water_expr = _materialize_water_context(water_source, stack)
         residues = "(byres {})".format(targets)
-        context = "({0} or (neighbor {0}) or {1})".format(residues, water_context)
+        if water_expr:
+            context = "({0} or (neighbor {0}) or {1})".format(residues, water_expr)
+        else:
+            context = "({0} or (neighbor {0}))".format(residues)
         context_name = cmd.get_unused_name("_ia_context")
         stack.callback(cmd.delete, context_name)
         cmd.select(context_name, context, enable=0, state=0)
@@ -503,13 +577,15 @@ def _live_binary_digest(selection_a, selection_b, state, water_selection=None, a
         present = set()
         object_states = {}
         nonzero_scopes = set()
-        for obj in sorted(cmd.get_object_list(context)):
-            count = cmd.count_states(_model_selection(obj))
+        context_objects = sorted(cmd.get_object_list(context))
+        single_context_object = len(context_objects) == 1
+        for obj in context_objects:
+            count = _safe_count_states(obj)
             effective_state = 1 if count == 1 else state
             if effective_state > count:
                 raise ValueError("对象 {} 没有状态 {}。".format(obj, state))
             object_states[obj] = effective_state
-            obj_sel = "({}) and {}".format(_model_selection(obj), context)
+            obj_sel = context if single_context_object else "({}) and {}".format(_model_selection(obj), context)
             records, raw_coords, raw_bonds = _read_object_columns(obj, obj_sel, effective_state)
             if records is None:
                 return _binary_digest(_read_structure(selection_a, selection_b, state, water_selection, allow_overlap))

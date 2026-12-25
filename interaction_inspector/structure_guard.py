@@ -12,6 +12,7 @@ from itertools import count
 import json
 import math
 from operator import itemgetter
+import re
 import struct
 import threading
 
@@ -64,6 +65,16 @@ def private_selections():
 
 def _model_selection(obj):
     return 'model "{}"'.format(str(obj).replace("\\", "\\\\").replace('"', '\\"'))
+
+
+_SAFE_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
+
+
+def _safe_count_states(obj):
+    name = str(obj)
+    if _SAFE_MODEL_NAME_RE.fullmatch(name):
+        return cmd.count_states(name)
+    return cmd.count_states(_model_selection(name))
 
 
 def _unpack(structure):
@@ -368,7 +379,7 @@ def _expr_fast_hash(hasher, expression, state, static_objects):
         hasher.update(b"\0")
         objs = sorted(cmd.get_object_list("%" + snap))
         for obj in objs:
-            cnt = cmd.count_states(_model_selection(obj))
+            cnt = _safe_count_states(obj)
             eff = 1 if cnt == 1 else state
             cb = raw_coord_bytes("(%{}) and ({})".format(snap, _model_selection(obj)), eff, float64=False)
             hasher.update(obj.encode("utf-8"))
@@ -394,7 +405,7 @@ def _fast_state_digest(scope, selection_a, selection_b, state, water_selection, 
     sorted_items = sorted(object_states.items())
     if len(sorted_items) == 1:
         obj, st = sorted_items[0]
-        cnt = cmd.count_states(_model_selection(obj))
+        cnt = _safe_count_states(obj)
         cb = raw_coord_bytes("%" + scope, st, float64=False)
         mat = tuple(cmd.get_object_matrix(obj, state=st) or ())
         chains = tuple(cmd.get_chains("%" + scope))
@@ -403,7 +414,7 @@ def _fast_state_digest(scope, selection_a, selection_b, state, water_selection, 
         hasher.update(cb)
     else:
         for obj, st in sorted_items:
-            cnt = cmd.count_states(_model_selection(obj))
+            cnt = _safe_count_states(obj)
             sel = "(%{}) and ({})".format(scope, _model_selection(obj))
             cb = raw_coord_bytes(sel, st, float64=False)
             mat = tuple(cmd.get_object_matrix(obj, state=st) or ())

@@ -237,7 +237,8 @@ class ResidueScene:
                     self.anchors[residue] = (anchor, name)
             # Prune orphaned ownership before a subsequently loaded structure
             # with the same identifiers acquires its own labels.
-            _sync()
+            if _original_sticks or _original_labels or _anchor_styles or _object_styles:
+                _sync()
             _active[self.group] = self
             self.update()
         except Exception:

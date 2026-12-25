@@ -1,5 +1,12 @@
 """Small workspace identities and reversible molecular visibility leases."""
 
+try:
+    from pymol import cmd as _PYMOL_CMD
+except ImportError:
+    _NATIVE_GET_NAMES = None
+else:
+    _NATIVE_GET_NAMES = getattr(_PYMOL_CMD, "get_names", None)
+
 
 def source_objects(result):
     targets = result.get("target_objects", {})
@@ -54,6 +61,11 @@ class SourceVisibility:
         self.applied = {}
 
     def molecular_objects(self):
+        get_by_type = getattr(self.cmd, "get_names_of_type", None)
+        if (get_by_type is not None
+                and _NATIVE_GET_NAMES is not None
+                and getattr(self.cmd, "get_names", None) is _NATIVE_GET_NAMES):
+            return set(get_by_type("object:molecule", public=0))
         return {name for name in self.cmd.get_names("objects")
                 if self.cmd.get_type(name) == "object:molecule"}
 

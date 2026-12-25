@@ -350,8 +350,8 @@ class EnsembleHotspotController:
                     cmd.disable(orig)
                     self._hidden_originals.append(orig)
 
-                for copy_name in receptor_copies:
-                    cmd.alter('model "{}"'.format(copy_name), "b = 0.0")
+                copy_scores = {copy_name: {} for copy_name in receptor_copies}
+                copy_any_resn = {copy_name: {} for copy_name in receptor_copies}
                 hot_clauses = []
                 ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
                 for (orig_obj, segi, chain, resi, resn), freq in ranked:
@@ -361,21 +361,45 @@ class EnsembleHotspotController:
                             target_copy = primary_name
                         else:
                             continue
-                    segi_val = "" if (not segi or segi == "-") else segi
-                    chain_val = "" if (not chain or chain == "-") else chain
-                    parts = [
-                        'model "{}"'.format(target_copy),
-                        'segi "{}"'.format(_quote(segi_val)),
-                        'chain "{}"'.format(_quote(chain_val)),
-                        'resi "{}"'.format(_quote(resi)),
-                    ]
-                    if resn:
-                        parts.append('resn "{}"'.format(_quote(resn)))
-                    sel = " and ".join(parts)
+                    segi_val = "" if (not segi or segi == "-") else str(segi)
+                    chain_val = "" if (not chain or chain == "-") else str(chain)
+                    resi_val = str(resi)
+                    resn_val = str(resn) if resn else ""
                     pct = round(max(0.0, min(1.0, freq)) * 100.0, 2)
-                    cmd.alter(sel, "b = {:.2f}".format(pct))
+                    if resn_val:
+                        copy_scores[target_copy].setdefault(
+                            (segi_val, chain_val, resi_val, resn_val), pct
+                        )
+                    else:
+                        copy_any_resn[target_copy].setdefault(
+                            (segi_val, chain_val, resi_val), pct
+                        )
                     if pct > 0.0:
-                        hot_clauses.append((sel, resn, resi, pct))
+                        parts = [
+                            'model "{}"'.format(target_copy),
+                            'segi "{}"'.format(_quote(segi_val)),
+                            'chain "{}"'.format(_quote(chain_val)),
+                            'resi "{}"'.format(_quote(resi_val)),
+                        ]
+                        if resn_val:
+                            parts.append('resn "{}"'.format(_quote(resn_val)))
+                        hot_clauses.append((" and ".join(parts), resn, resi, pct))
+
+                for copy_name in receptor_copies:
+                    exact_map = copy_scores[copy_name]
+                    any_resn_map = copy_any_resn[copy_name]
+                    if any_resn_map:
+                        cmd.alter(
+                            'model "{}"'.format(copy_name),
+                            "b = _scores.get((segi, chain, resi, resn), _any_resn.get((segi, chain, resi), 0.0))",
+                            space={"_scores": exact_map, "_any_resn": any_resn_map},
+                        )
+                    else:
+                        cmd.alter(
+                            'model "{}"'.format(copy_name),
+                            "b = _scores.get((segi, chain, resi, resn), 0.0)",
+                            space={"_scores": exact_map},
+                        )
 
                 for copy_name in receptor_copies:
                     cmd.hide("everything", copy_name)

@@ -10,7 +10,7 @@ from .theme import PluginTheme, apply_dialog_theme, host_background
 from .controls import ChevronDoubleSpinBox, TargetComboBox, line_icon
 from .dialog_kit import BarCellDelegate, apply_table_header_style, configure_dialog
 from .i18n import is_default_language, retranslate_widget_tree, tr
-from .structure_guard import check_signature, _pause_undo
+from .structure_guard import check_signature, _pause_undo, _range_expression
 from . import bridge
 
 _SURFACE_LEASES = {}
@@ -409,12 +409,17 @@ class InterfaceAreaDialog(QtWidgets.QDialog):
                 cmd.color('gray70', name)
                 colors = ('marine', 'cyan', 'yellow', 'orange', 'red')
                 peak = max((r['buried_sasa'] for r in self._rows), default=1.) or 1.
+                buckets = {color: [] for color in colors}
                 for row in self._rows:
                     numbers = [indices[i] + 1 for i in row['atom_ids']]
                     self._mapped_atoms[(row['side'], tuple(row['residue']))] = numbers
-                    if row['buried_sasa'] > 0:
+                    if row['buried_sasa'] > 0 and numbers:
                         color = colors[min(4, int(row['buried_sasa'] / peak * 4.999))]
-                        cmd.color(color, 'model "{}" and index {}'.format(name, '+'.join(map(str, numbers))))
+                        buckets[color].extend(numbers)
+                for color in colors:
+                    bucket = buckets[color]
+                    if bucket:
+                        cmd.color(color, 'model "{}" and index {}'.format(name, _range_expression(sorted(set(bucket)))))
             self.message.setText('插件副本表面：蓝 → 青 → 黄 → 红表示每残基埋藏面积递增；灰色为 0。原结构保持不变。')
         except Exception as error:
             self.clear_surface()
