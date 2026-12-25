@@ -21,7 +21,7 @@ from .interaction_map import InteractionMap
 from .ligand_diagram import LigandDiagram
 from .analysis_job import AnalysisJob
 from .navigation import FilterSummary, ViewNavigation
-from .structure_guard import check_signature
+from .structure_guard import _pause_undo, check_signature
 from .selection_filter import read_selection, matching_indices
 from .targets import TargetSelectionComboBox, choice_models, target_options
 from .diagnostics import AtomFilterDialog
@@ -227,6 +227,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._dirty_changed = False
         self._notice_message = ""
         self._busy = False
+        self._just_committed = False
         self._job = None
         self._prepared = None
         self._cancel_requested = False
@@ -1825,7 +1826,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
     def _overlap_mode(self):
         return "auto" if self.auto_exclude_region.isChecked() else "strict"
 
-    def validate_selections(self, sync_note=None):
+    def validate_selections(self, sync_note=None, *, cached_resolution=None):
         self._committed_receptor_model = self._selector_model(0)
         self._sync_target_b_scope()
         a, b = (box.currentText().strip() for box in self.selectors)
@@ -1846,7 +1847,14 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             return False
         try:
             state = cmd.get_state()
-            resolution = bridge.resolve_analysis_targets(a, b, state, mode=self._overlap_mode())
+            if (isinstance(cached_resolution, dict)
+                    and cached_resolution.get("requested_selection_a") == a
+                    and cached_resolution.get("requested_selection_b") == b
+                    and cached_resolution.get("state") == state
+                    and cached_resolution.get("mode") == self._overlap_mode()):
+                resolution = cached_resolution
+            else:
+                resolution = bridge.resolve_analysis_targets(a, b, state, mode=self._overlap_mode())
             na, nb, overlap = (resolution[key] for key in ("counts_a", "counts_b", "overlap"))
             if min(na, nb, overlap) < 0:
                 raise ValueError("PyMOL 无法解析选区。")
@@ -1906,6 +1914,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                                       overlap_mode=self._overlap_mode(),
                                       water_selection=self._water_selection_text().strip() or None)
         self._cancel_requested = False
+        self._just_committed = False
         self._notice_message = ""
         self._clear_after_job = False
         self._analysis_started = monotonic()
@@ -1916,7 +1925,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._update_elapsed()
         self._analysis_start_timer.start(16)
 
-    def _set_busy(self, busy):
+    def _set_busy(self, busy, *, cached_resolution=None):
         self._busy = busy
         self.workspace_selector.setEnabled(not busy)
         self.new_workspace_button.setEnabled(not busy)
@@ -1945,7 +1954,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             self.elapsed_timer.start()
         else:
             self.elapsed_timer.stop()
-            self.validate_selections()
+            self.validate_selections(cached_resolution=cached_resolution)
         self._sync_status()
         self._update_locate_buttons()
 
@@ -1973,9 +1982,10 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             try:
                 bridge.clear_focus(self.result)
                 view, state = origin
-                if cmd.get_state() != state:
-                    cmd.set("state", state)
-                cmd.set_view(view, quiet=1)
+                with _pause_undo():
+                    if cmd.get_state() != state:
+                        cmd.set("state", state)
+                    cmd.set_view(view, quiet=1)
             except (RuntimeError, ValueError, AttributeError):
                 pass
         self._cancel_requested = True
@@ -2049,6 +2059,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             return
         self._prepared["_committed"] = True
         self._commit_result(result)
+        self._just_committed = True
         self._analysis_message = "分析完成 · {} 条接触".format(len(result["interactions"]))
 
     def _analysis_cancelled(self):
@@ -2060,8 +2071,12 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
     def _analysis_done(self):
         self._job = None
         self._prepared = None
-        self._set_busy(False)
-        self._check_structure(force=True)
+        just_committed = self._just_committed
+        self._just_committed = False
+        cached_res = self.result.get("selection_resolution") if (just_committed and self.result is not None) else None
+        self._set_busy(False, cached_resolution=cached_res)
+        if not just_committed:
+            self._check_structure(force=True)
         self.progress_label.setText(self._analysis_message + " · {:.1f} 秒".format(monotonic() - self._analysis_started))
         self._progress_visible = True
         self._sync_status()
@@ -2095,12 +2110,13 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._workspaces[result["name"]] = entry
         self._display_result(result)
         self._workspace_visibility.activate(result, entry["source_visibility"])
-        if previous_identity != identity:
-            cmd.set_view(incoming_view, quiet=1)
+        if previous_identity != identity and tuple(cmd.get_view()) != incoming_view:
+            with _pause_undo():
+                cmd.set_view(incoming_view, quiet=1)
         self._remember_workspace()
         self._sync_workspace_selector()
 
-    def _display_result(self, result, scene=True):
+    def _display_result(self, result, scene=True, refresh=True):
         a, b = (result.get("requested_selection_" + side, result["selection_" + side]) for side in ("a", "b"))
         if a in self._target_labels and b in self._target_labels:
             result["target_labels"] = [self._target_labels[a], self._target_labels[b]]
@@ -2113,7 +2129,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.auto_exclude_region.blockSignals(False)
         self._return_to_overview()
         if scene and cmd.get_state() != result["state"]:
-            cmd.set("state", result["state"])
+            with _pause_undo():
+                cmd.set("state", result["state"])
         self._reset_evidence_filter()
         self.result = result
         self._diagram_submode = None
@@ -2169,7 +2186,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.tabs.blockSignals(False)
         self.view_navigation.set_current("pair")
         self._sync_diagram_mode_bar()
-        self.refresh_results()
+        if refresh:
+            self.refresh_results()
         self.save.setEnabled(True)
         self.clean.setEnabled(True)
         self._sync_extended_actions()

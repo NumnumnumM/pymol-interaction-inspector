@@ -454,6 +454,138 @@ class NativeMultiStructureScenePerfTests(unittest.TestCase):
         self.assertTrue(any(lbl for lbl in labels))
         self.assertTrue(any(r & 1 for r in sticks))
 
+    def test_finalize_publish_and_workspace_switch_isolate_native_undo_and_avoid_redundant_scans(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import time
+        from interaction_inspector import ui
+
+        def make_pair(prefix, offset):
+            cmd.fragment("val", prefix + "_rec")
+            cmd.fragment("val", prefix + "_lig")
+            cmd.alter(prefix + "_lig", "resn='LIG'")
+            cmd.translate([offset, 0.0, 0.0], prefix + "_rec")
+            cmd.translate([offset + 3.6, 0.0, 0.0], prefix + "_lig")
+            cmd.hide("everything", prefix + "_rec or " + prefix + "_lig")
+            cmd.show("lines", prefix + "_rec or " + prefix + "_lig")
+
+        make_pair("u1", 0.0)
+        make_pair("u2", 25.0)
+        cmd.pseudoatom("undo_sentinel", pos=[10.0, 20.0, 30.0])
+
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        settings = QtCore.QSettings(str(Path(temp.name) / "settings.ini"), QtCore.QSettings.IniFormat)
+        sp = patch.object(QtCore, "QSettings", return_value=settings)
+        sp.start()
+        self.addCleanup(sp.stop)
+
+        insp = ui.Inspector()
+        insp.setAttribute(QtCore.Qt.WA_DontShowOnScreen)
+        insp.display_timer.stop()
+        insp.source_timer.stop()
+        insp.resize(440, 780)
+        insp.show()
+        self.app.processEvents()
+
+        def cleanup_insp():
+            for timer in (insp.display_timer, insp.source_timer, insp.debounce, insp.reflow):
+                timer.stop()
+            insp.close()
+            insp.deleteLater()
+            for _ in range(3):
+                self.app.processEvents()
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        self.addCleanup(cleanup_insp)
+
+        cmd.undo_mode(cmd.UndoMode.Enable)
+        cmd.translate([1.0, 2.0, 3.0], "undo_sentinel")
+        mode_before = cmd.undo_get_mode()
+
+        mutating_names = (
+            "set", "unset", "group", "load_cgo", "delete", "select",
+            "alter", "show", "hide", "enable", "disable", "set_view",
+        )
+        unpaused_mutations = []
+        patches = []
+        for fn_name in mutating_names:
+            if not hasattr(cmd, fn_name):
+                continue
+            orig = getattr(cmd, fn_name)
+            def _make_guard(name, f):
+                def _guarded(*args, **kwargs):
+                    if cmd.undo_get_mode() == cmd.UndoMode.Enable:
+                        unpaused_mutations.append((name, args[:2]))
+                    return f(*args, **kwargs)
+                return _guarded
+            p = patch.object(cmd, fn_name, side_effect=_make_guard(fn_name, orig))
+            p.start()
+            patches.append(p)
+
+        try:
+            # 1. Direct bridge publish_analysis + resume_result + clear_result under UndoMode.Enable.
+            prep = bridge.prepare_analysis('model "u1_rec"', 'model "u1_lig"', state=1, name="u_pub")
+            comp = bridge.compute_analysis(prep)
+            pub = bridge.publish_analysis(prep, comp, label_mode="all")
+            self.assertTrue(pub["interactions"])
+            bridge.suspend_result(pub)
+            with patch.object(bridge, "_draw_category", wraps=bridge._draw_category) as m_draw_cat:
+                bridge.resume_result(pub)
+                # Each present kind is drawn ONCE (not twice via _draw + loop).
+                present_kinds = {r["type"] for r in pub["interactions"]}
+                self.assertEqual(m_draw_cat.call_count, len(present_kinds))
+            bridge.clear_result(pub)
+
+            # 2. Full UI analyze #1 -> analyze #2 -> switch_workspace -> locate -> return -> clear_all.
+            def run_ui(sel_a, sel_b):
+                insp.selectors[0].setCurrentText(sel_a)
+                insp.selectors[1].setCurrentText(sel_b)
+                insp.debounce.stop()
+                self.app.processEvents()
+                insp.analyze()
+                deadline = time.perf_counter() + 10.0
+                while (insp._busy or insp._analysis_start_timer.isActive()) and time.perf_counter() < deadline:
+                    self.app.processEvents()
+                    time.sleep(0.002)
+                self.app.processEvents()
+                self.assertFalse(insp._busy)
+
+            with patch.object(insp, "_check_structure", wraps=insp._check_structure) as m_chk, \
+                    patch.object(bridge, "resolve_analysis_targets", wraps=bridge.resolve_analysis_targets) as m_res:
+                run_ui('model "u1_rec"', 'model "u1_lig"')
+                # Freshly committed analysis skips redundant post-commit full _check_structure & resolve_analysis_targets.
+                self.assertEqual(m_chk.call_count, 0)
+                self.assertEqual(m_res.call_count, 0)
+            ws1 = insp.result["name"]
+            self.assertTrue(insp.result["interactions"])
+
+            run_ui('model "u2_rec"', 'model "u2_lig"')
+            self.assertNotEqual(insp.result["name"], ws1)
+
+            with patch.object(insp, "refresh_results", wraps=insp.refresh_results) as m_ref:
+                self.assertTrue(insp.switch_workspace(ws1))
+                self.app.processEvents()
+                # switch_workspace refreshes results ONCE (inside _restore_workspace_ui), not twice.
+                self.assertEqual(m_ref.call_count, 1)
+
+            insp._set_evidence([0], 0)
+            insp._locate(toggle=False)
+            self.app.processEvents()
+            insp._return_to_overview()
+            self.app.processEvents()
+
+            insp.clear_all_workspaces()
+            self.app.processEvents()
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+        self.assertEqual(unpaused_mutations, [], f"Unpaused Undo=Enable mutations: {unpaused_mutations}")
+        self.assertEqual(cmd.undo_get_mode(), mode_before)
+        cmd.undo()
+        self.assertEqual(list(cmd.get_atom_coords("undo_sentinel")), [10.0, 20.0, 30.0])
+        cmd.undo_mode(cmd.UndoMode.Disable)
+
 
 if __name__ == "__main__":
     unittest.main()

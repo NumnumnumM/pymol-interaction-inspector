@@ -159,7 +159,7 @@ def _sync(retiring=None):
 
 
 class ResidueScene:
-    def __init__(self, result, atoms, selected_a, selected_b, nonzero, label_mode):
+    def __init__(self, result, atoms, selected_a, selected_b, nonzero, label_mode, *, update=True):
         self.group = result["name"]
         # The Qt host may still be retiring a selection from the previous run.
         # A reused result group must acquire a fresh atom-ownership selection.
@@ -240,7 +240,8 @@ class ResidueScene:
             if _original_sticks or _original_labels or _anchor_styles or _object_styles:
                 _sync()
             _active[self.group] = self
-            self.update()
+            if update:
+                self.update()
         except Exception:
             self.close()
             raise

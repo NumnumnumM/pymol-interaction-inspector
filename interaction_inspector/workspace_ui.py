@@ -6,6 +6,7 @@ from .qt_compat import QtCore
 
 from . import bridge
 from .i18n import tr
+from .structure_guard import _pause_undo
 from .workspaces import source_objects, workspace_title
 
 
@@ -194,7 +195,7 @@ class WorkspaceMixin:
                     bridge.resume_result(entry["result"])
                 except Exception as error:
                     stale, reason = True, str(error)
-            self._display_result(entry["result"], scene=not stale)
+            self._display_result(entry["result"], scene=not stale, refresh=False)
             self._source_stale, self._stale_reason = stale, reason
             entry["stale"], entry["reason"] = stale, reason
             if stale:
@@ -204,8 +205,11 @@ class WorkspaceMixin:
                 self._workspace_visibility.activate(entry["result"], entry.get("source_visibility"))
             self._restore_workspace_ui(entry)
             if not stale and entry.get("view"):
-                cmd.set("state", entry["result"]["state"])
-                cmd.set_view(entry["view"], quiet=1)
+                with _pause_undo():
+                    if cmd.get_state() != entry["result"]["state"]:
+                        cmd.set("state", entry["result"]["state"])
+                    if tuple(cmd.get_view()) != tuple(entry["view"]):
+                        cmd.set_view(entry["view"], quiet=1)
                 bridge.refresh_focus_labels(self.result)
             if not stale:
                 # Once explicitly restored, this system owns the current

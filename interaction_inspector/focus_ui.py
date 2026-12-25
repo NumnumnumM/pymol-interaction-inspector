@@ -7,6 +7,7 @@ from pymol import cmd
 from . import bridge
 from .controls import line_icon
 from .i18n import tr
+from .structure_guard import _pause_undo
 
 
 def _set_tr_prop(widget, key, zh_text, setter):
@@ -128,9 +129,10 @@ class FocusMixin:
             return
         view, state = self._overview
         try:
-            if cmd.get_state() != state:
-                cmd.set("state", state)
-            cmd.set_view(view, animate=0)
+            with _pause_undo():
+                if cmd.get_state() != state:
+                    cmd.set("state", state)
+                cmd.set_view(view, animate=0)
         except Exception as error:
             self._notice("恢复原视图时遇到问题 · " + str(error))
         try:

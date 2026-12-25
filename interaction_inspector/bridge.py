@@ -1009,6 +1009,7 @@ def _copy_chemical_atoms(atoms):
     return copied
 
 
+@_read_without_undo
 def finalize_analysis(prepared, result):
     """Validate and publish a completed computation on the PyMOL caller thread."""
     from .structure_guard import check_signature as _check_signature
@@ -1078,6 +1079,7 @@ def finalize_analysis(prepared, result):
     return result
 
 
+@_read_without_undo
 def publish_analysis(prepared, result, *, radius=None, label_mode=None,
                      focus_mode=None, focus_radius=5.0, lock_camera=False, atom_labels=True):
     """Apply display preferences, finalize a prepared computation, and configure focus."""
@@ -1261,21 +1263,27 @@ def resume_result(result):
     chemical = result["chemical_structure"]
     scene = None
     try:
-        _draw(staged, presentation["radius"])
+        cmd.group(group)
         scene = ResidueScene(staged, chemical["atoms"], set(chemical["ids_a"]),
                              set(chemical["ids_b"]),
                              {tuple(scope) for scope in chemical["nonzero_scopes"]},
-                             presentation["label_mode"])
+                             presentation["label_mode"], update=False)
         for key in ("radius", "label_mode", "focus_mode", "focus_radius", "lock_camera", "atom_labels"):
             setattr(scene, key, presentation[key])
         scene.visible = set(presentation["visible"])
         scene.overview_enabled = set(presentation["overview_enabled"])
         scene.row_indices = defaultdict(list, {kind: list(indices)
                                                for kind, indices in presentation["row_indices"].items()})
-        for kind, child in staged["scene_objects"].items():
+        present_kinds = {row["type"] for row in result["interactions"]}
+        for kind in COLORS:
+            if kind not in present_kinds:
+                continue
             indices = scene.row_indices[kind]
+            child = cmd.get_unused_name("{}_{}".format(group, kind), alwaysnumber=0)
+            staged["scene_objects"][kind] = child
             _draw_category(staged, kind, (result["interactions"][i] for i in indices), child, scene.radius)
-            show = indices and kind in scene.visible and kind in scene.overview_enabled
+            cmd.group(group, child)
+            show = bool(indices) and kind in scene.visible and kind in scene.overview_enabled
             (cmd.enable if show else cmd.disable)(child)
         scene.update()
     except BaseException:

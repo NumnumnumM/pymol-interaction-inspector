@@ -10,6 +10,7 @@ from .qt_compat import QtCore, QtGui, QtWidgets
 from . import bridge, __version__
 from .projects import make_project, read_project, write_project, ProjectError, json_data
 from .project_scene import capture_atom_metadata, restore_scene, remap_data
+from .structure_guard import _pause_undo
 
 
 class ProjectMixin:
@@ -120,7 +121,8 @@ class ProjectMixin:
         except BaseException:
             for result, _ui, _saved in staged:
                 bridge.clear_result(result)
-            cmd.set_view(view, quiet=1)
+            with _pause_undo():
+                cmd.set_view(view, quiet=1)
             raise
         self._remember_workspace()
         for result, ui, saved in staged:
@@ -146,7 +148,8 @@ class ProjectMixin:
         if self.result is active:
             self._restore_workspace_ui(self._workspaces[active["name"]])
             if self._workspaces[active["name"]].get("view") and restore_structures:
-                cmd.set_view(self._workspaces[active["name"]]["view"], quiet=1)
+                with _pause_undo():
+                    cmd.set_view(self._workspaces[active["name"]]["view"], quiet=1)
         else:
             self.switch_workspace(active["name"])
         self._project_path = str(Path(path).resolve())
