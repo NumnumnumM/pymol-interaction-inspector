@@ -1,6 +1,7 @@
 """Choose a protein chain and an individual ligand from loaded structures."""
 
 from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass
 import re
 from typing import NamedTuple
@@ -12,14 +13,23 @@ from . import bridge
 from .bridge import _model_selection
 from .controls import TargetComboBox
 from .engine import _METALS, _WATER
-from .i18n import tr
+from .i18n import get_language, tr
+from .structure_guard import _pause_undo
 from .theme import PluginTheme
 
-_NATIVE_GET_MODEL = cmd.get_model
+_NATIVE_GET_MODEL = getattr(cmd, 'get_model', None)
+_NATIVE_GET_OBJECT_LIST = getattr(cmd, 'get_object_list', None)
+_NATIVE_UNDO_GET_MODE = getattr(cmd, 'undo_get_mode', None)
+_SAFE_MODEL_NAME_RE = re.compile(r'^[A-Za-z0-9_.\-]+$')
 _PLAIN_LITERAL_RE = re.compile(r'^[A-Za-z0-9_]*$')
+_PLAIN_RESI_RE = re.compile(r'^[A-Za-z0-9_]+$')
+_FIELD_LITERAL_RE = re.compile(r'\b(model|segi|chain|resi|resn) "([^"]*)"')
+_RESERVED_COUNT_NAMES = frozenset((
+    'all', 'none', 'enabled', 'visible', 'present',
+    'polymer', 'organic', 'inorganic', 'solvent', 'hetatm', 'hydro',
+))
 _TARGETS_CACHE = {}
 _OPTIONS_CACHE = {}
-_MAX_CACHE_ENTRIES = 16
 
 
 class _TargetAtom(NamedTuple):
@@ -39,51 +49,44 @@ def clear_target_cache():
     _OPTIONS_CACHE.clear()
 
 
+@contextmanager
+def _safe_pause_undo():
+    if (_NATIVE_UNDO_GET_MODE is not None
+            and getattr(cmd, 'undo_get_mode', None) is _NATIVE_UNDO_GET_MODE):
+        with _pause_undo():
+            yield
+    else:
+        yield
+
+
+def _is_native_pymol():
+    return (cmd.get_model is _NATIVE_GET_MODEL
+            and cmd.get_object_list is _NATIVE_GET_OBJECT_LIST)
+
+
 def _is_plain_literal(value):
     return bool(_PLAIN_LITERAL_RE.fullmatch(str(value or '')))
 
 
-def _scene_signature(state, private):
-    """Lightweight exact scene signature for caching target discovery."""
-    if cmd.get_model is not _NATIVE_GET_MODEL:
-        return None
-    entries = []
-    for model in sorted(cmd.get_object_list('(all)')):
-        if model in private or cmd.get_type(model) != 'object:molecule':
-            continue
-        model_expr = _model_selection(model)
-        count = cmd.count_states(model_expr)
-        effective = 1 if count == 1 else state
-        if effective > count:
-            entries.append((model, count, effective, 0))
-            continue
-        protein = model_expr + ' and polymer.protein'
-        total_atoms = cmd.count_atoms(model_expr)
-        prot_atoms = cmd.count_atoms(protein)
-        # Non-empty segment IDs on protein atoms bypass the cache for full exactness.
-        if prot_atoms and cmd.count_atoms(protein + ' and not segi ""'):
-            return None
-        chains = tuple(cmd.get_chains(protein)) if prot_atoms else ()
-        if any(not _is_plain_literal(c) for c in chains):
-            return None
-        chain_counts = tuple(
-            (c, cmd.count_atoms('{} and chain "{}"'.format(protein, c)))
-            for c in chains
-        )
-        nonpoly_sel = model_expr + ' and not polymer and not solvent'
-        nonpoly_atoms = cmd.count_atoms(nonpoly_sel)
-        nonpoly_sig = ()
-        if nonpoly_atoms:
-            recs = []
-            cmd.iterate_state(
-                effective, nonpoly_sel,
-                'recs.append((index,segi,chain,resi,resn,name,elem,alt))',
-                space={'recs': recs},
-            )
-            bonds = tuple(cmd.get_bonds(nonpoly_sel, effective) or ()) if hasattr(cmd, 'get_bonds') else ()
-            nonpoly_sig = (tuple(recs), bonds)
-        entries.append((model, count, effective, total_atoms, prot_atoms, chain_counts, nonpoly_sig))
-    return (int(state), frozenset(private), tuple(entries))
+def _is_safe_model_name(value):
+    text = str(value or '')
+    return bool(_SAFE_MODEL_NAME_RE.fullmatch(text)) and text.lower() not in _RESERVED_COUNT_NAMES
+
+
+def _count_states(model):
+    if _is_safe_model_name(model):
+        return int(cmd.count_states(model))
+    return int(cmd.count_states(_model_selection(model)))
+
+
+def _molecular_models(private):
+    if cmd.get_object_list is _NATIVE_GET_OBJECT_LIST and hasattr(cmd, 'get_names_of_type'):
+        models = cmd.get_names_of_type('object:molecule', public=0) or ()
+        return sorted(m for m in models if m not in private)
+    return sorted(
+        m for m in cmd.get_object_list('(all)')
+        if m not in private and cmd.get_type(m) == 'object:molecule'
+    )
 
 
 def _field(name, value):
@@ -115,22 +118,23 @@ class Target:
     def resolved(self):
         # PyMOL treats some quoted identifiers as patterns. Confirm membership
         # against this state's actual coordinates, including discrete states.
-        def members(expression):
-            atoms = []
-            cmd.iterate_state(self.state, expression, 'atoms.append((model, index))',
-                              space={'atoms': atoms})
-            return set(atoms)
+        with _safe_pause_undo():
+            def members(expression):
+                atoms = []
+                cmd.iterate_state(self.state, expression, 'atoms.append((model, index))',
+                                  space={'atoms': atoms})
+                return set(atoms)
 
-        expected = {(self.model, i) for i in self.indices}
-        found = members(self.expression)
-        if found == expected:
-            return self.expression
-        if not found or not expected.issubset(found):
+            expected = {(self.model, i) for i in self.indices}
+            found = members(self.expression)
+            if found == expected:
+                return self.expression
+            if not found or not expected.issubset(found):
+                raise ValueError('结构已改变，请关闭此窗口后重新选择。')
+            exact = _index_expression(self.model, self.indices)
+            if exact != self.expression and members(exact) == expected:
+                return exact
             raise ValueError('结构已改变，请关闭此窗口后重新选择。')
-        exact = _index_expression(self.model, self.indices)
-        if exact != self.expression and members(exact) == expected:
-            return exact
-        raise ValueError('结构已改变，请关闭此窗口后重新选择。')
 
 
 def _instances(atoms, neighbors):
@@ -185,23 +189,175 @@ def _read_nonpolymer_atoms(selection, effective):
     return list(structure.atom), bonds
 
 
-def available_targets(state=None):
-    """Read protein chains and ligand residues that have coordinates in state."""
-    state = int(state or cmd.get_state())
-    private = _private_objects()
-    sig = _scene_signature(state, private)
-    if sig is not None and sig in _TARGETS_CACHE:
-        cached_r, cached_l, cached_u = _TARGETS_CACHE[sig]
-        return list(cached_r), list(cached_l), list(cached_u)
+def _nonpolymer_neighbors(model, model_expr, effective, nonpoly_atoms):
+    """Lazily read non-polymer bonds for a single model that has duplicate atom names."""
+    neighbors = defaultdict(list)
+    selection = model_expr + ' and not polymer and not solvent'
+    if cmd.get_model is _NATIVE_GET_MODEL and hasattr(cmd, 'get_bonds'):
+        if not _is_safe_model_name(model):
+            local_recs = []
+            cmd.iterate_state(
+                effective, selection,
+                'local_recs.append((model, index))',
+                space={'local_recs': local_recs},
+            )
+            bonds = cmd.get_bonds(selection, effective) or ()
+            for first_i, second_i, _order in bonds:
+                m1, a = local_recs[first_i]
+                m2, b = local_recs[second_i]
+                if m1 == model and m2 == model:
+                    neighbors[a].append(b)
+                    neighbors[b].append(a)
+            return neighbors
+        bonds = cmd.get_bonds(selection, effective) or ()
+    else:
+        structure = cmd.get_model(selection, effective)
+        nonpoly_atoms = list(structure.atom)
+        bonds = [(bond.index[0], bond.index[1], bond.order) for bond in structure.bond]
+    for first_i, second_i, _order in bonds:
+        a, b = nonpoly_atoms[first_i].index, nonpoly_atoms[second_i].index
+        neighbors[a].append(b)
+        neighbors[b].append(a)
+    return neighbors
+
+
+def _append_ligand_targets(model, model_expr, effective, nonpoly_atoms,
+                           get_neighbors, ligands, unresolved):
+    residues = defaultdict(list)
+    for atom in nonpoly_atoms:
+        if atom.resn.upper() not in _WATER:
+            residues[atom.segi, atom.chain, atom.resi, atom.resn].append(atom)
+    neighbors = None
+    for (segi, chain, resi, resn), atoms in sorted(residues.items()):
+        has_metal = any(a.symbol.upper() in _METALS for a in atoms)
+        if (len({a.name for a in atoms}) < 2 and not has_metal) or all(a.symbol.upper() in ('H', 'D') for a in atoms):
+            continue
+        metal_ion = has_metal and len({a.name for a in atoms}) == 1
+        label = '{} / {} {}'.format(_chain_label(model, segi, chain), resn, resi)
+        field_expr = ' and '.join((model_expr, _field('segi', segi), _field('chain', chain),
+                                   _field('resi', resi), _field('resn', resn), 'not polymer'))
+        if len({(a.name, a.alt) for a in atoms}) == len(atoms):
+            copies = [atoms]
+        else:
+            if neighbors is None:
+                neighbors = get_neighbors()
+            copies = _instances(atoms, neighbors)
+        if not copies:
+            unresolved.append(label)
+        for number, group in enumerate(copies, 1):
+            indices = tuple(sorted(a.index for a in group))
+            copy_label = label
+            expr = field_expr
+            if len(copies) > 1:
+                copy_label += ' · 副本 {}（首原子 #{}）'.format(number, indices[0])
+                expr = _index_expression(model, indices)
+            ligands.append(Target(model, copy_label, expr, effective, indices, metal=metal_ion))
+
+
+def _discover_targets(state, private):
+    """Single-pass O(M) discovery of protein chains and non-polymer ligands."""
     receptors, ligands, unresolved = [], [], []
-    for model in sorted(cmd.get_object_list('(all)')):
-        if model in private or cmd.get_type(model) != 'object:molecule':
+    models = _molecular_models(private)
+    if not models:
+        return receptors, ligands, unresolved, models, {}, {}, _is_native_pymol()
+
+    by_eff = defaultdict(list)
+    model_eff = {}
+    for model in models:
+        count = _count_states(model)
+        effective = 1 if count == 1 else state
+        if count <= 0 or effective > count:
+            continue
+        by_eff[effective].append(model)
+        model_eff[model] = effective
+    if not by_eff:
+        return receptors, ligands, unresolved, models, by_eff, model_eff, _is_native_pymol()
+
+    native = _is_native_pymol()
+    if native:
+        protein_chains = {}
+        prot_total = cmd.count_atoms('polymer.protein', state=0)
+        if prot_total > 0:
+            can_use_index = (
+                hasattr(cmd, 'count_discrete')
+                and hasattr(cmd, 'get_chains')
+                and hasattr(cmd, 'index')
+                and cmd.count_discrete('polymer.protein') == 0
+                and cmd.count_atoms('polymer.protein and not segi ""', state=0) == 0
+            )
+            prot_chains = ()
+            if can_use_index:
+                prot_chains = tuple(cmd.get_chains('polymer.protein') or ())
+                can_use_index = (
+                    0 < len(prot_chains) <= 8
+                    and all(_is_plain_literal(c) for c in prot_chains)
+                    and len(prot_chains) == len({c.casefold() for c in prot_chains})
+                )
+            cached_chain_index = None
+            for eff, eff_models in by_eff.items():
+                eff_chains = {m: defaultdict(list) for m in eff_models}
+                if can_use_index and cmd.count_atoms('polymer.protein', state=eff) == prot_total:
+                    if cached_chain_index is None:
+                        cached_chain_index = [
+                            (c, cmd.index('polymer.protein and chain "{}"'.format(c)))
+                            for c in prot_chains
+                        ]
+                    for c, pairs in cached_chain_index:
+                        for m, idx in pairs:
+                            bucket = eff_chains.get(m)
+                            if bucket is not None:
+                                bucket['', c].append(idx)
+                else:
+                    cmd.iterate_state(
+                        eff, 'polymer.protein',
+                        'out[model][segi, chain].append(index) if model in out else None',
+                        space={'out': eff_chains},
+                    )
+                protein_chains.update(eff_chains)
+
+        nonpoly_by_model = {}
+        for eff, eff_models in by_eff.items():
+            eff_nonpoly = {m: [] for m in eff_models}
+            cmd.iterate_state(
+                eff, 'not polymer and not solvent',
+                'out[model].append((index,segi,chain,resi,resn,name,elem,alt)) if model in out else None',
+                space={'out': eff_nonpoly},
+            )
+            nonpoly_by_model.update(eff_nonpoly)
+
+        for model in models:
+            effective = model_eff.get(model)
+            if effective is None:
+                continue
+            model_expr = _model_selection(model)
+            protein = model_expr + ' and polymer.protein'
+            chains = protein_chains.get(model)
+            if chains:
+                for (segi, chain), indices in sorted(chains.items()):
+                    expr = ' and '.join((protein, _field('segi', segi), _field('chain', chain)))
+                    receptors.append(Target(model, _chain_label(model, segi, chain), expr, effective,
+                                            tuple(sorted(indices))))
+                if len(chains) > 1:
+                    indices = tuple(sorted(i for chain_indices in chains.values() for i in chain_indices))
+                    receptors.append(Target(model, model + ' / 全部蛋白链', protein, effective, indices, scope=True))
+
+            raw_records = nonpoly_by_model.get(model)
+            if raw_records:
+                nonpoly_atoms = [_TargetAtom(*rec) for rec in raw_records]
+                _append_ligand_targets(
+                    model, model_expr, effective, nonpoly_atoms,
+                    lambda m=model, me=model_expr, eff=effective, atoms=nonpoly_atoms:
+                        _nonpolymer_neighbors(m, me, eff, atoms),
+                    ligands, unresolved,
+                )
+        return receptors, ligands, unresolved, models, by_eff, model_eff, native
+
+    # Mocked / non-native fallback preserving per-model cmd.get_model semantics.
+    for model in models:
+        effective = model_eff.get(model)
+        if effective is None:
             continue
         model_expr = _model_selection(model)
-        count = cmd.count_states(model_expr)
-        effective = 1 if count == 1 else state
-        if effective > count:
-            continue
         protein = model_expr + ' and polymer.protein'
         chains = defaultdict(list)
         cmd.iterate_state(effective, protein, 'chains[segi, chain].append(index)',
@@ -216,39 +372,28 @@ def available_targets(state=None):
 
         nonpoly_atoms, nonpoly_bonds = _read_nonpolymer_atoms(
             model_expr + ' and not polymer and not solvent', effective)
-        neighbors = defaultdict(list)
-        for first_i, second_i, _order in nonpoly_bonds:
-            a, b = nonpoly_atoms[first_i].index, nonpoly_atoms[second_i].index
-            neighbors[a].append(b)
-            neighbors[b].append(a)
-        residues = defaultdict(list)
-        for atom in nonpoly_atoms:
-            if atom.resn.upper() not in _WATER:
-                residues[atom.segi, atom.chain, atom.resi, atom.resn].append(atom)
-        for (segi, chain, resi, resn), atoms in sorted(residues.items()):
-            has_metal = any(a.symbol.upper() in _METALS for a in atoms)
-            if (len({a.name for a in atoms}) < 2 and not has_metal) or all(a.symbol.upper() in ('H', 'D') for a in atoms):
-                continue
-            metal_ion = has_metal and len({a.name for a in atoms}) == 1
-            label = '{} / {} {}'.format(_chain_label(model, segi, chain), resn, resi)
-            field_expr = ' and '.join((model_expr, _field('segi', segi), _field('chain', chain),
-                                       _field('resi', resi), _field('resn', resn), 'not polymer'))
-            copies = _instances(atoms, neighbors)
-            if not copies:
-                unresolved.append(label)
-            for number, group in enumerate(copies, 1):
-                indices = tuple(sorted(a.index for a in group))
-                copy_label = label
-                expr = field_expr
-                if len(copies) > 1:
-                    copy_label += ' · 副本 {}（首原子 #{}）'.format(number, indices[0])
-                    expr = _index_expression(model, indices)
-                ligands.append(Target(model, copy_label, expr, effective, indices, metal=metal_ion))
-    if sig is not None:
-        if len(_TARGETS_CACHE) >= _MAX_CACHE_ENTRIES:
-            _TARGETS_CACHE.clear()
-        _TARGETS_CACHE[sig] = (tuple(receptors), tuple(ligands), tuple(unresolved))
-    return receptors, ligands, unresolved
+        if nonpoly_atoms:
+            def _build_neighbors(atoms=nonpoly_atoms, bonds=nonpoly_bonds):
+                neighbors = defaultdict(list)
+                for first_i, second_i, _order in bonds:
+                    a, b = atoms[first_i].index, atoms[second_i].index
+                    neighbors[a].append(b)
+                    neighbors[b].append(a)
+                return neighbors
+            _append_ligand_targets(
+                model, model_expr, effective, nonpoly_atoms,
+                _build_neighbors, ligands, unresolved,
+            )
+    return receptors, ligands, unresolved, models, by_eff, model_eff, native
+
+
+def available_targets(state=None):
+    """Read protein chains and ligand residues that have coordinates in state."""
+    with _safe_pause_undo():
+        state = int(state or cmd.get_state())
+        private = _private_objects()
+        receptors, ligands, unresolved, *_ = _discover_targets(state, private)
+        return receptors, ligands, unresolved
 
 
 def _private_objects():
@@ -269,33 +414,73 @@ def _private_objects():
     return names
 
 
-def _membership(expression, state):
+def _membership(expression, state, *, model_eff=None):
     """Canonical actual membership, including effective state for each object."""
-    members = []
-    for model in sorted(cmd.get_object_list(expression)):
-        if cmd.get_type(model) != 'object:molecule':
-            continue
-        count = cmd.count_states(_model_selection(model))
-        effective = 1 if count == 1 else state
-        if effective > count:
-            continue
-        indices = []
-        selection = '(' + expression + ') and (' + _model_selection(model) + ')'
-        cmd.iterate_state(effective, selection, 'indices.append(index)', space={'indices': indices})
-        if indices:
-            members.append((model, effective, tuple(sorted(set(indices)))))
-    return tuple(members)
-
-
-_QUOTED_VALUE_RE = re.compile(r'"([^"]*)"')
+    with _safe_pause_undo():
+        models = sorted(
+            m for m in cmd.get_object_list(expression)
+            if cmd.get_type(m) == 'object:molecule'
+        )
+        if not models:
+            return ()
+        by_eff = defaultdict(list)
+        for model in models:
+            if model_eff is not None and model in model_eff:
+                effective = model_eff[model]
+            else:
+                count = _count_states(model)
+                effective = 1 if count == 1 else state
+                if count <= 0 or effective > count:
+                    continue
+            by_eff[effective].append(model)
+        if not by_eff:
+            return ()
+        indices_by_model = {}
+        if _is_native_pymol():
+            for eff, eff_models in by_eff.items():
+                eff_out = {m: [] for m in eff_models}
+                cmd.iterate_state(
+                    eff, expression,
+                    'out[model].append(index) if model in out else None',
+                    space={'out': eff_out},
+                )
+                for m, idxs in eff_out.items():
+                    if idxs:
+                        indices_by_model[m] = (eff, tuple(sorted(set(idxs))))
+        else:
+            for eff, eff_models in by_eff.items():
+                for model in eff_models:
+                    idxs = []
+                    selection = '(' + expression + ') and (' + _model_selection(model) + ')'
+                    cmd.iterate_state(eff, selection, 'idxs.append(index)', space={'idxs': idxs})
+                    if idxs:
+                        indices_by_model[model] = (eff, tuple(sorted(set(idxs))))
+        return tuple(
+            (model, indices_by_model[model][0], indices_by_model[model][1])
+            for model in models if model in indices_by_model
+        )
 
 
 def _fast_resolved(target, trusted_fresh):
     """Avoid redundant iterate_state when a freshly built expression has no pattern tokens."""
-    if trusted_fresh and _is_plain_literal(target.model):
-        literals = _QUOTED_VALUE_RE.findall(target.expression)
-        if literals and all(_is_plain_literal(v) for v in literals):
-            return target.expression
+    if trusted_fresh and '\\' not in target.expression and _SAFE_MODEL_NAME_RE.fullmatch(target.model):
+        pairs = _FIELD_LITERAL_RE.findall(target.expression)
+        if pairs and target.expression.count('"') == 2 * len(pairs):
+            ok = True
+            for field, val in pairs:
+                if field == 'model':
+                    if val != target.model or not _SAFE_MODEL_NAME_RE.fullmatch(val):
+                        ok = False
+                        break
+                elif field == 'resi':
+                    if not _PLAIN_RESI_RE.fullmatch(val):
+                        ok = False
+                        break
+                elif not _is_plain_literal(val):
+                    ok = False
+                    break
+            if ok:
+                return target.expression
     return target.resolved()
 
 
@@ -308,86 +493,136 @@ def target_options(state=None, advanced=False, role=None):
     B and an unspecified role include ligands, protein chains and named regions
     wholly contained within one protein chain. Broader scopes stay advanced.
     """
-    state = int(state or cmd.get_state())
-    private_objects = _private_objects()
-    private = bridge.display_selections()
-    user_selections = tuple(
-        name for name in sorted(cmd.get_names('selections'), key=lambda value: (value != 'sele', value))
-        if name not in private
-    )
-    sig = _scene_signature(state, private_objects)
-    opt_key = None
-    if sig is not None:
-        sel_sig = tuple((name, tuple(cmd.index('%' + name))) for name in user_selections)
-        opt_key = (sig, bool(advanced), str(role or '').upper(), sel_sig)
-        cached = _OPTIONS_CACHE.get(opt_key)
-        if cached is not None:
-            return [dict(item) for item in cached]
+    with _safe_pause_undo():
+        state = int(state or cmd.get_state())
+        role_upper = str(role or '').upper()
+        private_objects = _private_objects()
+        private = bridge.display_selections()
+        receptors, ligands, _unresolved, models, by_eff, model_eff, native = _discover_targets(
+            state, private_objects)
+        trusted_fresh = native
+        choices, seen = [], set()
 
-    receptors, ligands, _unresolved = available_targets(state)
-    trusted_fresh = sig is not None
-    choices, seen = [], set()
-    def append(kind, label, expression, target=None):
-        identity = ((target.model, target.state, tuple(sorted(set(target.indices)))),) if target else _membership(expression, state)
-        if not identity or identity in seen:
-            return
-        seen.add(identity)
-        choices.append(dict(label=label, expression=expression, kind=kind,
-                            target=target, membership=identity))
-    for target in receptors:
-        if not advanced and target.scope:
-            continue
-        append('protein', '蛋白链 · ' + target.label, _fast_resolved(target, trusted_fresh), target)
-    if advanced or str(role or '').upper() != 'A':
-        for target in ligands:
-            prefix = '金属 · ' if target.metal else '配体 · '
-            append('ligand', prefix + target.label, _fast_resolved(target, trusted_fresh), target)
-    chain_members = [((target.model, target.state), set(target.indices))
-                     for target in receptors if not target.scope]
-    for name in user_selections:
-        if not advanced:
-            if str(role or '').upper() == 'A':
+        def append(kind, label, expression, target=None, identity=None):
+            if identity is None:
+                identity = (
+                    ((target.model, target.state, tuple(sorted(set(target.indices)))),)
+                    if target else _membership(expression, state, model_eff=model_eff)
+                )
+            if not identity or identity in seen:
+                return
+            seen.add(identity)
+            choices.append(dict(label=label, expression=expression, kind=kind,
+                                target=target, membership=identity))
+
+        for target in receptors:
+            if not advanced and target.scope:
                 continue
-            identity = _membership('%' + name, state)
-            if len(identity) != 1:
+            append('protein', '蛋白链 · ' + target.label, _fast_resolved(target, trusted_fresh), target)
+        if advanced or role_upper != 'A':
+            for target in ligands:
+                prefix = '金属 · ' if target.metal else '配体 · '
+                append('ligand', prefix + target.label, _fast_resolved(target, trusted_fresh), target)
+
+        if advanced or role_upper != 'A':
+            user_selections = tuple(
+                name for name in sorted(cmd.get_names('selections'), key=lambda value: (value != 'sele', value))
+                if name not in private
+            )
+        else:
+            user_selections = ()
+
+        if user_selections:
+            chain_members = defaultdict(list)
+            if not advanced:
+                for target in receptors:
+                    if not target.scope:
+                        chain_members[target.model, target.state].append(set(target.indices))
+            for name in user_selections:
+                if not advanced:
+                    identity = _membership('%' + name, state, model_eff=model_eff)
+                    if len(identity) != 1:
+                        continue
+                    model, effective, indices = identity[0]
+                    scopes = chain_members.get((model, effective))
+                    if not scopes or not any(set(indices) < members for members in scopes):
+                        continue
+                    append('selection', '命名选区 · ' + name, '%' + name, identity=identity)
+                else:
+                    append('selection', '命名选区 · ' + name, '%' + name)
+
+        if not advanced or not by_eff:
+            return choices
+
+        all_chains_by_model = {}
+        if native:
+            all_total = cmd.count_atoms('all', state=0)
+            if all_total > 0:
+                can_use_all_index = (
+                    hasattr(cmd, 'count_discrete')
+                    and hasattr(cmd, 'get_chains')
+                    and hasattr(cmd, 'index')
+                    and cmd.count_discrete('all') == 0
+                )
+                all_chains = ()
+                if can_use_all_index:
+                    all_chains = tuple(cmd.get_chains('all') or ())
+                    can_use_all_index = (
+                        0 < len(all_chains) <= 8
+                        and all(_is_plain_literal(c) for c in all_chains)
+                        and len(all_chains) == len({c.casefold() for c in all_chains})
+                    )
+                cached_all_index = None
+                for eff, eff_models in by_eff.items():
+                    eff_chains = {m: defaultdict(list) for m in eff_models}
+                    if can_use_all_index and cmd.count_atoms('all', state=eff) == all_total:
+                        if cached_all_index is None:
+                            cached_all_index = [
+                                (c, cmd.index('chain "{}"'.format(c)))
+                                for c in all_chains
+                            ]
+                        for c, pairs in cached_all_index:
+                            for m, idx in pairs:
+                                bucket = eff_chains.get(m)
+                                if bucket is not None:
+                                    bucket[c].append(idx)
+                    else:
+                        cmd.iterate_state(
+                            eff, 'all',
+                            'out[model][chain].append(index) if model in out else None',
+                            space={'out': eff_chains},
+                        )
+                    all_chains_by_model.update(eff_chains)
+        else:
+            for model in models:
+                effective = model_eff.get(model)
+                if effective is None:
+                    continue
+                expr = _model_selection(model)
+                records = []
+                cmd.iterate_state(effective, expr, 'records.append((model,index,chain))', space={'records': records})
+                chains_map = defaultdict(list)
+                for m, idx, chain in records:
+                    if m == model:
+                        chains_map[chain].append(idx)
+                if chains_map:
+                    all_chains_by_model[model] = chains_map
+
+        for model in models:
+            chains_map = all_chains_by_model.get(model)
+            if not chains_map:
                 continue
-            model, effective, indices = identity[0]
-            if not any((model, effective) == scope and set(indices) < members
-                       for scope, members in chain_members):
-                continue
-        append('selection', '命名选区 · ' + name, '%' + name)
-    if not advanced:
-        if opt_key is not None:
-            if len(_OPTIONS_CACHE) >= _MAX_CACHE_ENTRIES:
-                _OPTIONS_CACHE.clear()
-            _OPTIONS_CACHE[opt_key] = tuple(dict(item) for item in choices)
+            expr = _model_selection(model)
+            effective = model_eff[model]
+            all_indices = tuple(sorted(i for idxs in chains_map.values() for i in idxs))
+            target = Target(model, '整个对象 · ' + model, expr, effective, all_indices)
+            append('object', target.label, _fast_resolved(target, trusted_fresh), target)
+            for chain, idxs in sorted(chains_map.items()):
+                target = Target(model, '整条链 · ' + _chain_label(model, '', chain),
+                                expr + ' and ' + _field('chain', chain), effective,
+                                tuple(sorted(idxs)))
+                append('chain', target.label, _fast_resolved(target, trusted_fresh), target)
         return choices
-    for model in sorted(cmd.get_object_list('(all)')):
-        if model in private_objects or cmd.get_type(model) != 'object:molecule':
-            continue
-        expr = _model_selection(model)
-        count = cmd.count_states(expr)
-        effective = 1 if count == 1 else state
-        if effective > count:
-            continue
-        records = []
-        cmd.iterate_state(effective, expr, 'records.append((model,index,chain))', space={'records': records})
-        records = [r for r in records if r[0] == model]
-        if not records:
-            continue
-        target = Target(model, '整个对象 · ' + model, expr, effective,
-                        tuple(sorted(r[1] for r in records)))
-        append('object', target.label, _fast_resolved(target, trusted_fresh), target)
-        for chain in sorted({r[2] for r in records}):
-            target = Target(model, '整条链 · ' + _chain_label(model, '', chain),
-                            expr + ' and ' + _field('chain', chain), effective,
-                            tuple(sorted(r[1] for r in records if r[2] == chain)))
-            append('chain', target.label, _fast_resolved(target, trusted_fresh), target)
-    if opt_key is not None:
-        if len(_OPTIONS_CACHE) >= _MAX_CACHE_ENTRIES:
-            _OPTIONS_CACHE.clear()
-        _OPTIONS_CACHE[opt_key] = tuple(dict(item) for item in choices)
-    return choices
 
 
 class TargetSelectionComboBox(TargetComboBox):
@@ -404,6 +639,13 @@ class TargetSelectionComboBox(TargetComboBox):
         self._custom_expression = ''
         self._setting = False
         self._search_popup = None
+        self._expr_to_index = {}
+        self._search_entries = []
+        self._search_entries_lang = None
+        self._search_entries_version = 0
+        self._search_list_state = None
+        self._search_list_count = -1
+        self._popup_theme_key = None
         self.setEditable(True)
         self.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
         self.setCompleter(None)
@@ -427,6 +669,11 @@ class TargetSelectionComboBox(TargetComboBox):
             self._custom_expression = ''
 
     def _expression_index(self, expression):
+        idx = self._expr_to_index.get(expression)
+        if idx is not None and 0 <= idx < self.count():
+            choice = self.itemData(idx)
+            if isinstance(choice, dict) and choice.get('expression') == expression:
+                return idx
         for index in range(self.count()):
             choice = self.itemData(index)
             if isinstance(choice, dict) and choice.get('expression') == expression:
@@ -460,16 +707,46 @@ class TargetSelectionComboBox(TargetComboBox):
     def setCurrentText(self, expression):
         self.setEditText(expression)
 
+    def _rebuild_search_entries(self):
+        entries = []
+        expr_to_index = {}
+        for index in range(self.count()):
+            choice = self.itemData(index)
+            if not isinstance(choice, dict):
+                continue
+            raw_label = str(choice['label'])
+            shown_label = tr(raw_label)
+            expr = str(choice['expression'])
+            expr_to_index.setdefault(expr, index)
+            entries.append((raw_label.casefold(), shown_label.casefold(), shown_label, expr))
+        self._expr_to_index = expr_to_index
+        self._search_entries = entries
+        self._search_entries_lang = get_language()
+        self._search_entries_version += 1
+        self._search_list_state = None
+
     def set_options(self, choices):
         saved = self.currentText()
         self.hidePopup()
         blocked = self.blockSignals(True)
         try:
             self.clear()
-            for choice in choices:
+            entries = []
+            expr_to_index = {}
+            for index, choice in enumerate(choices):
                 data = dict(choice)
-                self.addItem(tr(str(data['label'])), data)
-                self.setItemData(self.count()-1, str(data['expression']), QtCore.Qt.ToolTipRole)
+                raw_label = str(data['label'])
+                shown_label = tr(raw_label)
+                expr = str(data['expression'])
+                self.addItem(shown_label, data)
+                self.setItemData(index, expr, QtCore.Qt.ToolTipRole)
+                expr_to_index.setdefault(expr, index)
+                entries.append((raw_label.casefold(), shown_label.casefold(), shown_label, expr))
+            self._expr_to_index = expr_to_index
+            self._search_entries = entries
+            self._search_entries_lang = get_language()
+            self._search_entries_version += 1
+            self._search_list_state = None
             self.setEditText(saved)
         finally:
             self.blockSignals(blocked)
@@ -504,21 +781,28 @@ class TargetSelectionComboBox(TargetComboBox):
         self._search_popup = popup
 
     def _filter_search(self, text):
+        cur_lang = get_language()
+        if self._search_entries_lang != cur_lang or len(self._search_entries) != self.count():
+            self._rebuild_search_entries()
         query = text.strip().casefold()
-        self.search_list.clear()
-        for index in range(self.count()):
-            choice = self.itemData(index)
-            if not isinstance(choice, dict):
-                continue
-            raw_label = str(choice['label'])
-            shown_label = tr(raw_label)
-            if query and query not in raw_label.casefold() and query not in shown_label.casefold():
-                continue
-            item = QtWidgets.QListWidgetItem(shown_label, self.search_list)
-            item.setData(QtCore.Qt.UserRole, str(choice['expression']))
-            item.setToolTip(str(choice['expression']))
-        count = self.search_list.count()
-        self.search_list.setCurrentRow(0 if count else -1)
+        lst = self.search_list
+        state_key = (self._search_entries_version, cur_lang, query)
+        if self._search_list_state != state_key or lst.count() != self._search_list_count:
+            lst.setUpdatesEnabled(False)
+            try:
+                lst.clear()
+                for raw_lower, shown_lower, shown_label, expr in self._search_entries:
+                    if query and query not in raw_lower and query not in shown_lower:
+                        continue
+                    item = QtWidgets.QListWidgetItem(shown_label, lst)
+                    item.setData(QtCore.Qt.UserRole, expr)
+                    item.setToolTip(expr)
+                self._search_list_state = state_key
+                self._search_list_count = lst.count()
+            finally:
+                lst.setUpdatesEnabled(True)
+        count = lst.count()
+        lst.setCurrentRow(0 if count else -1)
         self.search_message.setText(tr('没有匹配目标，请修改搜索词。') if not count else '')
         self.search_message.setVisible(not count)
 
@@ -557,17 +841,24 @@ class TargetSelectionComboBox(TargetComboBox):
         self.search_edit.setPlaceholderText(tr('搜索对象、链或配体，如 UNL'))
         self.search_list.setAccessibleName(tr('匹配的分析目标'))
         popup = self._search_popup
-        theme = PluginTheme(self.palette().color(QtGui.QPalette.Window).name())
-        popup.setPalette(theme.palette(popup.palette()))
-        popup.setStyleSheet("""
-          QFrame#iiTargetSearchPopup {background:%(base)s;color:%(text)s;border:1px solid %(border)s;}
-          QLineEdit {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;padding:6px;}
-          QListWidget {background:%(base)s;color:%(text)s;border:0;outline:0;}
-          QListWidget::item {padding:6px 4px;}
-          QListWidget::item:selected {background:%(selected)s;color:%(select_ink)s;}
-          QLabel {background:transparent;color:%(muted)s;}
-        """ % theme.values)
-        self.search_edit.clear()
+        window_bg = self.palette().color(QtGui.QPalette.Window).name()
+        if self._popup_theme_key != window_bg:
+            theme = PluginTheme(window_bg)
+            popup.setPalette(theme.palette(popup.palette()))
+            popup.setStyleSheet("""
+              QFrame#iiTargetSearchPopup {background:%(base)s;color:%(text)s;border:1px solid %(border)s;}
+              QLineEdit {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;padding:6px;}
+              QListWidget {background:%(base)s;color:%(text)s;border:0;outline:0;}
+              QListWidget::item {padding:6px 4px;}
+              QListWidget::item:selected {background:%(selected)s;color:%(select_ink)s;}
+              QLabel {background:transparent;color:%(muted)s;}
+            """ % theme.values)
+            self._popup_theme_key = window_bg
+        blocked = self.search_edit.blockSignals(True)
+        try:
+            self.search_edit.clear()
+        finally:
+            self.search_edit.blockSignals(blocked)
         self._filter_search('')
         from .dialog_kit import screen_available_geometry
         area = screen_available_geometry(self, self.window())

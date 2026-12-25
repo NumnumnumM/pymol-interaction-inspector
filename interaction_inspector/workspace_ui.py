@@ -111,7 +111,7 @@ class WorkspaceMixin:
         self.advanced_targets.blockSignals(True)
         self.advanced_targets.setChecked(advanced)
         self.advanced_targets.blockSignals(False)
-        self._set_target_advanced(advanced)
+        self._set_target_advanced(advanced, refresh=False)
         self.auto_exclude_region.blockSignals(True)
         self.auto_exclude_region.setChecked(ui.get("overlap_mode", result.get("overlap_mode", "auto")) == "auto")
         self.auto_exclude_region.blockSignals(False)
@@ -220,28 +220,60 @@ class WorkspaceMixin:
         if self._busy:
             return False
         self._suspend_current_workspace()
-        self._reset_result_ui()
+        self._reset_result_ui(validate=False)
         self._workspace_visibility.draft()
         for box in self.selectors:
             box.blockSignals(True)
             box.setCurrentText("")
             box.blockSignals(False)
         known = {obj for entry in self._workspaces.values() for obj in source_objects(entry["result"])}
-        fresh = [obj for obj in cmd.get_object_list("all") if cmd.get_type(obj) == "object:molecule" and obj not in known]
+        from .targets import _NATIVE_GET_OBJECT_LIST, _count_states, available_targets
+        if cmd.get_object_list is _NATIVE_GET_OBJECT_LIST and hasattr(cmd, "get_names_of_type"):
+            all_molecules = [
+                obj for obj in (cmd.get_names_of_type("object:molecule", public=0) or ())
+                if _count_states(obj) > 0
+            ]
+        else:
+            all_molecules = [obj for obj in cmd.get_object_list("all") if cmd.get_type(obj) == "object:molecule"]
+        fresh = [obj for obj in all_molecules if obj not in known]
         if fresh:
             try:
-                from .targets import available_targets
-                receptors, ligands, _ = available_targets(cmd.get_state())
                 obj = fresh[-1]
-                a = next((t for t in receptors if t.model == obj), None)
-                b = next((t for t in ligands if t.model == obj), None)
-                if a is not None and b is not None:
-                    expression_a, expression_b = a.resolved(), b.resolved()
-                    self.selectors[0].setCurrentText(expression_a)
-                    self.selectors[1].setCurrentText(expression_b)
-                    self._target_labels.update({expression_a: a.label, expression_b: b.label})
+                cached_options = getattr(self, "_last_target_options", None)
+                a_expr = b_expr = a_label = b_label = None
+                if cached_options is not None:
+                    a_opt = next(
+                        (o for o in cached_options
+                         if o.get("kind") == "protein" and o.get("target") is not None
+                         and not o["target"].scope and o["target"].model == obj),
+                        None,
+                    )
+                    b_opt = next(
+                        (o for o in cached_options
+                         if o.get("kind") == "ligand" and o.get("target") is not None
+                         and o["target"].model == obj),
+                        None,
+                    )
+                    if a_opt is not None and b_opt is not None:
+                        a_expr, b_expr = a_opt["expression"], b_opt["expression"]
+                        a_label, b_label = a_opt["target"].label, b_opt["target"].label
+                else:
+                    receptors, ligands, _ = available_targets(cmd.get_state())
+                    a = next((t for t in receptors if t.model == obj), None)
+                    b = next((t for t in ligands if t.model == obj), None)
+                    if a is not None and b is not None:
+                        a_expr, b_expr = a.resolved(), b.resolved()
+                        a_label, b_label = a.label, b.label
+                if a_expr is not None and b_expr is not None:
+                    for box, expr in zip(self.selectors, (a_expr, b_expr)):
+                        box.blockSignals(True)
+                        box.setCurrentText(expr)
+                        box.blockSignals(False)
+                    self._target_labels.update({a_expr: a_label, b_expr: b_label})
             except (AttributeError, RuntimeError, ValueError):
                 pass
+        if hasattr(self, "debounce"):
+            self.debounce.stop()
         self._sync_workspace_selector()
         self.validate_selections()
         return True

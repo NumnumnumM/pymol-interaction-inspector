@@ -86,7 +86,10 @@ class AnalysisToolsMixin:
             return
         settings = self._settings_values() if hasattr(self, "_settings_values") else {}
         water = self._water_selection_text().strip() if hasattr(self, "_water_selection_text") else None
+        created = False
         def build():
+            nonlocal created
+            created = True
             dialog = BatchScreeningDialog(
                 self, settings=settings, water_selection=water or None, theme=self.theme)
             dialog.batch_completed.connect(self._on_batch_screening_completed)
@@ -94,7 +97,8 @@ class AnalysisToolsMixin:
         dlg = self._show_tool("batch", build)
         dlg.settings = dict(settings)
         dlg.water_selection = water or None
-        dlg.refresh_candidates()
+        if not created:
+            dlg.refresh_candidates()
         return dlg
 
     def _finalize_suspended_batch_item(self, prepared, computed, *, radius, label_mode,

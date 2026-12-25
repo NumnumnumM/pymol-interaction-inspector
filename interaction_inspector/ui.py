@@ -1085,7 +1085,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                     "warnings": self.warnings}[key]
         self.tabs.setCurrentWidget(page)
 
-    def _edit_targets(self, expanded):
+    def _edit_targets(self, expanded, *, validate=True):
         self.target_editor.setVisible(expanded or self.result is None)
         _set_tr_prop(self.change_targets, "text", "收起目标编辑" if expanded else "更改分析目标…", self.change_targets.setText)
         _set_tr_prop(self.edit_targets_button, "text", "收起编辑" if expanded else "更改目标", self.edit_targets_button.setText)
@@ -1093,7 +1093,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             self._progress_visible = False
         self._sync_status()
         if expanded:
-            self.refresh_targets()
+            self.refresh_targets(validate=validate)
         self.reflow.start(0)
 
     def show_atom_details(self):
@@ -1659,7 +1659,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.debounce.start()
         self._update_dirty()
 
-    def _set_target_advanced(self, enabled):
+    def _set_target_advanced(self, enabled, refresh=True):
         _set_tr_prop(self.advanced_targets, "text", "收起高级" if enabled else "高级选择", self.advanced_targets.setText)
         self.advanced_target_hint.setVisible(enabled)
         for side, box in enumerate(self.selectors):
@@ -1669,12 +1669,14 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 "选择或搜索受体蛋白" if side == 0 else "选择配体／蛋白／残基区域"
             )
             _set_tr_prop(box.lineEdit(), "ph", ph, box.lineEdit().setPlaceholderText)
-        self.refresh_targets()
+        if refresh:
+            self.refresh_targets()
 
-    def refresh_targets(self):
+    def refresh_targets(self, _checked=False, *, validate=True):
         try:
             advanced = self.advanced_targets.isChecked()
             options = target_options(cmd.get_state(), advanced=advanced)
+            self._last_target_options = options
             orders = ({"protein": 0, "ligand": 1, "selection": 2, "object": 3, "chain": 4},
                       {"ligand": 0, "protein": 1, "selection": 2, "object": 3, "chain": 4})
             for side, (box, order) in enumerate(zip(self.selectors, orders)):
@@ -1696,8 +1698,10 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                         box.blockSignals(True)
                         box.setCurrentText(choice["expression"])
                         box.blockSignals(False)
-            self.validate_selections()
+            if validate:
+                self.validate_selections()
         except Exception as error:
+            self._last_target_options = None
             self._notice("无法读取当前选区 · " + str(error))
             self.run_button.setEnabled(False)
 
@@ -2727,7 +2731,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._reset_result_ui()
         self._sync_workspace_selector()
 
-    def _reset_result_ui(self):
+    def _reset_result_ui(self, *, validate=True):
         self._diagram_export_pending = None
         self._diagram_submode = None
         self.result = None
@@ -2780,7 +2784,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self._set_evidence([])
         self.source_row.hide()
         self.change_targets.setChecked(False)
-        self._edit_targets(True)
+        self._edit_targets(True, validate=validate)
         _set_tr_prop(self.run_button, "text", "分析", self.run_button.setText)
         self._sync_status()
         self.result_label.clear()

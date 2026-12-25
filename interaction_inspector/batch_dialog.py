@@ -8,7 +8,7 @@ from .dialog_kit import configure_dialog
 from .qt_compat import QtCore, QtGui, QtWidgets
 from .science_job import ScienceJob
 from .structure_guard import _identity, _pause_undo, capture_signature
-from .targets import _private_objects, target_options
+from .targets import _count_states, _private_objects, _safe_pause_undo, target_options
 from .theme import PluginTheme, apply_dialog_theme, host_background
 from .trajectory_engine import ReceptorPlanCache
 from .trajectory_reader import _static_selection
@@ -266,31 +266,52 @@ class BatchScreeningDialog(QtWidgets.QDialog):
 
         # Build ligand / multi-pose candidates
         self.ligand_list.blockSignals(True)
-        self.ligand_list.clear()
-        self._candidates = []
-        expand = self.expand_states_check.isChecked()
-        ligand_choices = [c for c in discovered if c.get("kind") != "protein"]
-        if not ligand_choices:
-            ligand_choices = [c for c in discovered if c.get("expression") != self.receptor_combo.currentData()]
-        for choice in ligand_choices:
-            expr = choice["expression"]
-            label = choice["label"]
-            n_states = 1
-            if expand:
-                try:
-                    objs = cmd.get_object_list("(" + expr + ")")
-                    n_states = max([cmd.count_states(o) for o in objs] or [1])
-                except Exception:
+        self.ligand_list.setUpdatesEnabled(False)
+        try:
+            self.ligand_list.clear()
+            self._candidates = []
+            expand = self.expand_states_check.isChecked()
+            ligand_choices = [c for c in discovered if c.get("kind") != "protein"]
+            if not ligand_choices:
+                ligand_choices = [c for c in discovered if c.get("expression") != self.receptor_combo.currentData()]
+            model_states = {}
+
+            def _model_state_count(model_name):
+                count = model_states.get(model_name)
+                if count is None:
+                    count = _count_states(model_name)
+                    model_states[model_name] = count
+                return count
+
+            with _safe_pause_undo():
+                for choice in ligand_choices:
+                    expr = choice["expression"]
+                    label = choice["label"]
                     n_states = 1
-            if expand and n_states > 1:
-                cap = min(n_states, 50)
-                for st in range(1, cap + 1):
-                    entry = dict(expression=expr, state=st, label="{} · Pose #{}".format(label, st))
-                    self._add_candidate_item(entry, checked=(st <= 10))
-            else:
-                entry = dict(expression=expr, state=1, label=label)
-                self._add_candidate_item(entry, checked=True)
-        self.ligand_list.blockSignals(False)
+                    if expand:
+                        try:
+                            target = choice.get("target")
+                            if target is not None and getattr(target, "model", None):
+                                n_states = max(1, _model_state_count(target.model))
+                            elif choice.get("membership"):
+                                objs = {m for m, _st, _idxs in choice["membership"]}
+                                n_states = max([_model_state_count(o) for o in objs] or [1])
+                            else:
+                                objs = cmd.get_object_list("(" + expr + ")")
+                                n_states = max([_model_state_count(o) for o in objs] or [1])
+                        except Exception:
+                            n_states = 1
+                    if expand and n_states > 1:
+                        cap = min(n_states, 50)
+                        for st in range(1, cap + 1):
+                            entry = dict(expression=expr, state=st, label="{} · Pose #{}".format(label, st))
+                            self._add_candidate_item(entry, checked=(st <= 10))
+                    else:
+                        entry = dict(expression=expr, state=1, label=label)
+                        self._add_candidate_item(entry, checked=True)
+        finally:
+            self.ligand_list.setUpdatesEnabled(True)
+            self.ligand_list.blockSignals(False)
         self._apply_search_filter()
         self._sync_selection_summary()
 
