@@ -191,6 +191,77 @@ class MultiStructureTargetPerfTests(unittest.TestCase):
         cmd.iterate(neg_opt["expression"], "resis.append(resi)", space={"resis": resis})
         self.assertEqual(set(resis), {"-5"})
 
+    def test_case_insensitive_resn_resi_chain_segi_collisions_stay_exact(self):
+        # (a) Default ignore_case=on: resn 'LIG' vs 'lig' (both non-empty and empty segi),
+        #     resi '10A' vs '10a', plus skipped 1-atom 'drg' colliding with 2-atom 'DRG'
+        pdb = (
+            "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00  0.00           N\n"
+            "ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00  0.00           C\n"
+            "ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00  0.00           C\n"
+            "ATOM      4  O   ALA A   1       1.251   2.390   0.000  1.00  0.00           O\n"
+            "ATOM      5  CB  ALA A   1       1.986  -0.760  -1.210  1.00  0.00           C\n"
+            "HETATM    6  C1  LIG L 501      10.000   0.000   0.000  1.00  0.00      PSDO C\n"
+            "HETATM    7  N1  LIG L 501      11.400   0.000   0.000  1.00  0.00      PSDO N\n"
+            "HETATM    8  C1  lig L 501      20.000   0.000   0.000  1.00  0.00      PSDO C\n"
+            "HETATM    9  N1  lig L 501      21.400   0.000   0.000  1.00  0.00      PSDO N\n"
+            "HETATM   10  C1  LIG L 502      30.000   0.000   0.000  1.00  0.00           C\n"
+            "HETATM   11  N1  LIG L 502      31.400   0.000   0.000  1.00  0.00           N\n"
+            "HETATM   12  C1  lig L 502      40.000   0.000   0.000  1.00  0.00           C\n"
+            "HETATM   13  N1  lig L 502      41.400   0.000   0.000  1.00  0.00           N\n"
+            "HETATM   14  C1  COF L  10A     50.000   0.000   0.000  1.00  0.00           C\n"
+            "HETATM   15  N1  COF L  10A     51.400   0.000   0.000  1.00  0.00           N\n"
+            "HETATM   16  C1  COF L  10a     60.000   0.000   0.000  1.00  0.00           C\n"
+            "HETATM   17  N1  COF L  10a     61.400   0.000   0.000  1.00  0.00           N\n"
+            "HETATM   18  C1  DRG L 503      70.000   0.000   0.000  1.00  0.00           C\n"
+            "HETATM   19  N1  DRG L 503      71.400   0.000   0.000  1.00  0.00           N\n"
+            "HETATM   20  C1  drg L 503      80.000   0.000   0.000  1.00  0.00           C\n"
+            "CONECT    6    7\n"
+            "CONECT    8    9\n"
+            "CONECT   10   11\n"
+            "CONECT   12   13\n"
+            "CONECT   14   15\n"
+            "CONECT   16   17\n"
+            "CONECT   18   19\n"
+            "END\n"
+        )
+        cmd.read_pdbstr(pdb, "case_cpx")
+
+        fast_opts = target_options(1, advanced=False, role=None)
+        _, ref_opts = _reference_targets_and_options(1, advanced=False, role=None)
+        self.assertEqual(fast_opts, ref_opts)
+        lig_opts = [o for o in fast_opts if o["kind"] == "ligand"]
+        self.assertEqual(len(lig_opts), 7)
+        for opt in lig_opts:
+            self.assertEqual(cmd.count_atoms(opt["expression"]), 2, opt["label"])
+
+        # (b) ignore_case_chain=on: chain 'A' vs 'a' and segi 'SEG' vs 'seg' (basic + advanced)
+        cmd.reinitialize()
+        cmd.undo_mode(cmd.UndoMode.Disable)
+        cmd.fab("AVD", "_p1", chain="A")
+        cmd.alter("_p1", "segi='SEG'")
+        cmd.fab("GG", "_p2", chain="a")
+        cmd.alter("_p2", "segi='SEG'")
+        cmd.fab("AA", "_p3", chain="A")
+        cmd.alter("_p3", "segi='seg'")
+        cmd.pseudoatom("_w1", name="O", resn="HOH", resi="900", chain="A", segi="SEG", elem="O", pos=[25.0, 0, 0])
+        cmd.create("ic_cpx", "_p1 or _p2 or _p3 or _w1", zoom=0)
+        for tmp in ("_p1", "_p2", "_p3", "_w1"):
+            cmd.delete(tmp)
+
+        cmd.set("ignore_case_chain", 1)
+        try:
+            for adv in (False, True):
+                fast = target_options(1, advanced=adv, role=None)
+                _, ref = _reference_targets_and_options(1, advanced=adv, role=None)
+                self.assertEqual(fast, ref)
+                prot_opts = [o for o in fast if o["kind"] == "protein" and not o["target"].scope]
+                self.assertEqual(len(prot_opts), 3)
+                for opt in fast:
+                    expected_n = len(opt["target"].indices)
+                    self.assertEqual(cmd.count_atoms(opt["expression"]), expected_n, opt["label"])
+        finally:
+            cmd.set("ignore_case_chain", 0)
+
     def test_lazy_get_bonds_called_only_for_models_with_duplicate_ligand_atoms(self):
         for i in range(6):
             _make_complex(f"clean_{i:02d}", chains=("A",), with_metal=True)
@@ -427,6 +498,20 @@ class MultiStructureTargetPerfTests(unittest.TestCase):
         self.assertFalse(panel.debounce.isActive())
         self.assertIn("ws_fresh", panel.selectors[0].currentText())
         self.assertIn("ws_fresh", panel.selectors[1].currentText())
+        self.assertTrue(panel.run_button.isEnabled())
+
+        # 4. new_workspace ignores 0-atom molecules emptied via cmd.remove()
+        res_fresh = bridge.run_analysis(
+            'model "ws_fresh" and polymer.protein', 'model "ws_fresh" and resn "LIG"', name="ws_res_fresh"
+        )
+        panel._commit_result(res_fresh)
+        self.app.processEvents()
+        _make_complex("ws_new_real", chains=("A",))
+        cmd.fab("AA", "empty_removed", chain="A")
+        cmd.remove("empty_removed")
+        self.assertTrue(panel.new_workspace())
+        self.assertIn("ws_new_real", panel.selectors[0].currentText())
+        self.assertIn("ws_new_real", panel.selectors[1].currentText())
         self.assertTrue(panel.run_button.isEnabled())
 
 

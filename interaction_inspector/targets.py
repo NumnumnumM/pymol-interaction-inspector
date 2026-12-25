@@ -222,11 +222,14 @@ def _nonpolymer_neighbors(model, model_expr, effective, nonpoly_atoms):
 
 
 def _append_ligand_targets(model, model_expr, effective, nonpoly_atoms,
-                           get_neighbors, ligands, unresolved):
+                           get_neighbors, ligands, unresolved, ambiguous=None):
     residues = defaultdict(list)
     for atom in nonpoly_atoms:
         if atom.resn.upper() not in _WATER:
             residues[atom.segi, atom.chain, atom.resi, atom.resn].append(atom)
+    key_counts = defaultdict(int)
+    for segi, chain, resi, resn in residues:
+        key_counts[segi.casefold(), chain.casefold(), resi.casefold(), resn.casefold()] += 1
     neighbors = None
     for (segi, chain, resi, resn), atoms in sorted(residues.items()):
         has_metal = any(a.symbol.upper() in _METALS for a in atoms)
@@ -236,6 +239,9 @@ def _append_ligand_targets(model, model_expr, effective, nonpoly_atoms,
         label = '{} / {} {}'.format(_chain_label(model, segi, chain), resn, resi)
         field_expr = ' and '.join((model_expr, _field('segi', segi), _field('chain', chain),
                                    _field('resi', resi), _field('resn', resn), 'not polymer'))
+        is_ambiguous = (
+            key_counts[segi.casefold(), chain.casefold(), resi.casefold(), resn.casefold()] > 1
+        )
         if len({(a.name, a.alt) for a in atoms}) == len(atoms):
             copies = [atoms]
         else:
@@ -251,15 +257,18 @@ def _append_ligand_targets(model, model_expr, effective, nonpoly_atoms,
             if len(copies) > 1:
                 copy_label += ' · 副本 {}（首原子 #{}）'.format(number, indices[0])
                 expr = _index_expression(model, indices)
-            ligands.append(Target(model, copy_label, expr, effective, indices, metal=metal_ion))
+            target = Target(model, copy_label, expr, effective, indices, metal=metal_ion)
+            ligands.append(target)
+            if is_ambiguous and ambiguous is not None:
+                ambiguous.add(target)
 
 
 def _discover_targets(state, private):
     """Single-pass O(M) discovery of protein chains and non-polymer ligands."""
-    receptors, ligands, unresolved = [], [], []
+    receptors, ligands, unresolved, ambiguous = [], [], [], set()
     models = _molecular_models(private)
     if not models:
-        return receptors, ligands, unresolved, models, {}, {}, _is_native_pymol()
+        return receptors, ligands, unresolved, models, {}, {}, _is_native_pymol(), ambiguous
 
     by_eff = defaultdict(list)
     model_eff = {}
@@ -271,7 +280,7 @@ def _discover_targets(state, private):
         by_eff[effective].append(model)
         model_eff[model] = effective
     if not by_eff:
-        return receptors, ligands, unresolved, models, by_eff, model_eff, _is_native_pymol()
+        return receptors, ligands, unresolved, models, by_eff, model_eff, _is_native_pymol(), ambiguous
 
     native = _is_native_pymol()
     if native:
@@ -333,10 +342,16 @@ def _discover_targets(state, private):
             protein = model_expr + ' and polymer.protein'
             chains = protein_chains.get(model)
             if chains:
+                chain_key_counts = defaultdict(int)
+                for segi, chain in chains:
+                    chain_key_counts[segi.casefold(), chain.casefold()] += 1
                 for (segi, chain), indices in sorted(chains.items()):
                     expr = ' and '.join((protein, _field('segi', segi), _field('chain', chain)))
-                    receptors.append(Target(model, _chain_label(model, segi, chain), expr, effective,
-                                            tuple(sorted(indices))))
+                    target = Target(model, _chain_label(model, segi, chain), expr, effective,
+                                    tuple(sorted(indices)))
+                    receptors.append(target)
+                    if chain_key_counts[segi.casefold(), chain.casefold()] > 1:
+                        ambiguous.add(target)
                 if len(chains) > 1:
                     indices = tuple(sorted(i for chain_indices in chains.values() for i in chain_indices))
                     receptors.append(Target(model, model + ' / 全部蛋白链', protein, effective, indices, scope=True))
@@ -348,9 +363,9 @@ def _discover_targets(state, private):
                     model, model_expr, effective, nonpoly_atoms,
                     lambda m=model, me=model_expr, eff=effective, atoms=nonpoly_atoms:
                         _nonpolymer_neighbors(m, me, eff, atoms),
-                    ligands, unresolved,
+                    ligands, unresolved, ambiguous,
                 )
-        return receptors, ligands, unresolved, models, by_eff, model_eff, native
+        return receptors, ligands, unresolved, models, by_eff, model_eff, native, ambiguous
 
     # Mocked / non-native fallback preserving per-model cmd.get_model semantics.
     for model in models:
@@ -362,10 +377,16 @@ def _discover_targets(state, private):
         chains = defaultdict(list)
         cmd.iterate_state(effective, protein, 'chains[segi, chain].append(index)',
                           space={'chains': chains})
+        chain_key_counts = defaultdict(int)
+        for segi, chain in chains:
+            chain_key_counts[segi.casefold(), chain.casefold()] += 1
         for (segi, chain), indices in sorted(chains.items()):
             expr = ' and '.join((protein, _field('segi', segi), _field('chain', chain)))
-            receptors.append(Target(model, _chain_label(model, segi, chain), expr, effective,
-                                    tuple(sorted(indices))))
+            target = Target(model, _chain_label(model, segi, chain), expr, effective,
+                            tuple(sorted(indices)))
+            receptors.append(target)
+            if chain_key_counts[segi.casefold(), chain.casefold()] > 1:
+                ambiguous.add(target)
         if len(chains) > 1:
             indices = tuple(sorted(i for chain_indices in chains.values() for i in chain_indices))
             receptors.append(Target(model, model + ' / 全部蛋白链', protein, effective, indices, scope=True))
@@ -382,9 +403,9 @@ def _discover_targets(state, private):
                 return neighbors
             _append_ligand_targets(
                 model, model_expr, effective, nonpoly_atoms,
-                _build_neighbors, ligands, unresolved,
+                _build_neighbors, ligands, unresolved, ambiguous,
             )
-    return receptors, ligands, unresolved, models, by_eff, model_eff, native
+    return receptors, ligands, unresolved, models, by_eff, model_eff, native, ambiguous
 
 
 def available_targets(state=None):
@@ -498,7 +519,7 @@ def target_options(state=None, advanced=False, role=None):
         role_upper = str(role or '').upper()
         private_objects = _private_objects()
         private = bridge.display_selections()
-        receptors, ligands, _unresolved, models, by_eff, model_eff, native = _discover_targets(
+        receptors, ligands, _unresolved, models, by_eff, model_eff, native, ambiguous = _discover_targets(
             state, private_objects)
         trusted_fresh = native
         choices, seen = [], set()
@@ -518,11 +539,13 @@ def target_options(state=None, advanced=False, role=None):
         for target in receptors:
             if not advanced and target.scope:
                 continue
-            append('protein', '蛋白链 · ' + target.label, _fast_resolved(target, trusted_fresh), target)
+            append('protein', '蛋白链 · ' + target.label,
+                   _fast_resolved(target, trusted_fresh and target not in ambiguous), target)
         if advanced or role_upper != 'A':
             for target in ligands:
                 prefix = '金属 · ' if target.metal else '配体 · '
-                append('ligand', prefix + target.label, _fast_resolved(target, trusted_fresh), target)
+                append('ligand', prefix + target.label,
+                       _fast_resolved(target, trusted_fresh and target not in ambiguous), target)
 
         if advanced or role_upper != 'A':
             user_selections = tuple(
@@ -617,11 +640,16 @@ def target_options(state=None, advanced=False, role=None):
             all_indices = tuple(sorted(i for idxs in chains_map.values() for i in idxs))
             target = Target(model, '整个对象 · ' + model, expr, effective, all_indices)
             append('object', target.label, _fast_resolved(target, trusted_fresh), target)
+            adv_chain_counts = defaultdict(int)
+            for chain in chains_map:
+                adv_chain_counts[chain.casefold()] += 1
             for chain, idxs in sorted(chains_map.items()):
                 target = Target(model, '整条链 · ' + _chain_label(model, '', chain),
                                 expr + ' and ' + _field('chain', chain), effective,
                                 tuple(sorted(idxs)))
-                append('chain', target.label, _fast_resolved(target, trusted_fresh), target)
+                append('chain', target.label,
+                       _fast_resolved(target, trusted_fresh and adv_chain_counts[chain.casefold()] == 1),
+                       target)
         return choices
 
 

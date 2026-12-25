@@ -227,12 +227,10 @@ class WorkspaceMixin:
             box.setCurrentText("")
             box.blockSignals(False)
         known = {obj for entry in self._workspaces.values() for obj in source_objects(entry["result"])}
-        from .targets import _NATIVE_GET_OBJECT_LIST, _count_states, available_targets
+        from .targets import _NATIVE_GET_OBJECT_LIST, available_targets
         if cmd.get_object_list is _NATIVE_GET_OBJECT_LIST and hasattr(cmd, "get_names_of_type"):
-            all_molecules = [
-                obj for obj in (cmd.get_names_of_type("object:molecule", public=0) or ())
-                if _count_states(obj) > 0
-            ]
+            mol_set = set(cmd.get_names_of_type("object:molecule", public=0) or ())
+            all_molecules = [obj for obj in cmd.get_object_list("all") if obj in mol_set]
         else:
             all_molecules = [obj for obj in cmd.get_object_list("all") if cmd.get_type(obj) == "object:molecule"]
         fresh = [obj for obj in all_molecules if obj not in known]
