@@ -2,6 +2,20 @@
 
 本版本以 v2.5.2 为基础继续开发。
 
+## 2.21.0
+
+- **多结构（10–30+ 复合物）全链路卡顿根治（最高提速 32×–34×）**：
+  - **补齐桌面 PyMOL 原生 Undo 隔离（消除 24 秒分析冻结）**：为 `bridge.finalize_analysis()` 与 `bridge.publish_analysis()` 补齐 `@_read_without_undo`，并将 `workspace_ui.py`、`ui.py`、`focus_ui.py`、`project_ui.py` 中全部 `cmd.set("state", ...)` 与 `cmd.set_view(...)` 统一包裹进 `_pause_undo()`（同时跳过状态/视角未变化时的无效写入）；消除桌面默认 `UndoMode.Enable` 下每建一个 CGO／组／设置就全量序列化 15–30 个结构的 24 秒级冻结（15 结构 17.5 万原子真实接触分析 `24.1 s → 0.75 s`，提速 **32.1×**；切换体系 `2.4 s → 0.42–0.55 s`），并保证原生 `Ctrl+Z` 仅撤销用户自身分子编辑。
+  - **消除分析完成与切换体系时的重复扫描与重绘**：`_analysis_done()` 复用已核验的 `selection_resolution` 并跳过紧随 `finalize_analysis()` 后的重复全量 `_check_structure(force=True)`；`bridge.resume_result()` 按过滤后的 `row_indices` 单遍绘制每类 CGO 并配合 `ResidueScene(..., update=False)` 单次更新；`switch_workspace()` 消除 `_display_result` 与 `_restore_workspace_ui` 的双重 `refresh_results()`。
+  - **`O(M)` 单遍目标发现与批量筛选／工作区去重**：重写 `targets.py` 目标发现管线（`get_names_of_type("object:molecule", public=0)` + 安全裸名 `count_states` + 纯 C `cmd.index` 蛋白快路径／单遍 `iterate_state` 回退 + 按需延迟 `cmd.get_bonds()` + 纯 Python 大小写碰撞守卫），彻底消除旧版 `O(M²)` 签名缓存、连字符对象名及非空 `segi` 触发的 `target.resolved()` 雪崩（30 结构 9.2 万原子 `target_options` 由 `1.54–2.19 s` 降至 `60–64 ms`，提速 **25×–34×**）；`BatchScreeningDialog` 消除首次打开双重刷新与逐配体 `get_object_list`（`2.47 s → 76 ms`，提速 **32.5×**）；新建／切换工作区消除冗余重扫并正确排除 `cmd.remove()` 后的 0 原子对象。
+  - **后台定时器、水桥与三维舞台批处理**：`_static_objects(state)` 与 `SourceVisibility.molecular_objects()` 改用 `get_names_of_type` + 裸名 `count_states`；水桥 `byres` 改为临时选区单次物化复用；多构象三维热点 B-factor 合并为单对象单次 `cmd.alter`；SASA 表面着色按 5 个色阶分桶合并为 ≤6 次 `cmd.color`。
+- **多结构目标 B 智能范围切换、同结构置顶与受体安全联动**：
+  - **智能范围胶囊与视觉分组**：当打开多个结构且受体 A 确定所属对象时，目标 B 下拉弹窗自动将当前受体结构目标置顶，并在顶部提供 **`当前结构 (N)` / `全部结构 (M)`** 轻量胶囊（英文 `Current (N)` / `All (M)`）；全部结构模式下以左侧 3 px 强调条与「其他结构」分隔标头清晰区分归属；当前结构模式下底部提供一键「显示全部」链接，且搜索当前结构无命中时自动跨结构匹配。
+  - **零阻断多工作流兼容**：打开多个共晶复合物时默认开启「当前结构」保持列表极简；检测到独立纯配体文件（如对接 `.sdf`/`.mol2`，即使受体含辅因子／金属离子）或当前受体无配体（如跨对象抗体-抗原 PPI）时自动默认「全部结构」，绝不隐藏外部对接配体或另一对象蛋白。
+  - **安全防呆联动**：仅响应用户从下拉弹窗主动确认受体 A——在共晶场景下自动匹配新结构的唯一配体，或在新结构含多配体／无配体时自动清空原结构残留的目标 B 防止跨结构误配；跨对象对接模式下绝不改动已选外部配体。
+- **质量与测试加固**：
+  - 新增 `tests/test_multi_structure_perf.py`、`tests/test_multi_structure_scene_perf.py` 与 `tests/test_target_scope_sync.py`；顺带修复 `test_perf_ui_i18n.py` 与 `test_fluent_performance2121.py` 投递裸 `QEvent.MouseMove` 引发的 Qt5 C++ 偶发访问冲突；全量 **997 项**测试在纯标准库与本地 PyMOL 3.1.8 离屏环境 100% 通过。
+
 ## 2.20.0
 
 - **UI 运行时架构第一性原理重构（零逐控件事件过滤与 QSS 级联收敛）**：

@@ -2,7 +2,7 @@
 
 在 PyMOL 中分析蛋白–小分子、多肽或蛋白之间的非共价相互作用，提供原子级二维化学结构图、多构象接触统计工作台、多配体接触对比与中英文双语界面。
 
-**v2.20.0** · [GitHub Release](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.20.0) · [下载安装包 (ZIP)](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.20.0/interaction_inspector-2.20.0.zip) · [更新记录](CHANGELOG.md) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
+**v2.21.0** · [GitHub Release](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.21.0) · [下载安装包 (ZIP)](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.21.0/interaction_inspector-2.21.0.zip) · [更新记录](CHANGELOG.md) · [完整使用指南](docs/usage.md) · [MIT License](LICENSE)
 
 <p align="center">
   <a href="docs/images/diagram-b1-2.17.0.png"><img src="docs/images/diagram-b1-2.17.0.png" alt="v2.17.0 原子级二维配体相互作用图（1IEP / Imatinib）" width="860"></a>
@@ -20,7 +20,7 @@
 | **原子级二维配体／多肽图（界面条带 + 统一排布）** | 小分子采用 Tarjan 环系分解 + 应力主化坐标生成与双层自适应排布（全面支持桥环／笼状／大环与高密大配体）；多肽与抗体采用平面化界面条带 + 诚实 `3D Cα 原始投影` 联动小窗（0 受体克隆、0 穿主脊、实连疏水睫毛）；内置 `总览 L0 / 官能团 L1 / 全化学 L2` 细节切换、图层过滤药丸、悬停聚光降噪、点击残基联动三维，支持自由编辑拖拽与所见即所得 PNG／SVG／PDF 矢量导出。 |
 | **多构象接触统计工作台** | 面向多 state／轨迹体系，集成**汇报画板**（接触数量变化、高频排行、出现分布与单接触距离演变）、支持万帧级流畅滚动的**冻结首列虚拟热图**、构象状态筛选表，以及一键将残基出现率（0–100%）投影着色的**三维热点热力图**（自动临时隐藏原受体消除重影，一键复原）。 |
 | **统一配体接触对比** | 支持批量载入多配体并与同一受体比对，在 8 类型矩阵总览与双体系差异明细间切换，直接查看原子对距离并在 PyMOL 中三维定位。 |
-| **原生侧栏与三维舞台** | 稳定停靠于 PyMOL 侧栏，窄屏紧凑去噪、宽屏自动切换水平主从分栏，全部弹窗自动适配当前屏幕可用区域防底部截断；内置非模态设置面板、可自定义透明度的半透明结合口袋、单条接触三维聚焦、界面埋藏面积（SASA）着色与高清场景导出。 |
+| **原生侧栏、多结构加速与三维舞台** | 稳定停靠于 PyMOL 侧栏，窄屏紧凑去噪、宽屏自动切换水平主从分栏，全部弹窗自动适配当前屏幕可用区域防底部截断；多结构（10–30+ 复合物）场景下支持 `O(M)` 单遍目标发现、同结构优先／智能范围切换胶囊与全链路原生 Undo 隔离；内置非模态设置面板、可自定义透明度的半透明结合口袋、单条接触三维聚焦、界面埋藏面积（SASA）着色与高清场景导出。 |
 | **中英文双语实时切换** | 在顶部 **··· → 语言 / Language** 或设置面板中一键切换 **简体中文 / English** 并自动记忆，同步覆盖主侧栏、全部 13 个子窗口、多构象虚拟表、二维图、SVG 与离线 HTML 报告。 |
 | **多体系项目与离线报告** | `.iiproj` 保存多体系结构快照、筛选条件与二维布局；导出单文件离线 HTML 报告，无需 PyMOL 或联网即可缩放、检索并复核每条接触的几何证据。 |
 
@@ -78,7 +78,7 @@
 
 ## 安装
 
-1. 前往 [GitHub Release v2.20.0](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.20.0) 下载 [`interaction_inspector-2.20.0.zip`](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.20.0/interaction_inspector-2.20.0.zip)（无需解压）。
+1. 前往 [GitHub Release v2.21.0](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/tag/v2.21.0) 下载 [`interaction_inspector-2.21.0.zip`](https://github.com/NumnumnumM/pymol-interaction-inspector/releases/download/v2.21.0/interaction_inspector-2.21.0.zip)（无需解压）。
 2. 在 PyMOL 中打开 `Plugin → Plugin Manager → Install New Plugin`，选择该 ZIP 文件完成安装。
 3. 重启 PyMOL，从 `Plugin` 菜单打开 **Interaction Inspector（相互作用分析）**。
 
@@ -95,7 +95,7 @@
 
 [完整使用指南](docs/usage.md) · [更新记录](CHANGELOG.md) · [验证记录](docs/validation.md) · [Releases](https://github.com/NumnumnumM/pymol-interaction-inspector/releases) · [反馈问题](https://github.com/NumnumnumM/pymol-interaction-inspector/issues)
 
-已在 Windows、PyMOL 3.1.8、Qt 5.15.15 及纯标准库 Python 环境下完成全部 971 项自动化单元测试验证（覆盖可选 NumPy 与纯标准库等价对拍、12 类复杂化学骨架／实景界面门禁、中英文零截断布局及小屏自动适配校验）。图形界面需要桌面版 PyMOL，二维化学布局、离线报告与多语言切换均无需额外安装 RDKit 或第三方依赖。
+已在 Windows、PyMOL 3.1.8、Qt 5.15.15 及纯标准库 Python 环境下完成全部 997 项自动化单元测试验证（覆盖可选 NumPy 与纯标准库等价对拍、多结构 `UndoMode.Enable` 零卡顿隔离、同结构智能筛选与跨结构对接兼容、12 类复杂化学骨架／实景界面门禁、中英文零截断布局及小屏自动适配校验）。图形界面需要桌面版 PyMOL，二维化学布局、离线报告与多语言切换均无需额外安装 RDKit 或第三方依赖。
 
 ```console
 python -m unittest discover -s tests
