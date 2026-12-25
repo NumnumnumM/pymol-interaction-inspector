@@ -61,10 +61,17 @@ class RuntimeFoundationPerformanceTests(unittest.TestCase):
         self.app.processEvents()
 
         # Warm up
+        pos = QtCore.QPointF(1.0, 1.0)
+        def _mouse_move():
+            return QtGui.QMouseEvent(
+                QtCore.QEvent.MouseMove, pos,
+                QtCore.Qt.NoButton, QtCore.Qt.NoButton, QtCore.Qt.NoModifier,
+            )
+
         for _ in range(500):
-            self.app.sendEvent(bare_btn, QtCore.QEvent(QtCore.QEvent.MouseMove))
-            self.app.sendEvent(insp.run_button, QtCore.QEvent(QtCore.QEvent.MouseMove))
-            self.app.sendEvent(foreign, QtCore.QEvent(QtCore.QEvent.MouseMove))
+            self.app.sendEvent(bare_btn, _mouse_move())
+            self.app.sendEvent(insp.run_button, _mouse_move())
+            self.app.sendEvent(foreign, _mouse_move())
 
         n_events = 50_000
         # Run 3 interleaved passes and compare median to avoid OS scheduler jitter.
@@ -72,17 +79,17 @@ class RuntimeFoundationPerformanceTests(unittest.TestCase):
         for _ in range(3):
             t0 = time.perf_counter()
             for _ in range(n_events):
-                self.app.sendEvent(bare_btn, QtCore.QEvent(QtCore.QEvent.MouseMove))
+                self.app.sendEvent(bare_btn, _mouse_move())
             bare_times.append(time.perf_counter() - t0)
 
             t1 = time.perf_counter()
             for _ in range(n_events):
-                self.app.sendEvent(insp.run_button, QtCore.QEvent(QtCore.QEvent.MouseMove))
+                self.app.sendEvent(insp.run_button, _mouse_move())
             btn_times.append(time.perf_counter() - t1)
 
             t2 = time.perf_counter()
             for _ in range(n_events):
-                self.app.sendEvent(foreign, QtCore.QEvent(QtCore.QEvent.MouseMove))
+                self.app.sendEvent(foreign, _mouse_move())
             foreign_times.append(time.perf_counter() - t2)
 
         bare_med = sorted(bare_times)[1]

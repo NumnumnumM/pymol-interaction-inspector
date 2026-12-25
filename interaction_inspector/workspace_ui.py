@@ -120,6 +120,8 @@ class WorkspaceMixin:
             box.blockSignals(True)
             box.setCurrentText(text)
             box.blockSignals(False)
+        self._committed_receptor_model = self._selector_model(0)
+        self._sync_target_b_scope(reset_scope=True)
         settings = ui.get("settings", result["parameters"])
         self._restore_workspace_settings(settings, ui)
         self.residue_search.blockSignals(True)

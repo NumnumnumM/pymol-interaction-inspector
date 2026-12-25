@@ -1846,7 +1846,14 @@
     "无法写入系统剪贴板。": "Unable to copy to system clipboard.",
     "完整 CSV／JSON 不受当前筛选或前 N 组限制。双击分布区间或热图出现格可定位三维接触。": "Full CSV/JSON exports are not limited by active filters or top N. Double-click a timeline bin or heatmap hit to locate in 3D.",
     "本次分析的原子数": "Atom counts in this analysis",
-    "点击在 PyMOL 中三维定位该异常近距对": "Click to locate this close contact pair in PyMOL 3D"
+    "点击在 PyMOL 中三维定位该异常近距对": "Click to locate this close contact pair in PyMOL 3D",
+    "其他结构": "Other structures",
+    "仅显示当前受体结构中的目标": "Show only targets in the current receptor structure",
+    "显示所有已打开结构中的目标，当前结构置顶": "Show targets across all loaded structures with the current structure pinned first",
+    "当前结构无匹配，已跨结构显示全部匹配结果。": "No match in current structure; showing matches across all structures.",
+    "已自动匹配当前结构中的配体，可直接分析。": "Auto-matched ligand in current structure; ready to analyze.",
+    "已自动切换为当前结构中的配体，可直接分析。": "Switched to ligand in current structure; ready to analyze.",
+    "已清除原结构的目标 B，请为当前受体重新选择目标 B。": "Cleared Target B from previous structure; select Target B for the current receptor."
   },
   "patterns": [
     [
@@ -3192,6 +3199,18 @@
     [
       "^B选取\\s+(.+)$",
       "B Selection \\1"
+    ],
+    [
+      "^当前结构\\s*\\((\\d+)\\)$",
+      "Current (\\1)"
+    ],
+    [
+      "^全部结构\\s*\\((\\d+)\\)$",
+      "All (\\1)"
+    ],
+    [
+      "^还有\\s*(\\d+)\\s*个其他结构中的目标\\s*·\\s*显示全部$",
+      "Show all (\\1 more in other structures)"
     ]
   ],
   "phrases": [

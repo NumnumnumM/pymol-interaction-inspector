@@ -653,6 +653,91 @@ def target_options(state=None, advanced=False, role=None):
         return choices
 
 
+def choice_models(choice):
+    """Return sorted molecular object names owned by a target option dict."""
+    if not isinstance(choice, dict):
+        return ()
+    target = choice.get('target')
+    if target is not None and getattr(target, 'model', None):
+        return (str(target.model),)
+    membership = choice.get('membership') or ()
+    return tuple(sorted({str(model) for model, _, _ in membership if model}))
+
+
+_ROLE_SAME_MODEL = QtCore.Qt.UserRole + 1
+_ROLE_GROUP_START = QtCore.Qt.UserRole + 2
+_ROLE_SHOW_ACCENT = QtCore.Qt.UserRole + 3
+_GROUP_HEADER_H = 22
+_SAME_KIND_ORDER = {'ligand': 0, 'selection': 1, 'protein': 2, 'object': 3, 'chain': 4}
+
+
+class _TargetPopupDelegate(QtWidgets.QStyledItemDelegate):
+    """Paint a subtle left accent for current-structure targets and a divider before others."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._accent = '#0969da'
+        self._divider = '#d0d7de'
+        self._muted = '#57606a'
+
+    def set_theme(self, theme):
+        if theme is None:
+            return
+        values = theme.values
+        self._accent = values.get('accent', self._accent)
+        self._divider = values.get('divider', self._divider)
+        self._muted = values.get('muted', self._muted)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        if index.data(_ROLE_GROUP_START):
+            size.setHeight(size.height() + _GROUP_HEADER_H)
+        return size
+
+    def paint(self, painter, option, index):
+        group_start = bool(index.data(_ROLE_GROUP_START))
+        show_accent = bool(index.data(_ROLE_SHOW_ACCENT))
+        is_same = bool(index.data(_ROLE_SAME_MODEL))
+        if group_start:
+            header_rect = QtCore.QRect(
+                option.rect.left(), option.rect.top(), option.rect.width(), _GROUP_HEADER_H)
+            painter.save()
+            try:
+                painter.setPen(QtGui.QPen(QtGui.QColor(self._divider), 1))
+                line_y = header_rect.top() + 3
+                painter.drawLine(header_rect.left() + 6, line_y, header_rect.right() - 6, line_y)
+                font = QtGui.QFont(option.font)
+                font.setPixelSize(11)
+                painter.setFont(font)
+                painter.setPen(QtGui.QColor(self._muted))
+                text_rect = header_rect.adjusted(10, 5, -8, -1)
+                painter.drawText(text_rect, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, tr('其他结构'))
+            finally:
+                painter.restore()
+            item_opt = QtWidgets.QStyleOptionViewItem(option)
+            item_opt.rect = QtCore.QRect(
+                option.rect.left(),
+                option.rect.top() + _GROUP_HEADER_H,
+                option.rect.width(),
+                max(1, option.rect.height() - _GROUP_HEADER_H),
+            )
+            super().paint(painter, item_opt, index)
+            return
+        super().paint(painter, option, index)
+        if is_same and show_accent:
+            painter.save()
+            try:
+                bar = QtCore.QRect(
+                    option.rect.left() + 2,
+                    option.rect.top() + 5,
+                    3,
+                    max(4, option.rect.height() - 10),
+                )
+                painter.fillRect(bar, QtGui.QColor(self._accent))
+            finally:
+                painter.restore()
+
+
 class TargetSelectionComboBox(TargetComboBox):
     """Search readable targets in the dropdown; expose only committed selections.
 
@@ -674,6 +759,12 @@ class TargetSelectionComboBox(TargetComboBox):
         self._search_list_state = None
         self._search_list_count = -1
         self._popup_theme_key = None
+        self._popup_theme = None
+        self._search_delegate = None
+        self._preferred_model = None
+        self._receptor_expression = ''
+        self._auto_only_preferred = False
+        self._scope_user_override = None
         self.setEditable(True)
         self.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
         self.setCompleter(None)
@@ -712,8 +803,38 @@ class TargetSelectionComboBox(TargetComboBox):
         saved = self.currentText()
         self.hidePopup()
         self._advanced = bool(enabled)
+        self._search_list_state = None
         self.lineEdit().setReadOnly(not self._advanced)
         self.setEditText(saved)
+
+    def set_scope_context(self, preferred_model=None, *, receptor_expression='',
+                          auto_only_preferred=False, reset_scope=False):
+        """Configure Receptor A's object context for smart ranking and scope pills in the popup."""
+        preferred = str(preferred_model).strip() if preferred_model else None
+        rec_expr = str(receptor_expression or '').strip()
+        auto_only = bool(auto_only_preferred) and bool(preferred)
+        changed = (
+            preferred != self._preferred_model
+            or rec_expr != self._receptor_expression
+            or auto_only != self._auto_only_preferred
+        )
+        if reset_scope or preferred != self._preferred_model:
+            self._scope_user_override = None
+        self._preferred_model = preferred
+        self._receptor_expression = rec_expr
+        self._auto_only_preferred = auto_only
+        if changed or reset_scope:
+            self._search_list_state = None
+            if self._search_popup is not None and self._search_popup.isVisible():
+                self._filter_search(self.search_edit.text())
+                self._position_popup()
+
+    def active_scope_mode(self):
+        """Return currently effective popup scope mode ('current' or 'all')."""
+        if self._search_entries_lang != get_language() or len(self._search_entries) != self.count():
+            self._rebuild_search_entries()
+        _show_bar, active_mode, _same, _other, _ordered = self._effective_scope_info()
+        return active_mode
 
     def setEditText(self, expression):
         expression = str(expression)
@@ -745,8 +866,10 @@ class TargetSelectionComboBox(TargetComboBox):
             raw_label = str(choice['label'])
             shown_label = tr(raw_label)
             expr = str(choice['expression'])
+            kind = str(choice.get('kind', ''))
+            models = choice_models(choice)
             expr_to_index.setdefault(expr, index)
-            entries.append((raw_label.casefold(), shown_label.casefold(), shown_label, expr))
+            entries.append((raw_label.casefold(), shown_label.casefold(), shown_label, expr, kind, models, index))
         self._expr_to_index = expr_to_index
         self._search_entries = entries
         self._search_entries_lang = get_language()
@@ -766,10 +889,12 @@ class TargetSelectionComboBox(TargetComboBox):
                 raw_label = str(data['label'])
                 shown_label = tr(raw_label)
                 expr = str(data['expression'])
+                kind = str(data.get('kind', ''))
+                models = choice_models(data)
                 self.addItem(shown_label, data)
                 self.setItemData(index, expr, QtCore.Qt.ToolTipRole)
                 expr_to_index.setdefault(expr, index)
-                entries.append((raw_label.casefold(), shown_label.casefold(), shown_label, expr))
+                entries.append((raw_label.casefold(), shown_label.casefold(), shown_label, expr, kind, models, index))
             self._expr_to_index = expr_to_index
             self._search_entries = entries
             self._search_entries_lang = get_language()
@@ -778,6 +903,31 @@ class TargetSelectionComboBox(TargetComboBox):
             self.setEditText(saved)
         finally:
             self.blockSignals(blocked)
+
+    def _effective_scope_info(self):
+        entries = self._search_entries
+        preferred = self._preferred_model
+        if not preferred or self._advanced:
+            return False, 'all', [], entries, entries
+        same_entries = [e for e in entries if e[5] == (preferred,)]
+        other_entries = [e for e in entries if e[5] != (preferred,)]
+        if not same_entries or not other_entries:
+            return False, 'all', same_entries, other_entries, entries
+        rec_expr = self._receptor_expression
+        same_entries.sort(key=lambda e: (
+            1 if (rec_expr and e[3] == rec_expr) else 0,
+            _SAME_KIND_ORDER.get(e[4], 5),
+            e[6],
+        ))
+        has_viable_same = any((not rec_expr) or e[3] != rec_expr for e in same_entries)
+        ordered_all = same_entries + other_entries
+        if not has_viable_same:
+            return False, 'all', same_entries, other_entries, ordered_all
+        if self._scope_user_override in ('current', 'all'):
+            active_mode = self._scope_user_override
+        else:
+            active_mode = 'current' if self._auto_only_preferred else 'all'
+        return True, active_mode, same_entries, other_entries, ordered_all
 
     def _make_search_popup(self):
         popup = QtWidgets.QFrame(self, QtCore.Qt.Popup | QtCore.Qt.FramelessWindowHint)
@@ -791,14 +941,43 @@ class TargetSelectionComboBox(TargetComboBox):
         self.search_edit.setAccessibleName(tr('搜索分析目标'))
         self.search_edit.setPlaceholderText(tr('搜索对象、链或配体，如 UNL'))
         self.search_edit.setClearButtonEnabled(True)
+        self.scope_bar = QtWidgets.QWidget(popup)
+        scope_layout = QtWidgets.QHBoxLayout(self.scope_bar)
+        scope_layout.setContentsMargins(0, 0, 0, 0)
+        scope_layout.setSpacing(6)
+        self.scope_current_btn = QtWidgets.QPushButton(self.scope_bar)
+        self.scope_current_btn.setObjectName('iiScopePill')
+        self.scope_current_btn.setCheckable(True)
+        self.scope_current_btn.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.scope_current_btn.clicked.connect(lambda: self._set_scope_mode('current'))
+        self.scope_all_btn = QtWidgets.QPushButton(self.scope_bar)
+        self.scope_all_btn.setObjectName('iiScopePill')
+        self.scope_all_btn.setCheckable(True)
+        self.scope_all_btn.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.scope_all_btn.clicked.connect(lambda: self._set_scope_mode('all'))
+        scope_layout.addWidget(self.scope_current_btn)
+        scope_layout.addWidget(self.scope_all_btn)
+        scope_layout.addStretch(1)
+        self.scope_bar.hide()
         self.search_list = QtWidgets.QListWidget(popup)
         self.search_list.setAccessibleName(tr('匹配的分析目标'))
         self.search_list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self._search_delegate = _TargetPopupDelegate(self.search_list)
+        self.search_list.setItemDelegate(self._search_delegate)
+        self.scope_footer_btn = QtWidgets.QPushButton(popup)
+        self.scope_footer_btn.setObjectName('iiScopeLink')
+        self.scope_footer_btn.setFlat(True)
+        self.scope_footer_btn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.scope_footer_btn.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.scope_footer_btn.clicked.connect(lambda: self._set_scope_mode('all'))
+        self.scope_footer_btn.hide()
         self.search_message = QtWidgets.QLabel(popup)
         self.search_message.setWordWrap(True)
         self.search_message.setTextFormat(QtCore.Qt.PlainText)
         layout.addWidget(self.search_edit)
+        layout.addWidget(self.scope_bar)
         layout.addWidget(self.search_list, 1)
+        layout.addWidget(self.scope_footer_btn)
         layout.addWidget(self.search_message)
         self.search_edit.textChanged.connect(self._filter_search)
         self.search_edit.returnPressed.connect(self._commit_search)
@@ -808,22 +987,73 @@ class TargetSelectionComboBox(TargetComboBox):
         self.search_list.installEventFilter(self)
         self._search_popup = popup
 
+    def _set_scope_mode(self, mode):
+        if mode not in ('current', 'all'):
+            return
+        self._scope_user_override = mode
+        self._search_list_state = None
+        if self._search_popup is not None:
+            self._filter_search(self.search_edit.text())
+            if self._search_popup.isVisible():
+                self._position_popup()
+                self.search_edit.setFocus(QtCore.Qt.PopupFocusReason)
+
     def _filter_search(self, text):
         cur_lang = get_language()
         if self._search_entries_lang != cur_lang or len(self._search_entries) != self.count():
             self._rebuild_search_entries()
+        show_bar, active_mode, same_entries, other_entries, ordered_all = self._effective_scope_info()
+        if show_bar:
+            self.scope_current_btn.blockSignals(True)
+            self.scope_all_btn.blockSignals(True)
+            try:
+                self.scope_current_btn.setText(tr('当前结构 ({})'.format(len(same_entries))))
+                self.scope_current_btn.setToolTip(tr('仅显示当前受体结构中的目标'))
+                self.scope_all_btn.setText(tr('全部结构 ({})'.format(len(ordered_all))))
+                self.scope_all_btn.setToolTip(tr('显示所有已打开结构中的目标，当前结构置顶'))
+                self.scope_current_btn.setChecked(active_mode == 'current')
+                self.scope_all_btn.setChecked(active_mode == 'all')
+            finally:
+                self.scope_current_btn.blockSignals(False)
+                self.scope_all_btn.blockSignals(False)
+            self.scope_bar.show()
+        else:
+            self.scope_bar.hide()
+
         query = text.strip().casefold()
         lst = self.search_list
-        state_key = (self._search_entries_version, cur_lang, query)
+        pool = same_entries if (show_bar and active_mode == 'current') else ordered_all
+        matched = [e for e in pool if not query or query in e[0] or query in e[1]]
+        cross_fallback = False
+        if show_bar and active_mode == 'current' and query and not matched:
+            fallback_matched = [e for e in ordered_all if query in e[0] or query in e[1]]
+            if fallback_matched:
+                matched = fallback_matched
+                cross_fallback = True
+        show_grouping = bool(show_bar and (active_mode == 'all' or cross_fallback))
+        state_key = (
+            self._search_entries_version, cur_lang, query,
+            self._preferred_model, self._receptor_expression,
+            show_bar, active_mode, cross_fallback,
+        )
         if self._search_list_state != state_key or lst.count() != self._search_list_count:
             lst.setUpdatesEnabled(False)
             try:
                 lst.clear()
-                for raw_lower, shown_lower, shown_label, expr in self._search_entries:
-                    if query and query not in raw_lower and query not in shown_lower:
-                        continue
+                seen_same = False
+                marked_other = False
+                for _raw_lower, _shown_lower, shown_label, expr, _kind, models, _orig_idx in matched:
+                    is_same = bool(self._preferred_model and models == (self._preferred_model,))
+                    if is_same:
+                        seen_same = True
+                    group_start = bool(show_grouping and seen_same and not is_same and not marked_other)
+                    if group_start:
+                        marked_other = True
                     item = QtWidgets.QListWidgetItem(shown_label, lst)
                     item.setData(QtCore.Qt.UserRole, expr)
+                    item.setData(_ROLE_SAME_MODEL, is_same)
+                    item.setData(_ROLE_GROUP_START, group_start)
+                    item.setData(_ROLE_SHOW_ACCENT, show_grouping)
                     item.setToolTip(expr)
                 self._search_list_state = state_key
                 self._search_list_count = lst.count()
@@ -831,8 +1061,21 @@ class TargetSelectionComboBox(TargetComboBox):
                 lst.setUpdatesEnabled(True)
         count = lst.count()
         lst.setCurrentRow(0 if count else -1)
-        self.search_message.setText(tr('没有匹配目标，请修改搜索词。') if not count else '')
-        self.search_message.setVisible(not count)
+        show_footer = bool(show_bar and active_mode == 'current' and not query and other_entries)
+        if show_footer:
+            self.scope_footer_btn.setText(tr('还有 {} 个其他结构中的目标 · 显示全部'.format(len(other_entries))))
+            self.scope_footer_btn.show()
+        else:
+            self.scope_footer_btn.hide()
+        if not count:
+            self.search_message.setText(tr('没有匹配目标，请修改搜索词。'))
+            self.search_message.show()
+        elif cross_fallback:
+            self.search_message.setText(tr('当前结构无匹配，已跨结构显示全部匹配结果。'))
+            self.search_message.show()
+        else:
+            self.search_message.setText('')
+            self.search_message.hide()
 
     def _commit_search(self):
         self._commit_search_item(self.search_list.currentItem())
@@ -852,7 +1095,7 @@ class TargetSelectionComboBox(TargetComboBox):
             elif choice.get('membership') and _membership(expression, int(cmd.get_state())) != choice['membership']:
                 raise ValueError('目标已改变，请刷新目标后重新选择。')
         except Exception as error:
-            self.search_message.setText(str(error))
+            self.search_message.setText(tr(str(error)))
             self.search_message.show()
             return
         self.setCurrentText(expression)
@@ -861,6 +1104,39 @@ class TargetSelectionComboBox(TargetComboBox):
         # A deliberate choice has the same public activation signal as the
         # native QComboBox popup. The line edit signal handles validation.
         self.activated[int].emit(self.currentIndex())
+
+    def _position_popup(self):
+        popup = self._search_popup
+        if popup is None:
+            return
+        from .dialog_kit import screen_available_geometry
+        area = screen_available_geometry(self, self.window())
+        visible_rows = max(1, self.search_list.count())
+        show_scope = not self.scope_bar.isHidden()
+        chrome = 76
+        if show_scope:
+            chrome += 34
+        if not self.scope_footer_btn.isHidden():
+            chrome += 28
+        if not self.search_message.isHidden():
+            chrome += 24
+        has_divider = any(
+            bool(self.search_list.item(i).data(_ROLE_GROUP_START))
+            for i in range(min(visible_rows, 8))
+        ) if self.search_list.count() else False
+        extra_divider = _GROUP_HEADER_H if has_divider else 0
+        min_w = 340 if show_scope else 320
+        width = min(max(self.width(), min_w), max(160, area.width() - 16))
+        height = min(
+            400 if show_scope else 360,
+            max(130, chrome + min(8, visible_rows) * 32 + extra_divider),
+            max(120, area.height() - 16),
+        )
+        anchor = self.mapToGlobal(QtCore.QPoint(0, self.height()))
+        x = min(max(area.left() + 4, anchor.x()), area.right() - width - 3)
+        y = anchor.y() if anchor.y() + height <= area.bottom() - 4 else self.mapToGlobal(QtCore.QPoint(0, 0)).y() - height
+        y = max(area.top() + 4, min(y, area.bottom() - height - 3))
+        popup.setGeometry(x, y, width, height)
 
     def showPopup(self):
         if self._search_popup is None:
@@ -872,15 +1148,32 @@ class TargetSelectionComboBox(TargetComboBox):
         window_bg = self.palette().color(QtGui.QPalette.Window).name()
         if self._popup_theme_key != window_bg:
             theme = PluginTheme(window_bg)
+            self._popup_theme = theme
             popup.setPalette(theme.palette(popup.palette()))
             popup.setStyleSheet("""
               QFrame#iiTargetSearchPopup {background:%(base)s;color:%(text)s;border:1px solid %(border)s;}
               QLineEdit {background:%(surface)s;color:%(text)s;border:1px solid %(border)s;padding:6px;}
               QListWidget {background:%(base)s;color:%(text)s;border:0;outline:0;}
-              QListWidget::item {padding:6px 4px;}
+              QListWidget::item {background:transparent;color:%(text)s;padding:6px 8px 6px 10px;}
+              QListWidget::item:hover {background:%(hover)s;}
               QListWidget::item:selected {background:%(selected)s;color:%(select_ink)s;}
               QLabel {background:transparent;color:%(muted)s;}
+              QPushButton#iiScopePill {
+                background:%(surface)s;color:%(muted)s;border:1px solid %(border)s;
+                border-radius:11px;padding:2px 12px;font-size:%(font_small)spx;min-height:22px;
+              }
+              QPushButton#iiScopePill:hover {background:%(hover)s;color:%(text)s;}
+              QPushButton#iiScopePill:checked {
+                background:%(accent_bg)s;color:%(accent)s;border:1px solid %(accent_border)s;
+              }
+              QPushButton#iiScopeLink {
+                background:transparent;color:%(accent)s;border:0;border-top:1px solid %(divider)s;
+                padding:5px 4px 2px 4px;text-align:left;font-size:%(font_small)spx;
+              }
+              QPushButton#iiScopeLink:hover {color:%(text)s;text-decoration:underline;}
             """ % theme.values)
+            if self._search_delegate is not None:
+                self._search_delegate.set_theme(theme)
             self._popup_theme_key = window_bg
         blocked = self.search_edit.blockSignals(True)
         try:
@@ -888,15 +1181,7 @@ class TargetSelectionComboBox(TargetComboBox):
         finally:
             self.search_edit.blockSignals(blocked)
         self._filter_search('')
-        from .dialog_kit import screen_available_geometry
-        area = screen_available_geometry(self, self.window())
-        width = min(max(self.width(), 320), max(160, area.width()-16))
-        height = min(360, max(130, 76+min(8, max(1, self.count()))*32), max(120, area.height()-16))
-        anchor = self.mapToGlobal(QtCore.QPoint(0, self.height()))
-        x = min(max(area.left()+4, anchor.x()), area.right()-width-3)
-        y = anchor.y() if anchor.y()+height <= area.bottom()-4 else self.mapToGlobal(QtCore.QPoint(0, 0)).y()-height
-        y = max(area.top()+4, min(y, area.bottom()-height-3))
-        popup.setGeometry(x, y, width, height)
+        self._position_popup()
         popup.show()
         popup.raise_()
         self.search_edit.setFocus(QtCore.Qt.PopupFocusReason)

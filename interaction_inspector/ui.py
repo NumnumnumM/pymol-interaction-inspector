@@ -23,7 +23,7 @@ from .analysis_job import AnalysisJob
 from .navigation import FilterSummary, ViewNavigation
 from .structure_guard import check_signature
 from .selection_filter import read_selection, matching_indices
-from .targets import TargetSelectionComboBox, target_options
+from .targets import TargetSelectionComboBox, choice_models, target_options
 from .diagnostics import AtomFilterDialog
 from .dialog_kit import make_menu, prepare_menu
 from .controls import ActionButton, StyledCheckBox, TargetComboBox, line_icon
@@ -220,6 +220,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         self.selection_scope = None
         self._selection_indices = None
         self._target_labels = {}
+        self._last_target_options = None
+        self._committed_receptor_model = None
         self._evidence_collapsed = True
         self._progress_visible = False
         self._dirty_changed = False
@@ -486,7 +488,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             box.lineEdit().setPlaceholderText("选择或搜索受体蛋白" if i == 0 else "选择配体／蛋白／残基区域")
             box.setToolTip("可搜索对象、链、配体名或残基号；需要更大范围或表达式时打开“高级选择”。")
             box.editTextChanged.connect(self.schedule_validation)
-            box.activated[int].connect(self._target_committed)
+            box.activated[int].connect(lambda idx, side=i: self._target_committed(idx, side=side))
             label = QtWidgets.QLabel("受体 A" if i == 0 else "目标 B")
             label.setObjectName("ii" + name)
             label.setAlignment(QtCore.Qt.AlignCenter)
@@ -1649,10 +1651,122 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
             width = keeper.preferred_width if keeper is not None and keeper.preferred_width >= 320 else 400
         return QtCore.QSize(width, 780)
 
-    def _target_committed(self, _index=-1):
-        """Validate synchronously on popup commit (0ms wait instead of 300ms disable)."""
+    def _selector_choice(self, side):
+        box = self.selectors[side]
+        expr = box.currentText().strip()
+        if not expr:
+            return None
+        idx = box._expression_index(expr)
+        if idx >= 0:
+            choice = box.itemData(idx)
+            if isinstance(choice, dict):
+                return choice
+        return None
+
+    def _selector_model(self, side):
+        choice = self._selector_choice(side)
+        if choice is None:
+            return None
+        models = choice_models(choice)
+        return models[0] if len(models) == 1 else None
+
+    def _target_scope_stats(self):
+        options = self._last_target_options
+        if options is None:
+            seen = set()
+            options = []
+            for box in self.selectors:
+                for i in range(box.count()):
+                    choice = box.itemData(i)
+                    if isinstance(choice, dict):
+                        expr = choice.get("expression")
+                        if expr not in seen:
+                            seen.add(expr)
+                            options.append(choice)
+        protein_models = {
+            model for o in options if o.get("kind") == "protein"
+            for model in choice_models(o)
+        }
+        ligand_models = {
+            model for o in options if o.get("kind") == "ligand"
+            for model in choice_models(o)
+        }
+        standalone_ligand_models = ligand_models - protein_models
+        return options, protein_models, ligand_models, standalone_ligand_models
+
+    def _sync_target_b_scope(self, *, reset_scope=False):
+        box_b = self.selectors[1]
+        if self.advanced_targets.isChecked():
+            box_b.set_scope_context(None, receptor_expression="", auto_only_preferred=False, reset_scope=reset_scope)
+            return
+        model_a = self._selector_model(0)
+        expr_a = self.selectors[0].currentText().strip()
+        if not model_a:
+            box_b.set_scope_context(None, receptor_expression="", auto_only_preferred=False, reset_scope=reset_scope)
+            return
+        options, _prot_models, _lig_models, standalone_lig_models = self._target_scope_stats()
+        has_same_ligand = any(
+            o.get("kind") == "ligand" and choice_models(o) == (model_a,)
+            for o in options
+        )
+        # Auto-scope to current receptor structure only in co-crystal multi-structure sessions
+        # (current receptor has >=1 ligand and no standalone ligand-only files such as docked SDFs).
+        auto_only = bool(has_same_ligand and not standalone_lig_models)
+        box_b.set_scope_context(
+            model_a,
+            receptor_expression=expr_a,
+            auto_only_preferred=auto_only,
+            reset_scope=reset_scope,
+        )
+
+    def _target_committed(self, _index=-1, *, side=None):
+        """Validate synchronously on popup commit; safely sync Target B on Receptor A change."""
         self.debounce.stop()
-        self.validate_selections()
+        sync_note = None
+        if side is None:
+            sender = self.sender()
+            if sender is self.selectors[0]:
+                side = 0
+            elif sender is self.selectors[1]:
+                side = 1
+        if side == 0 and not self.advanced_targets.isChecked():
+            prev_model_a = self._committed_receptor_model
+            new_model_a = self._selector_model(0)
+            if new_model_a:
+                cur_b_expr = self.selectors[1].currentText().strip()
+                cur_b_model = self._selector_model(1)
+                options, _prot_models, _lig_models, standalone_lig_models = self._target_scope_stats()
+                same_ligands = [
+                    o for o in options
+                    if o.get("kind") == "ligand" and choice_models(o) == (new_model_a,)
+                ]
+                if not cur_b_expr:
+                    if len(same_ligands) == 1 and not standalone_lig_models:
+                        self.selectors[1].blockSignals(True)
+                        try:
+                            self.selectors[1].setCurrentText(same_ligands[0]["expression"])
+                        finally:
+                            self.selectors[1].blockSignals(False)
+                        sync_note = "已自动匹配当前结构中的配体，可直接分析。"
+                elif prev_model_a and prev_model_a != new_model_a and cur_b_model == prev_model_a:
+                    if len(same_ligands) == 1 and not standalone_lig_models:
+                        self.selectors[1].blockSignals(True)
+                        try:
+                            self.selectors[1].setCurrentText(same_ligands[0]["expression"])
+                        finally:
+                            self.selectors[1].blockSignals(False)
+                        sync_note = "已自动切换为当前结构中的配体，可直接分析。"
+                    else:
+                        self.selectors[1].blockSignals(True)
+                        try:
+                            self.selectors[1].setCurrentText("")
+                        finally:
+                            self.selectors[1].blockSignals(False)
+                        sync_note = "已清除原结构的目标 B，请为当前受体重新选择目标 B。"
+            self._sync_target_b_scope(reset_scope=(new_model_a != prev_model_a))
+        else:
+            self._sync_target_b_scope()
+        self.validate_selections(sync_note=sync_note)
 
     def schedule_validation(self, *_):
         self.run_button.setEnabled(False)
@@ -1700,6 +1814,9 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                         box.blockSignals(False)
             if validate:
                 self.validate_selections()
+            else:
+                self._committed_receptor_model = self._selector_model(0)
+                self._sync_target_b_scope()
         except Exception as error:
             self._last_target_options = None
             self._notice("无法读取当前选区 · " + str(error))
@@ -1708,7 +1825,9 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
     def _overlap_mode(self):
         return "auto" if self.auto_exclude_region.isChecked() else "strict"
 
-    def validate_selections(self):
+    def validate_selections(self, sync_note=None):
+        self._committed_receptor_model = self._selector_model(0)
+        self._sync_target_b_scope()
         a, b = (box.currentText().strip() for box in self.selectors)
         for box in self.selectors:
             box.setToolTip(box.currentText())
@@ -1720,9 +1839,8 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
         if not a or not b:
             missing = "受体 A 和配体／第二蛋白 B" if not a and not b else "受体 A" if not a else "配体／第二蛋白 B"
             self.preview.setText("请选择" + missing + "。")
-            _set_tr_prop(self.target_selection_hint, "text",
-                         "待选择：" + missing + "。同链分析：A 选蛋白链，B 选已标记的残基／区域。",
-                         self.target_selection_hint.setText)
+            hint = sync_note or ("待选择：" + missing + "。同链分析：A 选蛋白链，B 选已标记的残基／区域。")
+            _set_tr_prop(self.target_selection_hint, "text", hint, self.target_selection_hint.setText)
             self._sync_extended_actions()
             self._sync_settings_apply_button()
             return False
@@ -1761,7 +1879,7 @@ class Inspector(FocusMixin, ExportMixin, SettingsMixin, AnalysisToolsMixin, Proj
                 self.preview.setText(text + "   ·   A 已排除 {} 残基".format(resolution["excluded_residue_count"]))
             else:
                 _set_tr_prop(self.target_selection_hint, "text",
-                             "受体 A 与配体／第二蛋白 B 均已就绪，可以开始分析。",
+                             sync_note or "受体 A 与配体／第二蛋白 B 均已就绪，可以开始分析。",
                              self.target_selection_hint.setText)
             _set_tr_prop(self.empty_heading, "text", "目标已就绪", self.empty_heading.setText)
             _set_tr_prop(self.empty_caption, "text",

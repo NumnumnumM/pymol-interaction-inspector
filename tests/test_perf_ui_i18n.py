@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("II_DISABLE_SETTINGS_PERSISTENCE", "1")
 
 try:
-    from pymol.Qt import QtCore, QtWidgets
+    from interaction_inspector.qt_compat import QtCore, QtGui, QtWidgets
     from interaction_inspector.ensemble_dialog import EnsembleDialog
     from interaction_inspector.fingerprint_dialog import FingerprintDialog
     from interaction_inspector.theme import PluginTheme
@@ -251,9 +251,13 @@ class UiAndEventPerfTests(unittest.TestCase):
         self.addCleanup(self._clean, foreign)
 
         # Measure bare Qt event dispatch baseline
+        pos = QtCore.QPointF(1.0, 1.0)
         t0 = time.perf_counter()
         for _ in range(100_000):
-            ev = QtCore.QEvent(QtCore.QEvent.MouseMove)
+            ev = QtGui.QMouseEvent(
+                QtCore.QEvent.MouseMove, pos,
+                QtCore.Qt.NoButton, QtCore.Qt.NoButton, QtCore.Qt.NoModifier,
+            )
             self.app.sendEvent(foreign, ev)
         baseline_s = max(1e-6, time.perf_counter() - t0)
 
@@ -277,7 +281,10 @@ class UiAndEventPerfTests(unittest.TestCase):
 
         t1 = time.perf_counter()
         for _ in range(100_000):
-            ev = QtCore.QEvent(QtCore.QEvent.MouseMove)
+            ev = QtGui.QMouseEvent(
+                QtCore.QEvent.MouseMove, pos,
+                QtCore.Qt.NoButton, QtCore.Qt.NoButton, QtCore.Qt.NoModifier,
+            )
             self.app.sendEvent(foreign, ev)
         with_plugin_s = time.perf_counter() - t1
         ratio = with_plugin_s / baseline_s
